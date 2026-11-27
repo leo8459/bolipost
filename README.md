@@ -21,6 +21,20 @@ BASE
   https://log-viewer.opcodes.io/								opcodesio/log-viewer
   https://github.com/reytechcode/Toastr-Laravel				yoeunes/toast
 
+## Catastro privado
+
+El visor se abre en **Administrador → Catastro privado** y usa una contraseña adicional al inicio de sesión de BoliPost. Configura `CATASTRO_PASSWORD_HASH` con un hash bcrypt entre comillas simples en el `.env` del entorno. La variable `CATASTRO_TILE_URL` permite configurar el servidor de teselas del mapa base.
+
+Para habilitar el registro de zonas y terrenos en la base de datos del entorno, aplica las migraciones del módulo.
+
+```bash
+php artisan migrate --path=database/migrations/2026_11_27_120000_create_catastro_tables.php --path=database/migrations/2026_11_27_130000_add_zona_referencia_to_catastro_terrenos.php
+```
+
+Si la instalación usa `config:cache`, vuelve a generarlo después de actualizar la configuración. La cartografía referencial y el catálogo municipal provienen de [Lab TecnoSocial, CPV 2024](https://lab-tecnosocial.github.io/municipios-bolivia-2024/) bajo [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
+Los barrios y zonas de referencia provienen de [Hogaria, versión 2026-10](https://hogaria.com/geo) y de los colaboradores de OpenStreetMap. Los archivos y la atribución [ODbL 1.0](https://opendatacommons.org/licenses/odbl/1-0/) están en `public/data/catastro/barrios`. La cobertura de contornos varía por municipio. Puedes dibujar zonas adicionales desde el visor.
+
 ## Installation
 
 We clone the repository

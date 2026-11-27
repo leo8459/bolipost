@@ -6,7 +6,9 @@
 @section('adminlte_css')
     <link rel="stylesheet" href="{{ asset('css/pdf-generation-modal.css') }}">
     @include('partials.system-responsive-assets')
-    @include('partials.google-analytics-lazy', ['trackingId' => 'G-H41CHNHCL0'])
+    @unless(request()->routeIs('catastro.*'))
+        @include('partials.google-analytics-lazy', ['trackingId' => 'G-H41CHNHCL0'])
+    @endunless
     <style>
         body,
         .wrapper,

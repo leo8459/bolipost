@@ -1,0 +1,231 @@
+.catastro,
+.catastro-unlock {
+    --cat-ink: #172f37;
+    --cat-muted: #526b73;
+    --cat-line: #dce7e8;
+    --cat-teal: #08776d;
+    color: var(--cat-ink);
+}
+
+.catastro { padding: 1.45rem .55rem; }
+.catastro [hidden] { display: none !important; }
+.catastro h1, .catastro h2, .catastro h3, .catastro-unlock h1 { font-weight: 700; margin: 0; }
+.catastro h1, .catastro-unlock h1 { font-size: clamp(1.45rem, 3vw, 2rem); letter-spacing: -.035em; }
+.catastro h2 { font-size: 1.03rem; }
+.catastro h3 { font-size: .86rem; }
+.catastro-header, .catastro-heading, .catastro-map-toolbar, .catastro-list-heading, .catastro-editor-heading {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .7rem;
+}
+.catastro-header { margin-bottom: 1rem; }
+.catastro-heading { justify-content: flex-start; }
+.catastro-heading p { color: var(--cat-muted); margin: .2rem 0 0; font-size: .85rem; }
+.catastro-heading-icon, .catastro-lock-icon {
+    display: grid;
+    place-items: center;
+    width: 3rem;
+    height: 3rem;
+    flex: 0 0 auto;
+    border-radius: .85rem;
+    background: #d9eeea;
+    color: #08665e;
+    font-size: 1.2rem;
+}
+.catastro button, .catastro-unlock button { font: inherit; cursor: pointer; }
+.catastro .catastro-primary, .catastro-unlock .catastro-primary, .catastro .catastro-secondary, .catastro .catastro-muted-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .45rem;
+    min-height: 2.17rem;
+    border: 1px solid transparent;
+    border-radius: .5rem;
+    padding: .37rem .65rem;
+    font-size: .82rem;
+    font-weight: 700;
+}
+.catastro .catastro-primary, .catastro-unlock .catastro-primary { background: var(--cat-teal); color: white; }
+.catastro .catastro-primary:hover, .catastro-unlock .catastro-primary:hover { background: #065c56; }
+.catastro .catastro-secondary { background: #fff; color: #294750; border-color: #cbdcde; }
+.catastro .catastro-secondary:hover { background: #f0f8f7; }
+.catastro .catastro-muted-button { background: transparent; color: #08665e; }
+.catastro .catastro-muted-button:hover { background: #e9f4f3; }
+.catastro button:disabled { cursor: default; opacity: .55; }
+.catastro :focus-visible, .catastro-unlock :focus-visible { outline: 2px solid var(--cat-teal); outline-offset: 2px; }
+
+.catastro-workspace {
+    display: grid;
+    grid-template-columns: minmax(17.5rem, 21rem) minmax(0, 1fr);
+    border: 1px solid var(--cat-line);
+    background: white;
+    border-radius: .9rem;
+    overflow: hidden;
+    box-shadow: 0 5px 18px #1738440b;
+}
+.catastro-sidebar { border-right: 1px solid var(--cat-line); min-width: 0; }
+.catastro-filters, .catastro-terrenos, .catastro-editor { padding: 1rem; }
+.catastro-filters { border-bottom: 1px solid var(--cat-line); }
+.catastro-filters label, .catastro-form-grid label { display: block; font-size: .8rem; margin-bottom: .25rem; }
+.catastro-filters label { margin-top: .65rem; }
+.catastro .form-control, .catastro-unlock .form-control {
+    color: var(--cat-ink);
+    border-color: #cbdcde;
+    border-radius: .47rem;
+    font-size: .85rem;
+    min-height: 2.2rem;
+    height: auto;
+}
+.catastro-municipio-info {
+    margin-top: .6rem;
+    padding: .5rem .65rem;
+    border-radius: .5rem;
+    background: #eff7f7;
+    color: #35585e;
+    font-size: .77rem;
+    line-height: 1.55;
+}
+.catastro-list-heading h2 span { color: var(--cat-teal); font-size: .78rem; margin-left: .3rem; }
+.catastro-search { position: relative; margin-top: .45rem; }
+.catastro-search i { position: absolute; left: .65rem; top: .65rem; font-size: .78rem; color: var(--cat-muted); }
+.catastro-search input { padding-left: 1.95rem; }
+.catastro .catastro-add { width: 100%; margin: .65rem 0; min-height: 2.38rem; }
+.catastro-results { max-height: 13rem; overflow-y: auto; }
+.catastro-barrio-results {
+    max-height: 12rem;
+    overflow-y: auto;
+    padding-inline: .35rem;
+    border: 1px solid var(--cat-line);
+    border-radius: .48rem;
+    margin-top: .3rem;
+}
+.catastro-barrio-results .catastro-empty { padding-bottom: .5rem; }
+.catastro-barrio-label.leaflet-tooltip {
+    padding: .1rem .3rem;
+    color: #312b4f;
+    background: #fffffff0;
+    font-weight: 600;
+    box-shadow: 0 1px 4px #3f366a32;
+    white-space: nowrap;
+}
+.catastro-barrio-label.leaflet-tooltip::before { display: none; }
+.catastro-empty { margin: .5rem 0 0; color: var(--cat-muted); font-size: .83rem; }
+.catastro-result {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    justify-content: space-between;
+    text-align: left;
+    border: 0;
+    border-bottom: 1px solid var(--cat-line);
+    padding: .65rem .2rem;
+    background: #fff;
+    color: var(--cat-ink);
+}
+.catastro-result:hover { background: #f1f8f7; }
+.catastro-result strong { display: block; font-size: .85rem; overflow-wrap: anywhere; }
+.catastro-result small { color: var(--cat-muted); font-size: .76rem; }
+
+.catastro-map-panel { min-width: 0; background: #f6faf9; }
+.catastro-map-toolbar { min-height: 3.5rem; padding: .55rem .8rem; background: white; flex-wrap: wrap; }
+.catastro-map-actions, .catastro-grid-options { display: flex; align-items: center; flex-wrap: wrap; gap: .45rem; }
+.catastro-grid-options {
+    background: #edf7f5;
+    border-top: 1px solid var(--cat-line);
+    padding: .45rem .8rem;
+    color: #35585e;
+    font-size: .8rem;
+}
+.catastro-grid-options label { margin: 0; font-weight: 600; }
+.catastro-grid-options select { width: auto; min-height: 1.9rem; padding-block: .2rem; }
+.catastro .catastro-secondary[aria-pressed="true"] { color: #fff; background: var(--cat-teal); border-color: var(--cat-teal); }
+.catastro-layers { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .85rem; }
+.catastro-layers label { display: flex; align-items: center; gap: .28rem; font-size: .78rem; margin: 0; cursor: pointer; }
+.catastro-layers input { accent-color: var(--cat-teal); }
+.catastro-key { width: .65rem; height: .65rem; border-radius: .17rem; border: 1px solid currentColor; }
+.catastro-key-mun { background: #b8d9d5; color: #296e6d; }
+.catastro-key-zona { background: #e4d9f7; color: #8055b3; }
+.catastro-key-terreno { background: #ffd481; color: #95560c; }
+.catastro-map-frame { position: relative; }
+#catastro-map { height: clamp(32rem, 70vh, 55rem); background: #e2eceb; z-index: 0; }
+#catastro-map.catastro-map-drawing { cursor: crosshair; }
+#catastro-map.catastro-map-grid, #catastro-map.catastro-map-grid .leaflet-interactive { cursor: crosshair; }
+.catastro-vertex, .catastro-midpoint {
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: white;
+    color: #08665e;
+    border: 2px solid #08665e;
+    font-weight: 700;
+    box-shadow: 0 1px 4px #172f3750;
+}
+.catastro-vertex { cursor: grab; }
+.catastro-vertex.is-selected { background: #08665e; border-color: white; }
+.catastro-midpoint { cursor: pointer; font-size: .95rem; line-height: 1; }
+.catastro-source { padding: .5rem .8rem; font-size: .75rem; color: var(--cat-muted); }
+.catastro-source a { color: #096c63; text-decoration: underline; }
+.catastro-draw-bar {
+    position: absolute;
+    top: .65rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    width: max-content;
+    max-width: calc(100% - 5.5rem);
+    gap: .35rem;
+    padding: .55rem .65rem;
+    background: white;
+    border-radius: .55rem;
+    box-shadow: 0 2px 11px #182e3d36;
+    font-size: .8rem;
+}
+.catastro-draw-bar > div { display: flex; flex-wrap: wrap; gap: .3rem; }
+.catastro-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .52rem; margin-top: .6rem; }
+.catastro-form-grid .catastro-full { grid-column: 1 / -1; }
+.catastro-form-grid .form-control { margin-top: .13rem; }
+.catastro-drawing { background: #f1f7f7; padding: .6rem; border-radius: .5rem; }
+.catastro-drawing-buttons { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .38rem; }
+.catastro-drawing p { margin: .45rem 0 0; font-size: .77rem; color: var(--cat-muted); }
+.catastro-field { display: grid; grid-template-columns: 1fr 1fr auto; align-items: center; gap: .25rem; margin-top: .25rem; }
+#catastro-errors, .catastro-status {
+    padding: .65rem;
+    margin: .55rem 0 0;
+    border-radius: .45rem;
+    font-size: .85rem;
+}
+#catastro-errors, .catastro-status[data-error="true"] { background: #fff0ec; color: #8d3120; }
+#catastro-errors ul { margin: 0; padding-left: 1.1rem; }
+.catastro-status { background: #e5f4ef; color: #205647; }
+.catastro-status { margin: 0 0 .75rem; }
+.catastro-status a, #catastro-errors a { color: inherit; font-weight: 700; text-decoration: underline; }
+.catastro-unlock {
+    max-width: 29rem;
+    margin: min(10vh, 5rem) auto;
+    background: #fff;
+    border: 1px solid var(--cat-line);
+    border-radius: 1rem;
+    padding: clamp(1.15rem, 4vw, 2rem);
+    box-shadow: 0 5px 20px #17384412;
+}
+.catastro-lock-icon { margin-bottom: .85rem; }
+.catastro-unlock p { color: var(--cat-muted); margin: .55rem 0 1rem; }
+.catastro-unlock label { font-size: .86rem; }
+
+@media (max-width: 1050px) {
+    .catastro { padding-inline: 0; }
+    .catastro-workspace { grid-template-columns: minmax(15.5rem, 17rem) minmax(0, 1fr); }
+}
+@media (max-width: 767px) {
+    .catastro-workspace { display: flex; flex-direction: column; }
+    .catastro-map-panel { order: -1; }
+    .catastro-sidebar { border-right: 0; border-top: 1px solid var(--cat-line); }
+    .catastro-header { align-items: flex-start; }
+    .catastro-heading-icon { width: 2.25rem; height: 2.25rem; }
+    .catastro-heading p { font-size: .75rem; }
+    #catastro-map { height: 52vh; min-height: 19rem; }
+    .catastro-results { max-height: 17rem; }
+}

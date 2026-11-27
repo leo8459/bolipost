@@ -10,6 +10,7 @@ use App\Http\Controllers\BastionReportController;
 use App\Http\Controllers\BitacoraController;
 use App\Http\Controllers\BusquedaController;
 use App\Http\Controllers\CarterosController;
+use App\Http\Controllers\CatastroController;
 use App\Http\Controllers\ClientManagementController;
 use App\Http\Controllers\ClientRoleController;
 use App\Http\Controllers\CnGenerationController;
@@ -98,6 +99,7 @@ use App\Http\Controllers\Web\VehicleMaintenanceReportController;
 use App\Http\Controllers\Web\WorkshopActaReportController;
 use App\Http\Controllers\Web\WorkshopLocationReportController;
 use App\Http\Controllers\ZonaPaqueteController;
+use App\Http\Middleware\RequireCatastroAccess;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -193,6 +195,21 @@ Route::middleware(['auth', 'internal.only'])->group(function () {
 Route::get('/dashboard', [DashboardController::class, 'index'])
     ->middleware(['auth', 'internal.only', 'verified', 'route.permission'])
     ->name('dashboard');
+Route::prefix('administrador/catastro')->name('catastro.')->middleware(['auth', 'internal.only'])->group(function () {
+    Route::middleware(RequireCatastroAccess::class)->group(function () {
+        Route::get('/', [CatastroController::class, 'index'])->name('index');
+        Route::post('/desbloquear', [CatastroController::class, 'unlock'])->middleware('throttle:5,1')->name('unlock');
+        Route::post('/bloquear', [CatastroController::class, 'lock'])->name('lock');
+    });
+
+    Route::middleware(RequireCatastroAccess::class.':unlocked')->group(function () {
+        Route::get('/registros', [CatastroController::class, 'registros'])->name('registros');
+        Route::post('/zonas', [CatastroController::class, 'guardarZona'])->name('zonas.store');
+        Route::put('/zonas/{id}', [CatastroController::class, 'guardarZona'])->whereNumber('id')->name('zonas.update');
+        Route::post('/terrenos', [CatastroController::class, 'guardarTerreno'])->name('terrenos.store');
+        Route::put('/terrenos/{id}', [CatastroController::class, 'guardarTerreno'])->whereNumber('id')->name('terrenos.update');
+    });
+});
 Route::get('/dashboard/volumen-datos', [DashboardController::class, 'chartVolumeData'])
     ->middleware(['auth', 'internal.only', 'verified', 'route.permission'])
     ->name('dashboard.chart-volume-data');

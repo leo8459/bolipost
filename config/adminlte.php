@@ -367,6 +367,13 @@ $config = [
             'icon' => 'fas fa-user-shield',
             'submenu' => [
                 [
+                    'text' => 'Catastro privado',
+                    'icon' => 'fas fa-map-marked-alt',
+                    'url' => 'administrador/catastro',
+                    'active' => ['administrador/catastro*'],
+                    'can' => 'admin-only-menu',
+                ],
+                [
                     'text' => 'Bastiones',
                     'icon' => 'fas fa-shield-alt',
                     'submenu' => [
