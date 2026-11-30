@@ -66,8 +66,8 @@ class UserController extends Controller
             'ciudad' => 'required|string|max:255',
             'ci' => 'nullable|string|max:255',
             'provincia_origen' => 'nullable|string|max:255',
-            'empresa_id' => ['bail', 'required', 'integer', 'exists:empresa,id'],
-            'empresa_sucursal_id' => EmpresaSucursal::assignmentRules($request->input('empresa_id')),
+            'empresa_id' => ['bail', 'nullable', 'integer', 'exists:empresa,id'],
+            'empresa_sucursal_id' => EmpresaSucursal::assignmentRules($request->input('empresa_id'), required: false),
             'sucursal_id' => 'nullable|integer|exists:sucursales,id',
             'roles' => 'nullable|array',
             'roles.*' => 'integer|exists:roles,id',
@@ -84,8 +84,8 @@ class UserController extends Controller
         $user->regionales = [$user->ciudad];
         $user->provincia_origen = $this->normalizeNullableUppercase($request->input('provincia_origen'));
         $user->ci = $request->filled('ci') ? trim((string) $request->ci) : null;
-        $user->empresa_id = (int) $request->input('empresa_id');
-        $user->empresa_sucursal_id = (int) $request->input('empresa_sucursal_id');
+        $user->empresa_id = $request->filled('empresa_id') ? (int) $request->input('empresa_id') : null;
+        $user->empresa_sucursal_id = $request->filled('empresa_sucursal_id') ? (int) $request->input('empresa_sucursal_id') : null;
         $user->sucursal_id = $request->filled('sucursal_id') ? (int) $request->sucursal_id : null;
         $user->save();
 
@@ -226,8 +226,8 @@ class UserController extends Controller
             'ciudad' => 'required|string|max:255',
             'ci' => 'nullable|string|max:255',
             'provincia_origen' => 'nullable|string|max:255',
-            'empresa_id' => ['bail', 'required', 'integer', 'exists:empresa,id'],
-            'empresa_sucursal_id' => EmpresaSucursal::assignmentRules($request->input('empresa_id')),
+            'empresa_id' => ['bail', 'nullable', 'integer', 'exists:empresa,id'],
+            'empresa_sucursal_id' => EmpresaSucursal::assignmentRules($request->input('empresa_id'), required: false),
             'sucursal_id' => 'nullable|integer|exists:sucursales,id',
             'roles' => 'nullable|array',
             'roles.*' => 'integer|exists:roles,id',
@@ -246,8 +246,8 @@ class UserController extends Controller
         if ($request->filled('ci')) {
             $user->ci = trim((string) $request->ci);
         }
-        $user->empresa_id = (int) $request->input('empresa_id');
-        $user->empresa_sucursal_id = (int) $request->input('empresa_sucursal_id');
+        $user->empresa_id = $request->filled('empresa_id') ? (int) $request->input('empresa_id') : null;
+        $user->empresa_sucursal_id = $request->filled('empresa_sucursal_id') ? (int) $request->input('empresa_sucursal_id') : null;
         $user->sucursal_id = $request->filled('sucursal_id') ? (int) $request->sucursal_id : null;
 
         if ($request->filled('password')) {
@@ -641,7 +641,6 @@ class UserController extends Controller
     private function companyBranchMessages(): array
     {
         return [
-            'empresa_id.required' => 'Selecciona una empresa.',
             'empresa_codigo.required' => 'Indica el código de la empresa.',
             'empresa_sucursal_id.required' => 'Selecciona una sucursal de la empresa.',
             'empresa_sucursal_id.exists' => 'La sucursal seleccionada debe pertenecer a la empresa elegida.',

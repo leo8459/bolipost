@@ -257,7 +257,7 @@ class Users extends Component
             $user->regionales = $regionales;
             $user->provincia_origen = $this->normalizeProvinciaOrigen();
             $user->ci = $ciValue !== '' ? $ciValue : null;
-            $user->empresa_id = (int) $this->empresa_id;
+            $user->empresa_id = filled($this->empresa_id) ? (int) $this->empresa_id : null;
             $user->empresa_sucursal_id = filled($this->empresa_sucursal_id) ? (int) $this->empresa_sucursal_id : null;
             $user->sucursal_id = ! $this->empresaMode && filled($this->sucursal_id) ? (int) $this->sucursal_id : null;
             DB::transaction(function () use ($user): void {
@@ -588,8 +588,8 @@ class Users extends Component
             'regionalesSeleccionadas.*' => ['required', 'string', Rule::in($regionales)],
             'ci' => ['nullable', 'string', 'max:255'],
             'provincia_origen' => ['nullable', 'string', 'max:255'],
-            'empresa_id' => ['bail', 'required', 'integer', 'exists:empresa,id'],
-            'empresa_sucursal_id' => EmpresaSucursal::assignmentRules($this->empresa_id, required: ! $this->empresaMode),
+            'empresa_id' => ['bail', $this->empresaMode ? 'required' : 'nullable', 'integer', 'exists:empresa,id'],
+            'empresa_sucursal_id' => EmpresaSucursal::assignmentRules($this->empresa_id, required: false),
             'sucursal_id' => ['nullable', 'integer', 'exists:sucursales,id'],
             'roleIds' => ['nullable', 'array'],
             'roleIds.*' => ['integer', 'exists:roles,id'],
@@ -609,16 +609,8 @@ class Users extends Component
             'regionalesSeleccionadas.*' => ['required', 'string', Rule::in($regionales)],
             'ci' => ['nullable', 'string', 'max:255'],
             'provincia_origen' => ['nullable', 'string', 'max:255'],
-            'empresa_id' => [
-                'bail',
-                $this->empresaMode ? 'required' : 'nullable',
-                'integer',
-                'exists:empresa,id',
-            ],
-            'empresa_sucursal_id' => EmpresaSucursal::assignmentRules(
-                $this->empresa_id,
-                required: ! $this->empresaMode && filled($this->empresa_id)
-            ),
+            'empresa_id' => ['bail', $this->empresaMode ? 'required' : 'nullable', 'integer', 'exists:empresa,id'],
+            'empresa_sucursal_id' => EmpresaSucursal::assignmentRules($this->empresa_id, required: false),
             'sucursal_id' => ['nullable', 'integer', 'exists:sucursales,id'],
             'roleIds' => ['nullable', 'array'],
             'roleIds.*' => ['integer', 'exists:roles,id'],
@@ -656,7 +648,6 @@ class Users extends Component
     {
         return [
             'empresa_id.required' => 'Selecciona una empresa.',
-            'empresa_sucursal_id.required' => 'Selecciona una sucursal de la empresa.',
             'empresa_sucursal_id.exists' => 'La sucursal seleccionada debe pertenecer a la empresa elegida.',
         ];
     }

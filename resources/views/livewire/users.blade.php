@@ -1167,10 +1167,6 @@
                         </button>
                     </div>
                     <div class="modal-body">
-                        @php
-                            $empresaObligatoria = ! $editingId || $empresaMode;
-                            $sucursalEmpresaObligatoria = ! $empresaMode && (! $editingId || (bool) $selectedEmpresaId);
-                        @endphp
                         <div class="row">
                             <div class="col-md-6">
                                 <div class="form-group">
@@ -1265,14 +1261,14 @@
                                 <div class="form-group">
                                     <label for="userEmpresaId">
                                         Empresa
-                                        @if($empresaObligatoria)
+                                        @if($empresaMode)
                                             <span class="required-star">*</span>
                                         @else
                                             (opcional)
                                         @endif
                                     </label>
-                                    <select id="userEmpresaId" wire:model.change="empresa_id" class="form-control" {{ $empresaObligatoria ? 'required' : '' }}>
-                                        <option value="">{{ $editingId && ! $empresaMode ? 'Sin empresa asignada' : 'Selecciona una empresa' }}</option>
+                                    <select id="userEmpresaId" wire:model.change="empresa_id" class="form-control" @required($empresaMode)>
+                                        <option value="">{{ $empresaMode ? 'Selecciona una empresa' : 'Sin empresa asignada' }}</option>
                                         @foreach($empresas as $empresa)
                                             <option value="{{ $empresa->id }}">
                                                 {{ $empresa->codigo_cliente }} - {{ $empresa->nombre }} ({{ $empresa->sigla }})
@@ -1284,18 +1280,11 @@
                             </div>
                             <div class="col-md-6">
                                 <div class="form-group">
-                                    <label for="userEmpresaSucursalId">
-                                        Sucursal de empresa
-                                        @if(! $sucursalEmpresaObligatoria)
-                                            (opcional)
-                                        @else
-                                            <span class="required-star">*</span>
-                                        @endif
-                                    </label>
+                                    <label for="userEmpresaSucursalId">Sucursal de empresa (opcional)</label>
                                     <select id="userEmpresaSucursalId" wire:key="user-empresa-sucursal-{{ $selectedEmpresaId }}"
-                                        wire:model="empresa_sucursal_id" class="form-control" {{ $sucursalEmpresaObligatoria ? 'required' : '' }}
+                                        wire:model="empresa_sucursal_id" class="form-control"
                                         @disabled(! $selectedEmpresaId) wire:loading.attr="disabled" wire:target="empresa_id">
-                                        <option value="">{{ $selectedEmpresaId ? ($empresaMode ? 'Sin sucursal' : 'Selecciona una sucursal') : ($editingId && ! $empresaMode ? 'Sin sucursal de empresa' : 'Selecciona una empresa primero') }}</option>
+                                        <option value="">{{ $selectedEmpresaId ? 'Sin sucursal' : 'Selecciona una empresa primero' }}</option>
                                         @foreach($sucursalesEmpresa as $sucursalEmpresa)
                                             <option value="{{ $sucursalEmpresa->id }}">{{ $sucursalEmpresa->etiqueta }}</option>
                                         @endforeach

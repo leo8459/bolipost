@@ -123,14 +123,13 @@
             $opcionesSucursal = $sucursalesEmpresa[$empresaSeleccionada] ?? [];
         @endphp
         <div class="form-group mb-3">
-            <label for="empresa_id">Empresa *</label>
+            <label for="empresa_id">Empresa (opcional)</label>
             <select
                 id="empresa_id"
                 name="empresa_id"
                 class="form-control @error('empresa_id') is-invalid @enderror"
-                required
             >
-                <option value="">Selecciona una empresa</option>
+                <option value="">Sin empresa asignada</option>
                 @foreach(($empresas ?? collect()) as $empresa)
                     <option
                         value="{{ $empresa->id }}"
@@ -146,11 +145,11 @@
         </div>
 
         <div class="form-group mb-3">
-            <label for="empresa_sucursal_id">Sucursal de empresa *</label>
+            <label for="empresa_sucursal_id">Sucursal de empresa (opcional)</label>
             <select id="empresa_sucursal_id" name="empresa_sucursal_id"
-                class="form-control @error('empresa_sucursal_id') is-invalid @enderror" required
+                class="form-control @error('empresa_sucursal_id') is-invalid @enderror"
                 @disabled(! $empresaSeleccionada)>
-                <option value="">{{ $empresaSeleccionada ? 'Selecciona una sucursal' : 'Selecciona una empresa primero' }}</option>
+                <option value="">{{ $empresaSeleccionada ? 'Sin sucursal' : 'Selecciona una empresa primero' }}</option>
                 @foreach($opcionesSucursal as $opcion)
                     <option value="{{ $opcion['id'] }}" @selected($sucursalSeleccionada === (int) $opcion['id'])>{{ $opcion['label'] }}</option>
                 @endforeach
@@ -268,7 +267,7 @@
             const empresaId = empresaSelect.value;
             const sucursales = sucursalesPorEmpresa[empresaId] || [];
             sucursalEmpresaSelect.replaceChildren(new Option(
-                empresaId ? 'Selecciona una sucursal' : 'Selecciona una empresa primero',
+                empresaId ? 'Sin sucursal' : 'Selecciona una empresa primero',
                 '',
             ));
             for (const sucursal of sucursales) {

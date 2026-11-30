@@ -249,6 +249,41 @@ class EmpresaSucursalesTest extends TestCase
         $this->assertTrue($user->sucursal->is($billingBranch));
     }
 
+    public function test_standard_user_form_saves_with_optional_company_and_branch(): void
+    {
+        $admin = User::factory()->create();
+        foreach (['users.create', 'users.store', 'users.edit', 'users.update'] as $permission) {
+            $admin->givePermissionTo(Permission::create(['name' => $permission]));
+        }
+        $company = $this->createEmpresa('Andina');
+        $branch = $company->sucursales()->create(['nombre' => 'Sucursal Centro']);
+
+        $component = Livewire::actingAs($admin)->test(Users::class)
+            ->call('openCreateModal')
+            ->assertSee(['(opcional)', 'Sin empresa asignada', 'Sucursal de empresa (opcional)'])
+            ->set('name', 'Nuevo usuario')
+            ->set('alias', 'nuevo')
+            ->set('email', 'nuevo@example.com')
+            ->set('password', 'password')
+            ->set('regionalesSeleccionadas', ['LA PAZ'])
+            ->set('empresa_sucursal_id', (string) $branch->id)
+            ->call('saveUser')->assertHasErrors(['empresa_sucursal_id' => 'exists'])
+            ->set('empresa_sucursal_id', '')
+            ->call('saveUser')->assertHasNoErrors();
+
+        $user = User::query()->where('alias', 'nuevo')->sole();
+        $this->assertNull($user->empresa_id);
+        $this->assertNull($user->empresa_sucursal_id);
+        $this->assertNull($user->sucursal_id);
+
+        $component->call('openEditModal', $user->id)
+            ->set('empresa_id', (string) $company->id)
+            ->call('saveUser')->assertHasNoErrors();
+
+        $this->assertTrue($user->refresh()->empresa->is($company));
+        $this->assertNull($user->empresa_sucursal_id);
+    }
+
     public function test_standard_user_controller_and_import_validate_company_branch(): void
     {
         $company = $this->createEmpresa('Andina');
@@ -262,14 +297,6 @@ class EmpresaSucursalesTest extends TestCase
         ];
 
         try {
-            $controller->store(Request::create('/users', 'POST', [...$payload, 'empresa_id' => null, 'empresa_sucursal_id' => null]));
-            $this->fail('A user without company and branch was accepted.');
-        } catch (ValidationException $exception) {
-            $this->assertArrayHasKey('empresa_id', $exception->errors());
-            $this->assertArrayHasKey('empresa_sucursal_id', $exception->errors());
-        }
-
-        try {
             $controller->store(Request::create('/users', 'POST', $payload));
             $this->fail('A branch from a different company was accepted.');
         } catch (ValidationException $exception) {
@@ -278,6 +305,16 @@ class EmpresaSucursalesTest extends TestCase
 
         $controller->store(Request::create('/users', 'POST', [...$payload, 'empresa_id' => $otherCompany->id]));
         $this->assertDatabaseHas('users', ['alias' => 'nuevo', 'empresa_id' => $otherCompany->id, 'empresa_sucursal_id' => $branch->id]);
+
+        $user = User::query()->where('alias', 'nuevo')->sole();
+        $controller->update(Request::create('/users/'.$user->id, 'PUT', [...$payload, 'empresa_sucursal_id' => '']), $user);
+        $this->assertDatabaseHas('users', ['id' => $user->id, 'empresa_id' => $company->id, 'empresa_sucursal_id' => null]);
+
+        $controller->store(Request::create('/users', 'POST', [
+            ...$payload, 'alias' => 'sin-empresa', 'email' => 'sin-empresa@example.com',
+            'empresa_id' => null, 'empresa_sucursal_id' => null,
+        ]));
+        $this->assertDatabaseHas('users', ['alias' => 'sin-empresa', 'empresa_id' => null, 'empresa_sucursal_id' => null]);
 
         Role::create(['name' => 'empresa']);
         $file = UploadedFile::fake()->createWithContent('usuarios.csv', implode("\n", [
