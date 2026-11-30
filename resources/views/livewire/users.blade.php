@@ -836,7 +836,7 @@
                         <div class="flex-grow-1">
                             <label class="mb-1 font-weight-bold">Importar usuarios masivamente</label>
                             <input type="file" name="archivo" class="form-control" accept=".xlsx,.xls,.csv" required>
-                            <small class="text-muted">Usa la plantilla para crear usuarios nuevos. Si el alias o email ya existen, esa fila no se importa.</small>
+                            <small class="text-muted">Usa la plantilla para crear usuarios nuevos. Puedes dejar empresa_sucursal_id en blanco. Si el alias o email ya existen, esa fila no se importa.</small>
                             <div class="users-import-progress" id="users-import-progress">
                                 <div class="d-flex justify-content-between small text-muted mb-1">
                                     <span id="users-import-progress-text">Preparando importacion...</span>

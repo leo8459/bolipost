@@ -578,6 +578,8 @@
                             <div class="alert alert-warning">
                                 Los datos y el PDF vigentes se respaldaran en el historial. Debes cambiar las dos fechas antes de guardar.
                             </div>
+                        @elseif(! $editingId)
+                            <p class="muted small mb-3">Puedes crear la empresa y agregar sucursales después, si las necesitas.</p>
                         @endif
                         <div class="empresa-modal-grid">
                             <div class="form-group form-span-2">

@@ -19,6 +19,8 @@ use Illuminate\Validation\ValidationException;
 use Livewire\Livewire;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -44,7 +46,11 @@ class EmpresaSucursalesTest extends TestCase
             '2026_05_07_090000_create_app_settings_table.php',
             '2026_06_08_104500_add_regionales_to_users_table.php',
             '2026_06_17_140500_add_contrato_fields_to_empresa_table.php',
+            '2026_06_17_143000_add_documento_pdf_path_to_empresa_table.php',
+            '2026_06_18_153000_add_auto_baja_empresa_at_to_users_table.php',
             '2026_07_22_000001_add_provincia_origen_to_users_table.php',
+            '2026_08_24_130000_create_empresa_historiales_table.php',
+            '2026_08_26_000000_add_nit_to_empresa_table.php',
             self::MIGRATION,
             '2026_11_24_120000_add_must_change_password_to_users_table.php',
         ] as $filename) {
@@ -113,12 +119,35 @@ class EmpresaSucursalesTest extends TestCase
         $this->assertSame(['Centro' => 'SUCRE', 'Sur' => 'TARIJA'], $company->sucursales()->orderBy('nombre')->pluck('ciudad', 'nombre')->all());
     }
 
+    public function test_company_can_be_created_without_branches(): void
+    {
+        $admin = User::factory()->create();
+        $admin->givePermissionTo(Permission::create(['name' => 'feature.empresas.create']));
+
+        Livewire::actingAs($admin)->test(Empresas::class)
+            ->call('openCreateModal')
+            ->set('nombre', 'Andina')
+            ->set('sigla', 'AND')
+            ->set('codigo_cliente', 'AND01')
+            ->set('nit', '123456789')
+            ->set('clasificacion', 'PRIVADA')
+            ->set('documentacion_legal', 'CONTRATO')
+            ->set('inicio_contrato', now()->toDateString())
+            ->set('fin_contrato', now()->addYear()->toDateString())
+            ->set('cobertura', 'Nacional')
+            ->call('save')->assertHasNoErrors()->assertDispatched('closeEmpresaModal');
+
+        $this->assertDatabaseHas('empresa', ['codigo_cliente' => 'AND01', 'nombre' => 'ANDINA']);
+        $this->assertDatabaseCount('empresa_sucursales', 0);
+    }
+
     public function test_company_user_can_be_created_without_a_branch(): void
     {
         config(['auth.company_initial_password' => 'Temporal.2026']);
         $admin = User::factory()->create();
         $admin->givePermissionTo(Permission::create(['name' => 'feature.users.empresas.create']));
         $company = $this->createEmpresa('Andina');
+        $company->sucursales()->create(['nombre' => 'Sucursal Central']);
 
         Livewire::actingAs($admin)->test(Users::class, ['empresaMode' => true])
             ->assertDontSee('Temporal.2026')
@@ -131,7 +160,7 @@ class EmpresaSucursalesTest extends TestCase
             ->set('regionalesSeleccionadas', ['LA PAZ'])
             ->call('saveUser')->assertHasErrors(['empresa_id' => 'required'])
             ->set('empresa_id', (string) $company->id)
-            ->assertSee('Sin sucursal')
+            ->assertSee(['Sin sucursal', 'Sucursal Central'])
             ->call('saveUser')->assertHasNoErrors()->assertDontSee('Temporal.2026');
 
         $this->assertDatabaseHas('users', [
@@ -317,15 +346,26 @@ class EmpresaSucursalesTest extends TestCase
         $this->assertDatabaseHas('users', ['alias' => 'sin-empresa', 'empresa_id' => null, 'empresa_sucursal_id' => null]);
 
         Role::create(['name' => 'empresa']);
-        $file = UploadedFile::fake()->createWithContent('usuarios.csv', implode("\n", [
-            'name,alias,email,password,ciudad,ci,rol,empresa_codigo,sucursal_id,empresa_sucursal_id',
-            "Fila válida,importado,importado@example.com,password,LA PAZ,,empresa,{$otherCompany->codigo_cliente},,{$branch->id}",
-            "Fila inválida,invalido,invalido@example.com,password,LA PAZ,,empresa,{$company->codigo_cliente},,{$branch->id}",
-        ]));
+        $spreadsheet = new Spreadsheet();
+        $spreadsheet->getActiveSheet()->setTitle('Usuarios')->fromArray([
+            ['name', 'alias', 'email', 'password', 'ciudad', 'ci', 'rol', 'empresa_codigo', 'sucursal_id', 'empresa_sucursal_id'],
+            ['Fila válida', 'importado', 'importado@example.com', 'password', 'LA PAZ', null, 'empresa', $otherCompany->codigo_cliente, null, $branch->id],
+            ['Fila inválida', 'invalido', 'invalido@example.com', 'password', 'LA PAZ', null, 'empresa', $company->codigo_cliente, null, $branch->id],
+            ['Sin sucursal', 'sin-sucursal', 'sin-sucursal@example.com', 'password', 'LA PAZ', null, 'empresa', $company->codigo_cliente],
+            ['Sin empresa', 'falta-empresa', 'falta-empresa@example.com', 'password', 'LA PAZ', null, 'empresa'],
+        ]);
+        $excel = fopen('php://memory', 'w+b');
+        (new Xlsx($spreadsheet))->save($excel);
+        rewind($excel);
+        $file = UploadedFile::fake()->createWithContent('usuarios.xlsx', stream_get_contents($excel));
+        fclose($excel);
+
         $controller->import(Request::create('/users/import', 'POST', files: ['archivo' => $file]));
 
         $this->assertDatabaseHas('users', ['alias' => 'importado', 'empresa_id' => $otherCompany->id, 'empresa_sucursal_id' => $branch->id]);
+        $this->assertDatabaseHas('users', ['alias' => 'sin-sucursal', 'empresa_id' => $company->id, 'empresa_sucursal_id' => null]);
         $this->assertDatabaseMissing('users', ['alias' => 'invalido']);
+        $this->assertDatabaseMissing('users', ['alias' => 'falta-empresa']);
     }
 
     public function test_database_rejects_mismatched_pairs(): void

@@ -9,13 +9,35 @@
                 <div class="card">
                     <div class="card-header">
                         <span>Clientes DELIVERY EXPRESS</span>
-                        <span class="badge badge-primary float-right">{{ number_format($clientes->total(), 0, ',', '.') }} clientes</span>
+                        <span class="badge badge-primary float-right">
+                            {{ trans_choice(
+                                $search === '' ? '{1} :count cliente|[0,*] :count clientes' : '{1} :count coincidencia|[0,*] :count coincidencias',
+                                $clientes->total(),
+                                ['count' => number_format($clientes->total(), 0, ',', '.')],
+                            ) }}
+                        </span>
                     </div>
 
                     <div class="card-body">
-                        <div class="alert alert-info">
-                            Aquí se muestran todas las cuentas registradas en el portal de Delivery Express. Usa la paginación para recorrer la lista completa.
-                        </div>
+                        <form method="GET" action="{{ route('clientes-admin.index') }}" role="search" class="mb-3">
+                            <div class="row">
+                                <div class="col-md-9 col-lg-7">
+                                    <label for="clientes-search">Buscar clientes</label>
+                                    <div class="input-group">
+                                        <input type="search" id="clientes-search" name="q" class="form-control"
+                                            value="{{ $search }}" placeholder="Nombre, correo, código, CI o teléfono">
+                                        <div class="input-group-append">
+                                            <button type="submit" class="btn btn-primary">
+                                                <i class="fas fa-search mr-1" aria-hidden="true"></i>Buscar
+                                            </button>
+                                            @if ($search !== '')
+                                                <a href="{{ route('clientes-admin.index') }}" class="btn btn-outline-secondary">Limpiar</a>
+                                            @endif
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </form>
 
                         <div class="table-responsive">
                             <table class="table table-striped table-hover">
@@ -32,7 +54,7 @@
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    @foreach ($clientes as $cliente)
+                                    @forelse ($clientes as $cliente)
                                         <tr>
                                             <td>{{ ++$i }}</td>
                                             <td>{{ $cliente->name }}</td>
@@ -61,7 +83,13 @@
                                                 @endif
                                             </td>
                                         </tr>
-                                    @endforeach
+                                    @empty
+                                        <tr>
+                                            <td colspan="8" class="text-center text-muted py-4">
+                                                {{ $search === '' ? 'No hay clientes registrados.' : 'No se encontraron clientes para esta búsqueda.' }}
+                                            </td>
+                                        </tr>
+                                    @endforelse
                                 </tbody>
                             </table>
                         </div>

@@ -67,7 +67,7 @@ class UserController extends Controller
             'ci' => 'nullable|string|max:255',
             'provincia_origen' => 'nullable|string|max:255',
             'empresa_id' => ['bail', 'nullable', 'integer', 'exists:empresa,id'],
-            'empresa_sucursal_id' => EmpresaSucursal::assignmentRules($request->input('empresa_id'), required: false),
+            'empresa_sucursal_id' => EmpresaSucursal::assignmentRules($request->input('empresa_id')),
             'sucursal_id' => 'nullable|integer|exists:sucursales,id',
             'roles' => 'nullable|array',
             'roles.*' => 'integer|exists:roles,id',
@@ -227,7 +227,7 @@ class UserController extends Controller
             'ci' => 'nullable|string|max:255',
             'provincia_origen' => 'nullable|string|max:255',
             'empresa_id' => ['bail', 'nullable', 'integer', 'exists:empresa,id'],
-            'empresa_sucursal_id' => EmpresaSucursal::assignmentRules($request->input('empresa_id'), required: false),
+            'empresa_sucursal_id' => EmpresaSucursal::assignmentRules($request->input('empresa_id')),
             'sucursal_id' => 'nullable|integer|exists:sucursales,id',
             'roles' => 'nullable|array',
             'roles.*' => 'integer|exists:roles,id',
@@ -376,7 +376,7 @@ class UserController extends Controller
         $sheet = $spreadsheet->getActiveSheet();
         $sheet->setTitle('Usuarios');
 
-        $headers = ['name *', 'alias *', 'email *', 'password *', 'ciudad *', 'ci', 'rol *', 'empresa_codigo *', 'sucursal_id', 'empresa_sucursal_id *'];
+        $headers = ['name *', 'alias *', 'email *', 'password *', 'ciudad *', 'ci', 'rol *', 'empresa_codigo *', 'sucursal_id', 'empresa_sucursal_id'];
         $sheet->fromArray($headers, null, 'A1');
         $sheet->fromArray([
             'Juan Perez',
@@ -474,7 +474,7 @@ class UserController extends Controller
             ['3) Los campos rol, ciudad y empresa_codigo tienen combo box.'],
             ['4) password debe tener al menos 8 caracteres.'],
             ['5) alias y email no deben repetirse. Si ya existen, la fila no se importa.'],
-            ['6) Usa la hoja Sucursales de empresa para elegir empresa_codigo y empresa_sucursal_id de la misma fila.'],
+            ['6) empresa_sucursal_id es opcional. Consulta la hoja Sucursales de empresa para elegir una sucursal.'],
             ['7) sucursal_id es opcional y corresponde a la sucursal de Facturación.'],
         ], null, 'A1');
         $instructions->getColumnDimension('A')->setWidth(96);
@@ -553,7 +553,7 @@ class UserController extends Controller
                     'rol' => ['required', 'string', 'exists:roles,name'],
                     'empresa_codigo' => ['bail', 'required', 'string', 'exists:empresa,codigo_cliente'],
                     'sucursal_id' => ['nullable', 'integer', 'exists:sucursales,id'],
-                    'empresa_sucursal_id' => ['bail', 'required', 'integer', 'exists:empresa_sucursales,id'],
+                    'empresa_sucursal_id' => ['bail', 'nullable', 'integer', 'exists:empresa_sucursales,id'],
                 ], $this->companyBranchMessages());
 
                 if ($validator->fails()) {
@@ -561,11 +561,22 @@ class UserController extends Controller
                     continue;
                 }
 
-                $sucursalEmpresa = EmpresaSucursal::query()
-                    ->whereHas('empresa', fn ($query) => $query->where('codigo_cliente', $payload['empresa_codigo']))
-                    ->find((int) $payload['empresa_sucursal_id']);
-                if (! $sucursalEmpresa) {
-                    $errors[] = 'Fila ' . $rowNumber . ': la sucursal debe pertenecer a la empresa indicada.';
+                $sucursalEmpresa = null;
+                if ($payload['empresa_sucursal_id'] !== '') {
+                    $sucursalEmpresa = EmpresaSucursal::query()
+                        ->whereHas('empresa', fn ($query) => $query->where('codigo_cliente', $payload['empresa_codigo']))
+                        ->find((int) $payload['empresa_sucursal_id']);
+
+                    if (! $sucursalEmpresa) {
+                        $errors[] = 'Fila ' . $rowNumber . ': la sucursal debe pertenecer a la empresa indicada.';
+                        continue;
+                    }
+                }
+
+                $empresaId = $sucursalEmpresa?->empresa_id
+                    ?? Empresa::query()->where('codigo_cliente', $payload['empresa_codigo'])->value('id');
+                if ($empresaId === null) {
+                    $errors[] = 'Fila ' . $rowNumber . ': el código de empresa indicado no existe.';
                     continue;
                 }
 
@@ -576,8 +587,8 @@ class UserController extends Controller
                 $user->ciudad = strtoupper($payload['ciudad']);
                 $user->regionales = [$user->ciudad];
                 $user->ci = $payload['ci'] !== '' ? $payload['ci'] : null;
-                $user->empresa_id = $sucursalEmpresa->empresa_id;
-                $user->empresa_sucursal_id = $sucursalEmpresa->id;
+                $user->empresa_id = $empresaId;
+                $user->empresa_sucursal_id = $sucursalEmpresa?->id;
                 $user->sucursal_id = $payload['sucursal_id'] !== '' ? (int) $payload['sucursal_id'] : null;
                 if ($payload['password'] !== '') {
                     $user->password = Hash::make($payload['password']);
@@ -642,7 +653,6 @@ class UserController extends Controller
     {
         return [
             'empresa_codigo.required' => 'Indica el código de la empresa.',
-            'empresa_sucursal_id.required' => 'Selecciona una sucursal de la empresa.',
             'empresa_sucursal_id.exists' => 'La sucursal seleccionada debe pertenecer a la empresa elegida.',
         ];
     }

@@ -3,21 +3,42 @@
 namespace App\Http\Controllers;
 
 use App\Models\Cliente;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\View\View;
 
 class ClientManagementController extends Controller
 {
-    public function index()
+    public function index(Request $request): View
     {
-        $clientes = Cliente::query()
-            ->orderByDesc('id')
-            ->paginate(20);
+        $term = $request->query('q');
+        $search = is_string($term) ? trim($term) : '';
+        $query = Cliente::query()->with('roles');
 
-        return view('client-management.index', compact('clientes'))
-            ->with('i', (request()->input('page', 1) - 1) * $clientes->perPage());
+        if ($search !== '') {
+            $pattern = '%'.strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']).'%';
+
+            $query->where(function (Builder $matches) use ($pattern): void {
+                foreach (['name', 'email', 'codigo_cliente', 'rol', 'provider', 'numero_carnet', 'complemento', 'razon_social', 'telefono', 'direccion'] as $column) {
+                    $matches->orWhereRaw("LOWER({$column}) LIKE LOWER(?) ESCAPE '!'", [$pattern]);
+                }
+
+                $matches->orWhereHas('roles', function (Builder $roles) use ($pattern): void {
+                    $roles->whereRaw("LOWER(name) LIKE LOWER(?) ESCAPE '!'", [$pattern]);
+                });
+            });
+        }
+
+        $clientes = $query
+            ->orderByDesc('id')
+            ->paginate(20)
+            ->withQueryString();
+
+        return view('client-management.index', compact('clientes', 'search'))
+            ->with('i', ($clientes->currentPage() - 1) * $clientes->perPage());
     }
 
     public function impersonate(Request $request, Cliente $cliente): RedirectResponse
