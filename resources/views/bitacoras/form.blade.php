@@ -487,7 +487,7 @@
                             type="number"
                             step="0.001"
                             min="0"
-                            max="150"
+                            max="{{ $maxPesoKg }}"
                             id="peso"
                             name="peso"
                             value="{{ old('peso', $bitacora->peso) }}"
@@ -498,7 +498,7 @@
                         @error('peso')
                             <div class="invalid-feedback">{{ $message }}</div>
                         @enderror
-                        <small class="bitacora-form-helper is-info">Máximo: 150 kg. El peso detectado se puede corregir manualmente.</small>
+                        <small class="bitacora-form-helper is-info">Peso máximo de {{ $maxPesoKg }} kg. El peso detectado se puede corregir manualmente.</small>
                     </div>
                 </div>
             </div>

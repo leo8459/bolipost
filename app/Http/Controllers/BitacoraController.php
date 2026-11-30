@@ -30,6 +30,8 @@ use Maatwebsite\Excel\Facades\Excel;
 
 class BitacoraController extends Controller
 {
+    private const MAX_PESO_KG = 700;
+
     private const FACTURA_IMAGE_MAX_PIXELS = 16_000_000;
 
     private const FACTURA_IMAGE_MAX_SIDE = 1400;
@@ -564,6 +566,7 @@ class BitacoraController extends Controller
 
         return view('bitacoras.create', [
             'bitacora' => new Bitacora(),
+            'maxPesoKg' => self::MAX_PESO_KG,
             'pendingCn33Alert' => $this->cn33Service->getPendingRegistrationAlert(regional: $regionalScope),
         ]);
     }
@@ -802,11 +805,11 @@ class BitacoraController extends Controller
                 'provincia' => ['nullable', 'string', 'max:255'],
                 'factura' => ['required', 'string', 'max:255'],
                 'precio_total' => ['required', 'numeric', 'min:0'],
-                'peso' => ['required', 'numeric', 'min:0', 'max:150'],
+                'peso' => ['required', 'numeric', 'min:0', 'max:' . self::MAX_PESO_KG],
                 'imagen_factura' => ['required', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
             ],
             [
-                'peso.max' => 'El peso no puede ser mayor a 150 kg.',
+                'peso.max' => 'El peso no puede ser mayor a :max kg.',
             ],
             [
                 'cod_especial' => 'cod especial',

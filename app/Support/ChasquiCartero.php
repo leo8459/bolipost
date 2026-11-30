@@ -3,6 +3,8 @@
 namespace App\Support;
 
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class ChasquiCartero
@@ -14,6 +16,12 @@ class ChasquiCartero
         'cartero_ems',
         'carteros_ems',
     ];
+
+    /** @return Builder<User> */
+    public static function usuariosHabilitados(): Builder
+    {
+        return User::query()->whereHas('roles', fn (Builder $roles) => $roles->whereIn(DB::raw('LOWER(TRIM(roles.name))'), self::ROLES));
+    }
 
     public static function isAllowed(?User $user): bool
     {

@@ -65,10 +65,26 @@
     box-shadow: 0 5px 18px #1738440b;
 }
 .catastro-sidebar { border-right: 1px solid var(--cat-line); min-width: 0; }
-.catastro-filters, .catastro-terrenos, .catastro-editor { padding: 1rem; }
-.catastro-filters { border-bottom: 1px solid var(--cat-line); }
-.catastro-filters label, .catastro-form-grid label { display: block; font-size: .8rem; margin-bottom: .25rem; }
+.catastro-filters, .catastro-mis-zonas, .catastro-terrenos, .catastro-editor { padding: 1rem; }
+.catastro-filters, .catastro-mis-zonas { border-bottom: 1px solid var(--cat-line); }
+.catastro-filters label, .catastro-mis-zonas label, .catastro-form-grid label { display: block; font-size: .8rem; margin-bottom: .25rem; }
 .catastro-filters label { margin-top: .65rem; }
+.catastro-mis-zonas label { margin-top: .5rem; }
+.catastro-mis-zonas .catastro-results { max-height: 9rem; }
+.catastro-cartero-picker { padding: .55rem .65rem .65rem; background: #f1f7f7; border-radius: .5rem; min-width: 0; }
+.catastro-cartero-picker legend { float: none; width: auto; padding: 0 .2rem; margin: 0; font-size: .85rem; font-weight: 700; }
+.catastro-cartero-opciones { max-height: 10rem; overflow-y: auto; margin-top: .3rem; }
+.catastro-form-grid .catastro-cartero-opcion {
+    display: flex;
+    align-items: flex-start;
+    gap: .4rem;
+    margin: 0;
+    padding: .38rem .25rem;
+    cursor: pointer;
+}
+.catastro-cartero-opcion + .catastro-cartero-opcion { border-top: 1px solid var(--cat-line); }
+.catastro-cartero-opcion input { margin-top: .18rem; accent-color: var(--cat-teal); }
+.catastro-cartero-opcion small { display: block; color: var(--cat-muted); }
 .catastro .form-control, .catastro-unlock .form-control {
     color: var(--cat-ink);
     border-color: #cbdcde;
@@ -151,6 +167,9 @@
 #catastro-map { height: clamp(32rem, 70vh, 55rem); background: #e2eceb; z-index: 0; }
 #catastro-map.catastro-map-drawing { cursor: crosshair; }
 #catastro-map.catastro-map-grid, #catastro-map.catastro-map-grid .leaflet-interactive { cursor: crosshair; }
+#catastro-map.catastro-map-combining .leaflet-barrios-pane .leaflet-interactive { cursor: crosshair; }
+#catastro-map.catastro-map-combining .leaflet-zonas-pane .leaflet-interactive,
+#catastro-map.catastro-map-combining .leaflet-terrenos-pane .leaflet-interactive { pointer-events: none; }
 .catastro-vertex, .catastro-midpoint {
     display: grid;
     place-items: center;

@@ -29,6 +29,7 @@
         </form>
     </header>
     <p id="catastro-status" class="catastro-status" role="status" hidden></p>
+    <button id="catastro-reintentar-registros" class="catastro-secondary mb-2" type="button" hidden>Reintentar cargar registros</button>
 
     <div class="catastro-workspace">
         <aside class="catastro-sidebar" aria-label="Búsqueda y fichas">
@@ -44,16 +45,26 @@
                     <select id="catastro-municipio" class="form-control"></select>
                     <label for="catastro-zona">Barrio o zona</label>
                     <select id="catastro-zona" class="form-control"></select>
-                    <button id="catastro-edit-zone" class="catastro-muted-button" type="button" hidden>Editar zona seleccionada</button>
+                    <button id="catastro-edit-zone" class="catastro-muted-button" type="button" hidden>Editar zona y referencias</button>
                     <div id="catastro-barrio-info" class="catastro-municipio-info" aria-live="polite" hidden></div>
                     <div id="catastro-municipio-info" class="catastro-municipio-info" hidden></div>
                 </div>
 
-                <div class="catastro-terrenos">
+                <section class="catastro-mis-zonas" aria-labelledby="catastro-mis-zonas-title">
                     <div class="catastro-list-heading">
-                        <h2>Terrenos <span id="catastro-count">0</span></h2>
-                        <button id="catastro-new-zone" class="catastro-muted-button" type="button"><i class="fas fa-plus" aria-hidden="true"></i> Zona</button>
+                        <h2 id="catastro-mis-zonas-title">Mis zonas</h2>
+                        <button id="catastro-new-zone" class="catastro-secondary" type="button" disabled><i class="fas fa-plus" aria-hidden="true"></i> Crear zona</button>
                     </div>
+                    <button id="catastro-new-group" class="catastro-muted-button mt-1" type="button" disabled><i class="fas fa-layer-group" aria-hidden="true"></i> Combinar barrios</button>
+                    <div id="catastro-cartero-filtro-box" hidden>
+                        <label for="catastro-cartero-filtro">Filtrar por cartero de referencia</label>
+                        <select id="catastro-cartero-filtro" class="form-control"></select>
+                    </div>
+                    <div id="catastro-zonas-propias" class="catastro-results"></div>
+                </section>
+
+                <div class="catastro-terrenos">
+                    <div class="catastro-list-heading"><h2>Terrenos <span id="catastro-count">0</span></h2></div>
                     <label class="sr-only" for="catastro-search">Buscar terrenos</label>
                     <div class="catastro-search">
                         <i class="fas fa-search" aria-hidden="true"></i>
@@ -87,6 +98,14 @@
                     <label class="catastro-full" data-zona>Descripción
                         <textarea class="form-control" name="descripcion" rows="2" maxlength="2000"></textarea>
                     </label>
+                    <fieldset class="catastro-full catastro-cartero-picker" data-zona>
+                        <legend>Carteros de referencia</legend>
+                        <p class="catastro-empty mb-2">Referencias del Catastro para comparar cobertura y entregas.</p>
+                        <label class="sr-only" for="catastro-cartero-buscar">Buscar carteros por nombre o ciudad</label>
+                        <input class="form-control" type="search" id="catastro-cartero-buscar" placeholder="Nombre o ciudad" autocomplete="off">
+                        <div id="catastro-cartero-opciones" class="catastro-cartero-opciones"></div>
+                        <p id="catastro-cartero-cantidad" class="catastro-empty" aria-live="polite"></p>
+                    </fieldset>
                     <label data-terreno>Código catastral
                         <input class="form-control" name="codigo_catastral" maxlength="80">
                     </label>
@@ -101,10 +120,17 @@
                         <div class="catastro-drawing-buttons">
                             <button class="catastro-secondary" id="catastro-pick" type="button" data-terreno>Elegir punto</button>
                             <button class="catastro-secondary" id="catastro-draw" type="button">Dibujar perímetro</button>
+                            <button class="catastro-secondary" id="catastro-combine" type="button" data-zona aria-pressed="false">Seleccionar barrios</button>
                             <button class="catastro-secondary" id="catastro-adjust" type="button" hidden>Ajustar vértices</button>
                             <button class="catastro-muted-button" id="catastro-clear-geometry" type="button" hidden>Quitar perímetro</button>
                         </div>
                         <p id="catastro-geometry-summary" aria-live="polite"></p>
+                        <div id="catastro-combine-options" hidden>
+                            <p>Marca barrios del mismo municipio en el mapa o en esta lista.</p>
+                            <label class="sr-only" for="catastro-combine-search">Buscar barrios para combinar</label>
+                            <input class="form-control" id="catastro-combine-search" type="search" placeholder="Buscar barrios del municipio" autocomplete="off">
+                            <div id="catastro-combine-list" class="catastro-cartero-opciones"></div>
+                        </div>
                     </div>
                     <label data-terreno>Latitud
                         <input class="form-control" name="latitud" type="number" min="-90" max="90" step="0.000001">
@@ -135,6 +161,7 @@
                     <label><input id="catastro-layer-zonas" type="checkbox" checked> <i class="catastro-key catastro-key-zona" aria-hidden="true"></i> Barrios y zonas</label>
                     <label><input id="catastro-layer-terrenos" type="checkbox" checked> <i class="catastro-key catastro-key-terreno" aria-hidden="true"></i> Terrenos</label>
                     <label><input id="catastro-layer-base" type="checkbox" checked> Mapa base</label>
+                    <label><input id="catastro-solo-rutas" type="checkbox"> Mostrar solo rutas creadas</label>
                 </div>
                 <div class="catastro-map-actions">
                     <button id="catastro-grid" class="catastro-secondary" type="button" aria-pressed="false" disabled>

@@ -5,12 +5,15 @@ namespace App\Http\Controllers;
 use App\Http\Middleware\RequireCatastroAccess;
 use App\Models\CatastroTerreno;
 use App\Models\CatastroZona;
+use App\Support\CatastroBarrios;
 use App\Support\CatastroMunicipios;
+use App\Support\ChasquiCartero;
 use Illuminate\Contracts\View\View;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -54,8 +57,9 @@ class CatastroController extends Controller
     public function registros(): JsonResponse
     {
         return response()->json([
-            'zonas' => CatastroZona::query()->orderBy('nombre')->get(),
+            'zonas' => CatastroZona::query()->with('carteros')->orderBy('nombre')->get(),
             'terrenos' => CatastroTerreno::query()->orderBy('nombre')->get(),
+            'carteros' => ChasquiCartero::usuariosHabilitados()->orderBy('name')->get(['id', 'name', 'ciudad']),
         ]);
     }
 
@@ -73,10 +77,45 @@ class CatastroController extends Controller
             'municipio' => $zona->exists ? ['required', 'string', Rule::in([$municipio])] : $this->reglaMunicipio(),
             'nombre' => ['required', 'string', 'max:120', $nombreUnico],
             'descripcion' => ['nullable', 'string', 'max:2000'],
+            'barrio_ids' => ['sometimes', 'array', 'list', 'prohibits:geometria'],
+            'barrio_ids.*' => ['required', 'string', 'max:80', 'distinct'],
+            'cartero_ids' => ['sometimes', 'array', 'list'],
+            'cartero_ids.*' => ['required', 'integer', 'min:1', 'distinct'],
         ], $zona->geometria);
+        $carteroIds = $data['cartero_ids'] ?? null;
+        $barrioIds = $data['barrio_ids'] ?? null;
+        unset($data['cartero_ids'], $data['barrio_ids']);
 
         try {
-            $zona->fill($data)->save();
+            $zona = DB::transaction(function () use ($id, $zona, $data, $carteroIds, $barrioIds): CatastroZona {
+                if ($id !== null) {
+                    $zona = CatastroZona::query()->lockForUpdate()->findOrFail($id);
+                }
+
+                if ($carteroIds !== null) {
+                    $anteriores = $zona->exists ? $zona->carteros()->pluck('users.id')->all() : [];
+                    $nuevos = array_diff($carteroIds, $anteriores);
+                    if ($nuevos && ChasquiCartero::usuariosHabilitados()->whereKey(array_values($nuevos))->count() !== count($nuevos)) {
+                        throw ValidationException::withMessages(['cartero_ids' => 'Selecciona carteros habilitados en BoliPost.']);
+                    }
+                }
+
+                if ($barrioIds !== null) {
+                    $data['barrios_referencia'] = CatastroBarrios::componentes($data['municipio'], $barrioIds, $zona->barrios_referencia ?? []);
+                    if ($barrioIds) {
+                        $data['geometria'] = null;
+                    }
+                } elseif (! empty($data['geometria'])) {
+                    $data['barrios_referencia'] = [];
+                }
+
+                $zona->fill($data)->save();
+                if ($carteroIds !== null) {
+                    $zona->carteros()->sync($carteroIds);
+                }
+
+                return $zona->load('carteros');
+            });
         } catch (UniqueConstraintViolationException) {
             throw ValidationException::withMessages(['nombre' => 'Ya existe una zona con ese nombre en el municipio.']);
         }
@@ -94,7 +133,7 @@ class CatastroController extends Controller
                 ->where('municipio', is_string($municipio) ? $municipio : '')],
             'zona_referencia' => ['bail', 'nullable', 'string', 'max:80', 'prohibits:zona_id',
                 function (string $attribute, string $value, \Closure $fail) use ($municipio): void {
-                    $catalogo = json_decode(file_get_contents(public_path('data/catastro/barrios/catalogo.json')), true, flags: JSON_THROW_ON_ERROR);
+                    $catalogo = CatastroBarrios::catalogo();
                     if (! isset($catalogo[$value]) || $catalogo[$value]['municipio'] !== $municipio) {
                         $fail('Selecciona un barrio del municipio indicado.');
                     }
@@ -138,6 +177,7 @@ class CatastroController extends Controller
             'municipio.in' => 'Selecciona un municipio válido.',
             'zona_id.exists' => 'Selecciona una zona del municipio indicado.',
             'nombre.unique' => 'Ya existe una zona con ese nombre en el municipio.',
+            'barrio_ids.prohibits' => 'Elige barrios para combinar o guarda el perímetro dibujado.',
             'latitud.required_without' => 'Indica la latitud y longitud o dibuja un perímetro.',
             'longitud.required_without' => 'Indica la latitud y longitud o dibuja un perímetro.',
             'geometria.between' => 'El perímetro debe tener entre 3 y 500 vértices.',
