@@ -53,6 +53,7 @@ class AreaContratosReportesTest extends TestCase
         Schema::create('cartero', function (Blueprint $table) {
             $table->id();
             $table->unsignedBigInteger('id_paquetes_contrato');
+            $table->text('imagen')->nullable();
             $table->text('imagen_devolucion')->nullable();
             $table->timestamps();
         });
@@ -73,7 +74,6 @@ class AreaContratosReportesTest extends TestCase
             $table->decimal('precio')->nullable();
             $table->string('nombre_d')->nullable();
             $table->text('observacion')->nullable();
-            $table->text('imagen')->nullable();
             $table->dateTime('fecha_recojo')->nullable();
             $table->timestamps();
         });
@@ -120,16 +120,16 @@ class AreaContratosReportesTest extends TestCase
             ['id' => 3, 'nombre_estado' => 'DEVOLUCION'],
             ['id' => 4, 'nombre_estado' => 'ENTREGADO'],
         ]);
-        DB::table('paquetes_contrato')->whereIn('id', [1, 2, 3])->update(['imagen' => 'entrega.png']);
         DB::table('paquetes_contrato')->whereIn('id', [1, 3])->update(['estados_id' => 3]);
         DB::table('paquetes_contrato')->where('id', 2)->update(['estados_id' => 4]);
         DB::table('cartero')->insert([
-            ['id_paquetes_contrato' => 1, 'imagen_devolucion' => 'vieja.png', 'updated_at' => '2026-09-17 12:00:00'],
-            ['id_paquetes_contrato' => 1, 'imagen_devolucion' => 'devolucion.png', 'updated_at' => '2026-09-18 12:00:00'],
-            ['id_paquetes_contrato' => 1, 'imagen_devolucion' => '', 'updated_at' => '2026-09-18 13:00:00'],
-            ['id_paquetes_contrato' => 2, 'imagen_devolucion' => 'devolucion.png', 'updated_at' => '2026-09-18 12:00:00'],
+            ['id_paquetes_contrato' => 1, 'imagen' => 'entrega.png', 'imagen_devolucion' => 'vieja.png', 'updated_at' => '2026-09-17 12:00:00'],
+            ['id_paquetes_contrato' => 1, 'imagen' => null, 'imagen_devolucion' => 'devolucion.png', 'updated_at' => '2026-09-18 12:00:00'],
+            ['id_paquetes_contrato' => 1, 'imagen' => null, 'imagen_devolucion' => '', 'updated_at' => '2026-09-18 13:00:00'],
+            ['id_paquetes_contrato' => 2, 'imagen' => 'entrega.png', 'imagen_devolucion' => 'devolucion.png', 'updated_at' => '2026-09-18 12:00:00'],
+            ['id_paquetes_contrato' => 3, 'imagen' => 'entrega.png', 'imagen_devolucion' => null, 'updated_at' => '2026-09-18 12:00:00'],
         ]);
-        $rows = Recojo::with(['estadoRegistro', 'asignacionConFotoDevolucion'])
+        $rows = Recojo::with('estadoRegistro')
             ->whereIn('id', [1, 2, 3])->orderBy('id')->get();
         $this->assertSame('devolucion.png', $rows[0]->imagenParaReporte());
         $this->assertSame('entrega.png', $rows[1]->imagenParaReporte());
@@ -241,8 +241,11 @@ class AreaContratosReportesTest extends TestCase
         $base64Png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
         DB::table('paquetes_contrato')->where('id', 1)->update([
-            'imagen' => 'data:image/png;base64,'.$base64Png,
             'fecha_recojo' => '2026-08-10 08:00:00',
+        ]);
+        DB::table('cartero')->insert([
+            'id_paquetes_contrato' => 1,
+            'imagen' => 'data:image/png;base64,'.$base64Png,
         ]);
 
         $sheet = $this->exportWorkbook(['from' => '2026-08-10', 'to' => '2026-08-10'])->getSheetByName('LA PAZ');
@@ -283,7 +286,8 @@ class AreaContratosReportesTest extends TestCase
     {
         $base64Png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
-        DB::table('paquetes_contrato')->where('id', 1)->update([
+        DB::table('cartero')->insert([
+            'id_paquetes_contrato' => 1,
             'imagen' => 'data:image/png;base64,'.$base64Png,
         ]);
 

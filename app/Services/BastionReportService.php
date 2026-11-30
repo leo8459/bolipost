@@ -56,7 +56,7 @@ class BastionReportService
                         $ids[$relationId] = $code;
                     }
                 }
-                if (Schema::hasColumn($table, 'imagen')) {
+                if ($table !== 'paquetes_contrato' && Schema::hasColumn($table, 'imagen')) {
                     foreach (DB::table($table)->select('codigo')->selectRaw($includeImage ? 'imagen' : '1 AS imagen')->whereIn(DB::raw('UPPER(TRIM(codigo))'), $codes)->whereNotNull('imagen')->where('imagen', '<>', '')->orderBy('id')->get() as $image) {
                         $images[strtoupper(trim($image->codigo))] = $image->imagen;
                     }
@@ -72,7 +72,7 @@ class BastionReportService
                         $code = $ids[$record->$foreign];
                         $state = $states[$record->id_estados ?? 0] ?? '';
                         $history[$code]['cartero:'.$type.':'.$record->id] = ['nombre' => $state, 'fecha' => $record->updated_at ?? $record->created_at, 'id' => $record->id, 'entregado' => $this->delivered($state)];
-                        if (trim((string) ($record->imagen ?? '')) !== '' && $this->delivered($state)) {
+                        if (trim((string) ($record->imagen ?? '')) !== '' && ($table === 'paquetes_contrato' || $this->delivered($state))) {
                             $images[$code] = $record->imagen;
                         }
                     }

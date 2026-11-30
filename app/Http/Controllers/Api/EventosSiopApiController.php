@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Support\CodigoContinuacionEvent;
 use App\Support\CarteroEvent;
+use App\Support\ContractDeliveryImage;
 use App\Support\EncargadoEvent;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -159,7 +160,7 @@ class EventosSiopApiController extends Controller
             'eventos_ems' => $this->resolvePackageImages('paquetes_ems', 'id_paquetes_ems', $codigo),
             'eventos_certi' => $this->resolvePackageImages('paquetes_certi', 'id_paquetes_certi', $codigo),
             'eventos_ordi' => $this->resolvePackageImages('paquetes_ordi', 'id_paquetes_ordi', $codigo),
-            'eventos_contrato' => $this->resolvePackageImages('paquetes_contrato', 'id_paquetes_contrato', $codigo),
+            'eventos_contrato' => ContractDeliveryImage::forCode($codigo),
             'eventos_tiktoker' => $this->resolveSolicitudImages($codigo),
             default => null,
         };

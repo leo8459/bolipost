@@ -41,7 +41,7 @@ class CarteroDeliveryApiTest extends TestCase
 
     protected function tearDown(): void
     {
-        foreach (['app_settings', 'eventos_ems', 'cartero', 'paquetes_ems', 'eventos', 'estados', 'users'] as $table) {
+        foreach (['app_settings', 'eventos_contrato', 'eventos_ems', 'cartero', 'paquetes_contrato', 'paquetes_ems', 'eventos', 'estados', 'users'] as $table) {
             Schema::dropIfExists($table);
         }
 
@@ -135,6 +135,43 @@ class CarteroDeliveryApiTest extends TestCase
             ->assertJsonValidationErrors('foto');
     }
 
+    public function test_cartero_guarda_la_evidencia_de_un_contrato_solo_en_su_asignacion(): void
+    {
+        DB::table('paquetes_contrato')->insert([
+            'id' => 15,
+            'codigo' => 'CONTRATO-15',
+            'nombre_d' => 'Maria Perez',
+            'destino' => 'LA PAZ',
+            'estados_id' => 13,
+        ]);
+        DB::table('cartero')->insert([
+            'id' => 90,
+            'id_paquetes_contrato' => 15,
+            'id_estados' => 13,
+            'id_user' => 38,
+        ]);
+        $photo = UploadedFile::fake()->createWithContent(
+            'foto-entrega.png',
+            base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlS8AAAAASUVORK5CYII=')
+        );
+
+        $this->actingAs(User::query()->findOrFail(38))
+            ->post('/api/chasqui/paquetes/entregar', [
+                'tipo_paquete' => 'CONTRATO',
+                'id' => 15,
+                'recibido_por' => 'Maria Perez',
+                'fecha_entrega' => '2026-09-01T14:30',
+                'foto' => $photo,
+            ], ['Accept' => 'application/json'])
+            ->assertOk()
+            ->assertJsonPath('data.codigo', 'CONTRATO-15')
+            ->assertJsonPath('data.foto_guardada', true);
+
+        $this->assertDatabaseHas('paquetes_contrato', ['id' => 15, 'estados_id' => 27]);
+        $this->assertDatabaseHas('eventos_contrato', ['codigo' => 'CONTRATO-15', 'evento_id' => 316]);
+        $this->assertStringStartsWith('data:image/', DB::table('cartero')->where('id', 90)->value('imagen'));
+    }
+
     public function test_api_indica_intervalo_y_paquetes_pendientes_del_cartero(): void
     {
         DB::table('app_settings')->insert([
@@ -203,6 +240,14 @@ class CarteroDeliveryApiTest extends TestCase
             $table->longText('imagen')->nullable();
             $table->timestamps();
         });
+        Schema::create('paquetes_contrato', function (Blueprint $table): void {
+            $table->id();
+            $table->string('codigo');
+            $table->string('nombre_d');
+            $table->string('destino');
+            $table->unsignedBigInteger('estados_id');
+            $table->timestamps();
+        });
         Schema::create('cartero', function (Blueprint $table): void {
             $table->id();
             $table->unsignedBigInteger('id_paquetes_ems')->nullable();
@@ -219,13 +264,15 @@ class CarteroDeliveryApiTest extends TestCase
             $table->longText('imagen_devolucion')->nullable();
             $table->timestamps();
         });
-        Schema::create('eventos_ems', function (Blueprint $table): void {
-            $table->id();
-            $table->string('codigo');
-            $table->unsignedBigInteger('evento_id');
-            $table->unsignedBigInteger('user_id');
-            $table->timestamps();
-        });
+        foreach (['eventos_ems', 'eventos_contrato'] as $events) {
+            Schema::create($events, function (Blueprint $table): void {
+                $table->id();
+                $table->string('codigo');
+                $table->unsignedBigInteger('evento_id');
+                $table->unsignedBigInteger('user_id');
+                $table->timestamps();
+            });
+        }
         Schema::create('app_settings', function (Blueprint $table): void {
             $table->id();
             $table->string('key')->unique();

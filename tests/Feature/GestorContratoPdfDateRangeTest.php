@@ -62,7 +62,6 @@ class GestorContratoPdfDateRangeTest extends TestCase
             $table->unsignedBigInteger('user_id')->nullable();
             $table->unsignedBigInteger('estados_id');
             $table->string('codigo');
-            $table->string('imagen')->nullable();
             $table->decimal('peso')->default(1);
             $table->dateTime('fecha_recojo')->nullable();
             $table->timestamps();
@@ -85,7 +84,6 @@ class GestorContratoPdfDateRangeTest extends TestCase
             DB::table('paquetes_contrato')->insert([
                 'id' => $id, 'empresa_id' => 1, 'estados_id' => $estadoId,
                 'codigo' => 'CONT-'.$id, 'fecha_recojo' => '2026-09-18 12:00:00',
-                'imagen' => $fotoEntrega,
             ]);
         }
         DB::table('cartero')->insert([

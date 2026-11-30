@@ -103,7 +103,6 @@ class SeedDeliveredContractsJune extends Command
                         'fecha_recojo' => $registeredAt->format('Y-m-d H:i:s'),
                         'observacion' => 'ENTREGA DEMO DE JUNIO',
                         'justificacion' => null,
-                        'imagen' => null,
                         'created_at' => $createdAt->format('Y-m-d H:i:s'),
                         'updated_at' => $createdAt->format('Y-m-d H:i:s'),
                     ]);

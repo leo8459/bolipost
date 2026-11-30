@@ -19,6 +19,7 @@ use App\Models\User;
 use App\Services\ContratoCodigoService;
 use App\Services\FacturacionCartService;
 use App\Support\CodigoContinuacionEvent;
+use App\Support\ContractDeliveryImage;
 use App\Support\EncargadoEvent;
 use App\Support\ServiceAvailability;
 use App\Support\SolicitudCode;
@@ -864,7 +865,13 @@ class PaquetesEmsController extends Controller
                 DB::raw("coalesce(paquetes_contrato.telefono_d::text, '') as telefono_destinatario"),
                 'paquetes_contrato.peso',
                 'paquetes_contrato.precio',
-                DB::raw("COALESCE(NULLIF(cartero_asignacion.imagen, ''), paquetes_contrato.imagen) as imagen"),
+            ])
+            ->selectRaw(
+                'CASE WHEN UPPER(TRIM(estados.nombre_estado)) IN (?, ?, ?)
+                    THEN cartero_asignacion.imagen_devolucion ELSE cartero_asignacion.imagen END AS imagen',
+                ContractDeliveryImage::RETURN_STATES
+            )
+            ->addSelect([
                 'paquetes_contrato.created_at',
                 'paquetes_contrato.fecha_recojo',
                 DB::raw("'CONTRATO' as servicio"),
@@ -1489,6 +1496,13 @@ class PaquetesEmsController extends Controller
         $assignmentColumn = $this->encargadoCarteroPackageColumn($servicio);
 
         DB::transaction(function () use ($record, $assignmentColumn, $id, $image) {
+            if ($record instanceof RecojoContrato) {
+                $record = RecojoContrato::query()->lockForUpdate()->findOrFail($id);
+                ContractDeliveryImage::store($record, $image, $record->esDevolucion() ? 'devolucion' : 'entrega');
+
+                return;
+            }
+
             $record->imagen = $image;
             $record->save();
 
@@ -1765,7 +1779,7 @@ class PaquetesEmsController extends Controller
                 DB::raw('paquetes_contrato.updated_at as fecha_entrega'),
                 'asignacion.recibido_por',
                 'asignacion.descripcion',
-                DB::raw('COALESCE(asignacion.imagen, paquetes_contrato.imagen) as imagen'),
+                'asignacion.imagen',
                 'cartero_user.name as asignado_a',
             ])
             ->when($estadoEntregadoId, function ($query) use ($estadoEntregadoId) {
@@ -1889,7 +1903,7 @@ class PaquetesEmsController extends Controller
                 DB::raw('paquetes_contrato.updated_at as fecha_devolucion'),
                 'asignacion.recibido_por',
                 'asignacion.descripcion',
-                DB::raw('COALESCE(asignacion.imagen_devolucion, asignacion.imagen, paquetes_contrato.imagen) as imagen'),
+                'asignacion.imagen_devolucion as imagen',
                 'cartero_user.name as asignado_a',
             ])
             ->when($estadoDevolucionId, function ($query) use ($estadoDevolucionId) {
@@ -2161,7 +2175,6 @@ class PaquetesEmsController extends Controller
                 'fecha_recojo' => now(),
                 'observacion' => $this->nullableTrim($data['observacion'] ?? null),
                 'justificacion' => null,
-                'imagen' => null,
             ]);
 
             CodigoEmpresa::query()->create([
@@ -2465,7 +2478,6 @@ class PaquetesEmsController extends Controller
                 'fecha_recojo' => now(),
                 'observacion' => 'ENVIO NO REGISTRADO ENTREGADO DESDE EMS ENTREGADOS',
                 'justificacion' => null,
-                'imagen' => $resultadoEntrega === 'intento' ? null : $imagenPath,
             ]);
 
             if (! $empresaIdDetectada && ! empty($empresaIdManual)) {

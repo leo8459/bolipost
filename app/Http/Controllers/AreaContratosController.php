@@ -8,6 +8,7 @@ use App\Models\Empresa;
 use App\Models\EmpresaSucursal;
 use App\Models\Estado;
 use App\Models\Recojo;
+use App\Support\ContractDeliveryImage;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
@@ -231,6 +232,7 @@ class AreaContratosController extends Controller
             ->get(['id', 'nombre', 'sigla']);
 
         $contratos = Recojo::query()
+            ->withDeliveryImages()
             ->with([
                 'estadoRegistro:id,nombre_estado',
                 'empresa:id,nombre,sigla',
@@ -282,6 +284,7 @@ class AreaContratosController extends Controller
         $estadoEntregadoId = $this->resolveEstadoIdByName('ENTREGADO');
 
         $contratos = $this->buildEntregadosQuery($search, $estadoEntregadoId > 0 ? [$estadoEntregadoId] : [])
+            ->withDeliveryImages()
             ->orderByDesc('id')
             ->paginate(20)
             ->withQueryString();
@@ -395,10 +398,15 @@ class AreaContratosController extends Controller
                           AND report_cartero.imagen_devolucion IS NOT NULL
                           AND report_cartero.imagen_devolucion <> ''
                     )
-                    ELSE paquetes_contrato.imagen IS NOT NULL
-                         AND paquetes_contrato.imagen <> ''
+                    ELSE EXISTS (
+                        SELECT 1
+                        FROM cartero AS report_cartero
+                        WHERE report_cartero.id_paquetes_contrato = paquetes_contrato.id
+                          AND report_cartero.imagen IS NOT NULL
+                          AND report_cartero.imagen <> ''
+                    )
                 END AS report_has_delivery_image",
-                ['DEVOLUCION', 'DEVOLUCIÓN', 'DEVOLUCIÃ“N']
+                ContractDeliveryImage::RETURN_STATES
             );
 
         $originExpression = "COALESCE(NULLIF(TRIM(origen), ''), 'SIN ORIGEN')";

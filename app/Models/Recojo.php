@@ -3,8 +3,11 @@
 namespace App\Models;
 
 use App\Services\ContratoCodigoService;
+use App\Support\ContractDeliveryImage;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 class Recojo extends Model
@@ -41,7 +44,6 @@ class Recojo extends Model
         'fecha_recojo',
         'observacion',
         'justificacion',
-        'imagen',
     ];
 
     protected $casts = [
@@ -75,25 +77,25 @@ class Recojo extends Model
         return $this->belongsTo(Estado::class, 'estados_id');
     }
 
-    public function asignacionConFotoDevolucion()
+    public function scopeWithDeliveryImages(Builder $query, bool $includeImage = false): Builder
     {
-        return $this->hasOne(Cartero::class, 'id_paquetes_contrato')
-            ->whereNotNull('imagen_devolucion')
-            ->where('imagen_devolucion', '<>', '')
-            ->orderByDesc('updated_at')
-            ->orderByDesc('id');
+        $delivery = ContractDeliveryImage::forPackageColumn('paquetes_contrato.id');
+        $return = ContractDeliveryImage::forPackageColumn('paquetes_contrato.id', 'devolucion');
+
+        return $query->addSelect([
+            'imagen_entrega' => $includeImage ? $delivery : $delivery->select(DB::raw('1')),
+            'imagen_devolucion' => $includeImage ? $return : $return->select(DB::raw('1')),
+        ]);
     }
 
     public function esDevolucion(): bool
     {
-        return in_array(mb_strtoupper(trim((string) $this->estadoRegistro?->nombre_estado)), ['DEVOLUCION', 'DEVOLUCIÓN'], true);
+        return in_array(mb_strtoupper(trim((string) $this->estadoRegistro?->nombre_estado)), ContractDeliveryImage::RETURN_STATES, true);
     }
 
     public function imagenParaReporte(): ?string
     {
-        return $this->esDevolucion()
-            ? $this->asignacionConFotoDevolucion?->imagen_devolucion
-            : $this->imagen;
+        return ContractDeliveryImage::forPackage($this->id, $this->esDevolucion() ? 'devolucion' : 'entrega');
     }
 
     public function tarifaContrato()

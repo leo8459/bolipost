@@ -5,6 +5,7 @@
         ->values();
     $tickerAnimated = $tickerItems->count() > 1;
     $tickerRenderItems = $tickerAnimated ? $tickerItems->concat($tickerItems) : $tickerItems;
+    $clientSignedIn = auth('cliente')->check();
 @endphp
 
 <header class="topbar{{ $tickerItems->isNotEmpty() ? ' topbar--with-ticker' : '' }}" id="topbar">
@@ -66,10 +67,10 @@
         </ul>
 
         <div class="nav-actions">
-            @if (auth('cliente')->check())
-                <a class="btn btn-public-panel" href="{{ route('clientes.dashboard') }}">
-                    Mi panel
-                </a>
+            <a class="btn btn-delivery-express" href="{{ route($clientSignedIn ? 'clientes.dashboard' : 'clientes.login', absolute: false) }}">
+                Generar envío Delivery Express
+            </a>
+            @if ($clientSignedIn)
                 <form method="POST" action="{{ route('clientes.logout') }}" class="nav-inline-form">
                     @csrf
                     <button type="submit" class="btn btn-public-login">
@@ -81,7 +82,7 @@
                 <span class="btn-home-shipping__eyebrow">Preenv&iacute;o</span>
                 <span class="btn-home-shipping__label">Generar envío</span>
             </a>
-            <button class="menu-toggle" id="menuToggle" type="button" aria-label="Abrir menu" aria-expanded="false">
+            <button class="menu-toggle" id="menuToggle" type="button" aria-label="Abrir menú" aria-controls="menu" aria-expanded="false">
                 <span class="menu-toggle-bars" aria-hidden="true">
                     <i></i>
                     <i></i>

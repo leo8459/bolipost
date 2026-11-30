@@ -215,6 +215,10 @@
                                         <div class="ems-action-stack">
                                             @php
                                                 $hasCurrentImage = filled($paquete->imagen ?? null);
+                                                $imageKind = $paquete->servicio === 'CONTRATO'
+                                                    && in_array(mb_strtoupper(trim((string) $paquete->estado_nombre)), \App\Support\ContractDeliveryImage::RETURN_STATES, true)
+                                                    ? 'devolucion'
+                                                    : 'entrega';
                                                 $reprintType = match ($paquete->servicio) {
                                                     'EMS' => 'ems',
                                                     'CONTRATO' => 'contrato',
@@ -234,7 +238,7 @@
                                                 data-id="{{ $paquete->id }}"
                                                 data-servicio="{{ $paquete->servicio }}"
                                                 data-codigo="{{ $paquete->codigo ?: 'SIN CODIGO' }}"
-                                                data-image-url="{{ route('delivery-images.package', ['type' => strtolower((string) $paquete->servicio), 'id' => $paquete->id]) }}"
+                                                data-image-url="{{ route('delivery-images.package', ['type' => strtolower((string) $paquete->servicio), 'id' => $paquete->id, 'kind' => $imageKind]) }}"
                                                 data-has-image="{{ $hasCurrentImage ? '1' : '0' }}"
                                             >
                                                 <span><i class="far fa-image" aria-hidden="true"></i> Cambiar imagen</span>

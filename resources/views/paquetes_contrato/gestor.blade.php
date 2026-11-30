@@ -139,20 +139,20 @@
                                     <td>{{ optional($contrato->created_at)->format('d/m/Y H:i') ?: '-' }}</td>
                                     <td class="text-center gestor-image-col">
                                         @php
-                                            $imagenDisponible = $contrato->imagen_entrega_gestor ?: $contrato->imagen;
-                                            $imagenUrl = \App\Support\StoredImage::url($imagenDisponible);
+                                            $esDevolucion = $contrato->esDevolucion();
+                                            $imagenDisponible = $esDevolucion ? $contrato->imagen_devolucion : $contrato->imagen_entrega;
                                             $imagenOpenUrl = route('delivery-images.package', [
                                                 'type' => 'contrato',
                                                 'id' => $contrato->id,
-                                                'kind' => 'entrega',
+                                                'kind' => $esDevolucion ? 'devolucion' : 'entrega',
                                             ]);
                                             $imagenDownloadUrl = route('delivery-images.package.download', [
                                                 'type' => 'contrato',
                                                 'id' => $contrato->id,
-                                                'kind' => 'entrega',
+                                                'kind' => $esDevolucion ? 'devolucion' : 'entrega',
                                             ]);
                                         @endphp
-                                        @if ($imagenUrl)
+                                        @if ($imagenDisponible)
                                             @if($canContratoGestorView)
                                                 <a href="{{ $imagenOpenUrl }}" target="_blank" rel="noopener"
                                                     class="gestor-image-link" title="Ver imagen de entrega">

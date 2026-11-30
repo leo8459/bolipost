@@ -5,6 +5,7 @@ namespace App\Livewire;
 use App\Support\AutomaticCancellationEvent;
 use App\Support\CodigoContinuacionEvent;
 use App\Support\CarteroEvent;
+use App\Support\ContractDeliveryImage;
 use App\Support\EncargadoEvent;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -471,13 +472,16 @@ class EventosTabla extends Component
                     'p.provincia_origen',
                     'p.provincia',
                     'p.telefono_d',
-                    'p.imagen',
                     'p.updated_at',
                     'emp.nombre as empresa_nombre',
                     'emp.sigla as empresa_sigla',
                     'emp.codigo_cliente as empresa_codigo_cliente',
                 ])
                 ->selectRaw($this->contratoDestinoExpression('paquetes_contrato', 'p.') . ' as destino')
+                ->when(Schema::hasTable('cartero'), fn ($query) => $query->selectSub(
+                    ContractDeliveryImage::forPackageColumn('p.id')->select(DB::raw('1')),
+                    'tiene_imagen'
+                ))
                 ->where(function ($query) use ($q) {
                     $codigoClienteBuscado = $this->normalizeCodigoCliente($q);
 
@@ -756,19 +760,17 @@ class EventosTabla extends Component
         $imagenesPorCodigo = collect();
         if (
             Schema::hasTable('paquetes_contrato')
-            && Schema::hasColumn('paquetes_contrato', 'imagen')
             && Schema::hasTable('cartero')
         ) {
             $imagenesPorCodigo = DB::table('paquetes_contrato as p')
-                ->leftJoin('cartero as c', 'c.id_paquetes_contrato', '=', 'p.id')
                 ->selectRaw(
                     'DISTINCT ON (UPPER(TRIM(p.codigo))) '
-                    . 'UPPER(TRIM(p.codigo)) as codigo_normalizado, '
-                    . 'COALESCE(c.imagen, p.imagen) as entrega, '
-                    . 'c.imagen_devolucion as devolucion'
+                    . 'UPPER(TRIM(p.codigo)) as codigo_normalizado'
                 )
+                ->selectSub(ContractDeliveryImage::forPackageColumn('p.id'), 'entrega')
+                ->selectSub(ContractDeliveryImage::forPackageColumn('p.id', 'devolucion'), 'devolucion')
                 ->whereIn(DB::raw('UPPER(TRIM(p.codigo))'), $codigos)
-                ->orderByRaw('UPPER(TRIM(p.codigo)), c.updated_at DESC NULLS LAST, c.id DESC, p.id DESC')
+                ->orderByRaw('UPPER(TRIM(p.codigo)), p.id DESC')
                 ->get()
                 ->keyBy('codigo_normalizado');
         }
@@ -828,7 +830,7 @@ class EventosTabla extends Component
             'ems' => $this->resolvePackageImages('paquetes_ems', 'id_paquetes_ems', $codigo),
             'certi' => $this->resolvePackageImages('paquetes_certi', 'id_paquetes_certi', $codigo),
             'ordi' => $this->resolvePackageImages('paquetes_ordi', 'id_paquetes_ordi', $codigo),
-            'contrato' => $this->resolvePackageImages('paquetes_contrato', 'id_paquetes_contrato', $codigo),
+            'contrato' => ContractDeliveryImage::forCode($codigo),
             'tiktoker' => $this->resolveSolicitudImages($codigo),
             default => null,
         };

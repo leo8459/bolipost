@@ -377,11 +377,11 @@
 
                         @if ($contratoBuscado)
                             @php
-                                $contratoImagenUrl = \App\Support\StoredImage::url($contratoBuscado->imagen ?? null);
-                                $contratoImagenOpenUrl = $contratoBuscado
+                                $contratoImagenOpenUrl = !empty($contratoBuscado->tiene_imagen)
                                     ? route('delivery-images.package', ['type' => 'contrato', 'id' => $contratoBuscado->id, 'kind' => 'entrega'])
                                     : null;
-                                $contratoImagenDownloadUrl = $contratoBuscado
+                                $contratoImagenUrl = $contratoImagenOpenUrl;
+                                $contratoImagenDownloadUrl = $contratoImagenOpenUrl
                                     ? route('delivery-images.package.download', ['type' => 'contrato', 'id' => $contratoBuscado->id, 'kind' => 'entrega'])
                                     : null;
                             @endphp

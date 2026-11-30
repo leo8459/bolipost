@@ -66,7 +66,7 @@
                                     <td>{{ $contrato->cantidad ?: '-' }}</td>
                                     <td>
                                         @php
-                                            $imagenUrl = \App\Support\StoredImage::url($contrato->imagen ?? null);
+                                            $imagenDisponible = $contrato->imagen_entrega;
                                             $imagenOpenUrl = route('delivery-images.package', [
                                                 'type' => 'contrato',
                                                 'id' => $contrato->id,
@@ -78,7 +78,7 @@
                                                 'kind' => 'entrega',
                                             ]);
                                         @endphp
-                                        @if ($imagenUrl)
+                                        @if ($imagenDisponible)
                                             <div class="btn-group btn-group-sm" role="group">
                                                 <a href="{{ $imagenOpenUrl }}" target="_blank" rel="noopener" class="btn btn-outline-primary">Ver imagen</a>
                                                 <a href="{{ $imagenDownloadUrl }}" class="btn btn-outline-success">Descargar</a>

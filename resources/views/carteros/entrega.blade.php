@@ -215,7 +215,7 @@
                     </div>
 
                     @php
-                        $imagenAsignacion = $asignacion?->imagen ?? $asignacion?->foto;
+                        $imagenAsignacion = $asignacion?->imagen ?? ($tipo_paquete === 'CONTRATO' ? null : $asignacion?->foto);
                         $imagenDevolucion = $asignacion?->imagen_devolucion;
                         $imagenAsignacionUrl = \App\Support\StoredImage::url($imagenAsignacion);
                         $imagenDevolucionUrl = \App\Support\StoredImage::url($imagenDevolucion);

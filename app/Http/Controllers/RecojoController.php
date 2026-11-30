@@ -14,6 +14,7 @@ use App\Models\ServicioContrato;
 use App\Models\TarifaContrato;
 use App\Models\User;
 use App\Services\ContratoCodigoService;
+use App\Support\ContractDeliveryImage;
 use App\Support\StoredImage;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\Request;
@@ -244,6 +245,7 @@ class RecojoController extends Controller
             $estadoCanceladoId,
             $search
         )
+            ->withDeliveryImages()
             ->orderByDesc('id')
             ->paginate(20)
             ->withQueryString();
@@ -314,9 +316,9 @@ class RecojoController extends Controller
             $context['estadoCanceladoId'],
             $context['search']
         )
-            ->with('asignacionConFotoDevolucion')
+            ->withDeliveryImages(true)
             ->whereHas('estadoRegistro', function ($query) {
-                $query->whereRaw('TRIM(UPPER(nombre_estado)) IN (?, ?, ?)', ['ENTREGADO', 'DEVOLUCION', 'DEVOLUCIÓN']);
+                $query->whereRaw('TRIM(UPPER(nombre_estado)) IN (?, ?, ?, ?)', ['ENTREGADO', ...ContractDeliveryImage::RETURN_STATES]);
             })
             ->where('paquetes_contrato.fecha_recojo', '>=', $fechaDesde)
             ->where('paquetes_contrato.fecha_recojo', '<', $fechaHasta->copy()->addDay())
@@ -331,9 +333,7 @@ class RecojoController extends Controller
         }
 
         $contratos->each(function (Recojo $contrato) {
-            $imagen = $contrato->esDevolucion()
-                ? $contrato->imagenParaReporte()
-                : ($contrato->imagen_entrega_gestor ?: $contrato->imagen);
+            $imagen = $contrato->esDevolucion() ? $contrato->imagen_devolucion : $contrato->imagen_entrega;
             $imagenPdf = $this->imagenGestorParaPdf($imagen);
             $contrato->setAttribute('imagen_pdf', $imagenPdf);
             $contrato->setAttribute(
@@ -396,16 +396,6 @@ class RecojoController extends Controller
             'estadoCanceladoId' => (int) ($estadoIdsGestor['CANCELADO'] ?? 0),
             'baseQuery' => Recojo::query()
                 ->select('paquetes_contrato.*')
-                ->addSelect([
-                    'imagen_entrega_gestor' => DB::table('cartero as entrega_gestor')
-                        ->select('entrega_gestor.imagen')
-                        ->whereColumn('entrega_gestor.id_paquetes_contrato', 'paquetes_contrato.id')
-                        ->whereNotNull('entrega_gestor.imagen')
-                        ->where('entrega_gestor.imagen', '<>', '')
-                        ->orderByDesc('entrega_gestor.updated_at')
-                        ->orderByDesc('entrega_gestor.id')
-                        ->limit(1),
-                ])
                 ->with([
                     'empresa:id,nombre,sigla,codigo_cliente',
                     'estadoRegistro:id,nombre_estado',
@@ -525,6 +515,7 @@ class RecojoController extends Controller
         [$fechaDesde, $fechaHasta] = $this->resolveEntregadosDateRange($request);
 
         $contratos = $this->entregadosQueryForUser($user, $fechaDesde, $fechaHasta)
+            ->withDeliveryImages()
             ->orderByDesc('fecha_recojo')
             ->orderByDesc('id')
             ->paginate(15)
@@ -882,7 +873,6 @@ class RecojoController extends Controller
                 'fecha_recojo' => null,
                 'observacion' => null,
                 'justificacion' => null,
-                'imagen' => null,
             ]);
 
             CodigoEmpresa::query()->create([
@@ -1792,7 +1782,6 @@ class RecojoController extends Controller
                 'fecha_recojo' => null,
                 'observacion' => null,
                 'justificacion' => null,
-                'imagen' => null,
             ]);
 
             // Reservamos codigo tambien en codigo_empresa para mantener correlativo global por empresa.

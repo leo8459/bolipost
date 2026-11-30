@@ -95,7 +95,7 @@
                                     <td>{{ \App\Support\BolivianNumber::format((float) ($c->peso ?? 0), 3) }}</td>
                                     <td>
                                         @php
-                                            $imagenUrl = \App\Support\StoredImage::url($c->imagen ?? null);
+                                            $imagenDisponible = $c->imagen_entrega;
                                             $imagenOpenUrl = route('delivery-images.package', [
                                                 'type' => 'contrato',
                                                 'id' => $c->id,
@@ -107,7 +107,7 @@
                                                 'kind' => 'entrega',
                                             ]);
                                         @endphp
-                                        @if ($imagenUrl && ($canContratoEntregadoExport ?? false))
+                                        @if ($imagenDisponible && ($canContratoEntregadoExport ?? false))
                                             <div class="btn-group btn-group-sm" role="group">
                                                 <a href="{{ $imagenOpenUrl }}" target="_blank" rel="noopener" class="btn btn-outline-azul">Ver imagen</a>
                                                 <a href="{{ $imagenDownloadUrl }}" class="btn btn-outline-success">Descargar</a>

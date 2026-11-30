@@ -3060,8 +3060,8 @@ class CarterosController extends Controller
                 $row['intento'] = (int) $asignacion->intento;
                 $row['recibido_por'] = $asignacion->recibido_por;
                 $row['descripcion'] = $asignacion->descripcion;
-                $row['imagen'] = $asignacion->imagen ?? $asignacion->foto;
-                $row['foto'] = $asignacion->imagen ?? $asignacion->foto;
+                $row['imagen'] = $asignacion->imagen ?? ($row['tipo_paquete'] === 'CONTRATO' ? null : $asignacion->foto);
+                $row['foto'] = $row['imagen'];
                 $row['imagen_devolucion'] = $asignacion->imagen_devolucion;
             }
 
@@ -3122,7 +3122,7 @@ class CarterosController extends Controller
         ?string $imagePath,
         ?Carbon $occurredAt = null
     ): void {
-        if (empty($imagePath)) {
+        if (empty($imagePath) || $tipoPaquete === 'CONTRATO') {
             return;
         }
 
@@ -3145,12 +3145,6 @@ class CarterosController extends Controller
 
         if ($tipoPaquete === 'ORDI') {
             PaqueteOrdi::query()->where('id', $id)->update($updates);
-
-            return;
-        }
-
-        if ($tipoPaquete === 'CONTRATO') {
-            RecojoContrato::query()->where('id', $id)->update($updates);
 
             return;
         }

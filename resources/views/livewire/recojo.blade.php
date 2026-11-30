@@ -403,7 +403,7 @@
                                 @error('mapa') <small class="text-danger">{{ $message }}</small> @enderror
                             </div>
                             <div class="form-group col-md-4">
-                                <label>Imagen (URL o referencia)</label>
+                                <label>Imagen de entrega (URL o referencia)</label>
                                 <input type="text" wire:model.defer="imagen" class="form-control">
                                 @error('imagen') <small class="text-danger">{{ $message }}</small> @enderror
                             </div>

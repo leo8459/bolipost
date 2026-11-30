@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Http\Controllers\TodosPaquetesController;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
@@ -28,7 +29,20 @@ class TodosPaquetesEditingTest extends TestCase
         Schema::create('paquetes_contrato', function (Blueprint $table): void {
             $table->id();
             $table->string('codigo')->unique();
+            $table->foreignId('estados_id')->nullable();
             $table->dateTime('fecha_recojo')->nullable();
+            $table->timestamps();
+        });
+        Schema::create('estados', function (Blueprint $table): void {
+            $table->id();
+            $table->string('nombre_estado');
+        });
+        Schema::create('cartero', function (Blueprint $table): void {
+            $table->id();
+            $table->foreignId('id_paquetes_contrato')->unique();
+            $table->foreignId('id_estados');
+            $table->text('imagen')->nullable();
+            $table->text('imagen_devolucion')->nullable();
             $table->timestamps();
         });
         DB::table('paquetes_contrato')->insert([
@@ -63,6 +77,8 @@ class TodosPaquetesEditingTest extends TestCase
     {
         Schema::dropIfExists('paquetes_ems');
         Schema::dropIfExists('paquetes_contrato');
+        Schema::dropIfExists('cartero');
+        Schema::dropIfExists('estados');
         Schema::dropIfExists('solicitud_clientes');
 
         parent::tearDown();
@@ -129,6 +145,23 @@ class TodosPaquetesEditingTest extends TestCase
             $this->assertArrayHasKey('fecha_recojo', $exception->errors());
             $this->assertNull(DB::table('paquetes_contrato')->value('fecha_recojo'));
         }
+    }
+
+    public function test_edit_saves_the_return_image_in_cartero(): void
+    {
+        DB::table('estados')->insert(['id' => 18, 'nombre_estado' => 'DEVOLUCION']);
+        DB::table('paquetes_contrato')->where('id', 1)->update(['estados_id' => 18]);
+        $photo = UploadedFile::fake()->createWithContent(
+            'devolucion.png',
+            base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Y9ZlS8AAAAASUVORK5CYII=')
+        );
+        $request = Request::create('/todos-paquetes/contrato/1/datos', 'PUT', [], [], ['foto' => $photo]);
+
+        (new TodosPaquetesController())->updateDatos($request, 'contrato', 1);
+
+        $assignment = DB::table('cartero')->where('id_paquetes_contrato', 1)->first();
+        $this->assertNull($assignment->imagen);
+        $this->assertStringStartsWith('data:image/', $assignment->imagen_devolucion);
     }
 
     public function test_solicitud_reprint_returns_ticket_from_the_packages_view(): void

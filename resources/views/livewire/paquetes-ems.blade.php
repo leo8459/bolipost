@@ -5543,6 +5543,12 @@
                     </button>
                 </div>
                 <div class="modal-body">
+                    @error('entregaVentanilla')
+                        <div class="alert alert-warning" role="alert">{{ $message }}</div>
+                    @enderror
+                    @if ($selectedContratos)
+                        <p class="text-muted small">Al confirmar, los contratos seleccionados quedarán asignados a tu usuario.</p>
+                    @endif
                     <div class="form-group">
                         <label>Recibido por</label>
                         <input type="text" class="form-control" wire:model.defer="entregaRecibidoPor">
@@ -5574,7 +5580,8 @@
                 <div class="modal-footer">
                     <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancelar</button>
                     @if ($canEmsDeliver)
-                    <button type="button" class="btn btn-primary" wire:click="confirmarEntregaVentanilla">
+                    <button type="button" class="btn btn-primary" wire:click="confirmarEntregaVentanilla"
+                            wire:loading.attr="disabled" wire:target="entregaImagen, confirmarEntregaVentanilla">
                         Confirmar entrega
                     </button>
                     @endif

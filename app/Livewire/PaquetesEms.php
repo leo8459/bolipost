@@ -4316,6 +4316,7 @@ class PaquetesEms extends Component
         $this->entregaRecibidoPor = '';
         $this->entregaDescripcion = '';
         $this->entregaImagen = null;
+        $this->resetValidation(['entregaVentanilla', 'entregaRecibidoPor', 'entregaDescripcion', 'entregaImagen']);
         $this->dispatch('openEntregaVentanillaModal');
     }
 
@@ -4429,11 +4430,11 @@ class PaquetesEms extends Component
             session()->flash('error', 'No hay paquetes, contratos o solicitudes seleccionados para entregar.');
             return;
         }
-        $sinCodigo = $paquetes->filter(fn ($paquete) => trim((string) $paquete->codigo) === '');
+        $sinCodigo = $paquetes->concat($contratos)->contains(fn ($paquete) => trim((string) $paquete->codigo) === '');
         $sinCodigoSolicitud = $solicitudes->filter(function ($solicitud) {
             return trim((string) ($solicitud->codigo_solicitud ?: $solicitud->barcode)) === '';
         });
-        if ($sinCodigo->isNotEmpty() || $sinCodigoSolicitud->isNotEmpty()) {
+        if ($sinCodigo || $sinCodigoSolicitud->isNotEmpty()) {
             session()->flash('error', 'Hay paquetes sin codigo. No se puede registrar el evento 316 para todos.');
             return;
         }
@@ -4441,6 +4442,12 @@ class PaquetesEms extends Component
         $recibidoPor = trim((string) $this->entregaRecibidoPor);
         $descripcion = trim((string) $this->entregaDescripcion);
         $imagenPath = $this->storeEntregaImage($this->entregaImagen);
+        if ($imagenPath === null) {
+            $this->addError('entregaImagen', 'No se pudo procesar la foto. Selecciona la imagen nuevamente.');
+
+            return;
+        }
+
         $generatedAt = now();
         $loggedUserName = trim((string) optional(Auth::user())->name);
         $loggedInUserCity = trim((string) optional(Auth::user())->ciudad);
@@ -4475,12 +4482,32 @@ class PaquetesEms extends Component
             }
 
             if ($contratos->isNotEmpty()) {
-                RecojoContrato::query()
+                $estadoVentanillaId = $this->resolveVentanillaEstado()['id'];
+                $contratosActualizados = $estadoVentanillaId === null ? 0 : RecojoContrato::query()
                     ->whereIn('id', $contratos->pluck('id')->all())
+                    ->where('estados_id', $estadoVentanillaId)
                     ->update([
                         'estados_id' => $estadoEntregadoId,
-                        'imagen' => $imagenPath,
                     ]);
+
+                if ($contratosActualizados !== $contratos->count()) {
+                    throw \Illuminate\Validation\ValidationException::withMessages([
+                        'entregaVentanilla' => 'Uno o más contratos seleccionados ya no están en Ventanilla. Vuelve a seleccionar los contratos disponibles.',
+                    ]);
+                }
+
+                foreach ($contratos as $contrato) {
+                    Cartero::query()->updateOrCreate(
+                        ['id_paquetes_contrato' => $contrato->id],
+                        [
+                            'id_estados' => $estadoEntregadoId,
+                            'id_user' => $actorUserId,
+                            'recibido_por' => $recibidoPor,
+                            'descripcion' => $descripcion !== '' ? $descripcion : null,
+                            'imagen' => $imagenPath,
+                        ]
+                    );
+                }
 
                 $this->registerEventosContrato(
                     $contratos,
@@ -4918,7 +4945,6 @@ class PaquetesEms extends Component
                     ->whereIn('id', $contratos->pluck('id')->all())
                     ->update([
                         'estados_id' => $estadoDevolucionId,
-                        'imagen' => $imagenPath,
                     ]);
 
                 $this->registerEventosContrato($contratos, $actorUserId, $eventoDevolucionId);

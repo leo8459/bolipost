@@ -10,10 +10,12 @@ use App\Models\Recojo as RecojoModel;
 use App\Models\User;
 use App\Services\ContratoCodigoService;
 use App\Services\PackageCancellationService;
+use App\Support\ContractDeliveryImage;
 use App\Support\EncargadoEvent;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Livewire\Component;
 use Livewire\WithPagination;
@@ -140,7 +142,8 @@ class Recojo extends Component
         $this->fecha_recojo = optional($recojo->fecha_recojo)->format('Y-m-d\TH:i:s');
         $this->observacion = (string) ($recojo->observacion ?? '');
         $this->justificacion = (string) ($recojo->justificacion ?? '');
-        $this->imagen = (string) ($recojo->imagen ?? '');
+        $imagen = ContractDeliveryImage::forPackage($recojo->id);
+        $this->imagen = mb_strlen($imagen ?? '') <= 500 ? ($imagen ?? '') : '';
 
         $this->dispatch('openRecojoModal');
     }
@@ -151,14 +154,22 @@ class Recojo extends Component
 
         $this->validate($this->rules());
 
-        if ($this->editingId) {
-            $recojo = RecojoModel::findOrFail((int) $this->editingId);
-            $recojo->update($this->payload());
-            session()->flash('success', 'Contrato actualizado correctamente.');
-        } else {
-            RecojoModel::create($this->payload());
-            session()->flash('success', 'Contrato creado correctamente.');
-        }
+        DB::transaction(function () {
+            $recojo = $this->editingId
+                ? RecojoModel::query()->lockForUpdate()->findOrFail((int) $this->editingId)
+                : new RecojoModel;
+            $recojo->fill($this->payload())->save();
+
+            $imagen = $this->nullIfEmpty($this->imagen);
+            $imagenAnterior = $imagen === null && $this->editingId
+                ? ContractDeliveryImage::forPackage($recojo->id)
+                : null;
+            if ($imagen !== null || ($imagenAnterior !== null && mb_strlen($imagenAnterior) <= 500)) {
+                ContractDeliveryImage::store($recojo, $imagen);
+            }
+        });
+
+        session()->flash('success', $this->editingId ? 'Contrato actualizado correctamente.' : 'Contrato creado correctamente.');
 
         $this->dispatch('closeRecojoModal');
         $this->resetForm();
@@ -293,7 +304,6 @@ class Recojo extends Component
             'fecha_recojo' => $this->normalizeFechaRecojo($this->fecha_recojo),
             'observacion' => $this->nullIfEmpty($this->observacion),
             'justificacion' => $this->nullIfEmpty($this->justificacion),
-            'imagen' => $this->nullIfEmpty($this->imagen),
         ];
     }
 

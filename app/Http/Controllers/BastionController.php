@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Recojo;
+use App\Support\ContractDeliveryImage;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -108,6 +110,11 @@ class BastionController extends Controller
                 }
 
                 $nuevoId = DB::table($configuracion['destino'])->insertGetId($datos);
+                if ($configuracion['destino'] === 'paquetes_contrato' && trim((string) ($registro->imagen ?? '')) !== '') {
+                    $contrato = Recojo::query()->findOrFail($nuevoId);
+                    ContractDeliveryImage::store($contrato, $registro->imagen, $contrato->esDevolucion() ? 'devolucion' : 'entrega');
+                }
+
                 DB::table($configuracion['bastion'])->where('id', $id)->delete();
 
                 return ['duplicado' => false, 'codigo' => $codigo, 'id' => $nuevoId];

@@ -15,6 +15,7 @@ use App\Models\SolicitudCliente;
 use App\Models\User;
 use App\Support\CarteroEvent;
 use App\Support\CodigoContinuacionEvent;
+use App\Support\ContractDeliveryImage;
 use App\Support\EncargadoEvent;
 use App\Support\PackageWeightFilter;
 use App\Support\StoredImage;
@@ -455,12 +456,20 @@ class TodosPaquetesController extends Controller
         $imagen = $foto ? StoredImage::fromUploadedFile($foto) : null;
 
         DB::transaction(function () use ($model, $data, $foto, $imagen) {
+            if ($model instanceof Recojo) {
+                $model = Recojo::query()->lockForUpdate()->findOrFail($model->id);
+            }
+
             foreach ($data as $field => $value) {
                 $model->{$field} = is_string($value) ? trim($value) : $value;
             }
 
             if ($foto && $imagen !== null) {
-                $model->imagen = $imagen;
+                if ($model instanceof Recojo) {
+                    ContractDeliveryImage::store($model, $imagen, $model->esDevolucion() ? 'devolucion' : 'entrega');
+                } else {
+                    $model->imagen = $imagen;
+                }
             }
 
             $model->save();
@@ -1204,7 +1213,7 @@ class TodosPaquetesController extends Controller
             'label' => $config['label'],
             'fields' => $config['editable'],
             'numeric' => $config['numeric'] ?? [],
-            'image_url' => StoredImage::url($model->imagen ?? null),
+            'image_url' => StoredImage::url($model instanceof Recojo ? $model->imagenParaReporte() : $model->imagen),
             'values' => collect(array_keys($config['editable']))
                 ->mapWithKeys(function ($field) use ($model) {
                     $value = $model->{$field};

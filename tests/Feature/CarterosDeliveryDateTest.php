@@ -24,7 +24,6 @@ class CarterosDeliveryDateTest extends TestCase
             $table->id();
             $table->string('codigo');
             $table->unsignedBigInteger('estados_id');
-            $table->string('imagen')->nullable();
             $table->timestamps();
         });
 
@@ -53,7 +52,6 @@ class CarterosDeliveryDateTest extends TestCase
             'id' => 20051,
             'codigo' => 'CONTRATO-20051',
             'estados_id' => 1,
-            'imagen' => null,
             'created_at' => now(),
             'updated_at' => now(),
         ]);
@@ -81,7 +79,6 @@ class CarterosDeliveryDateTest extends TestCase
         $event = DB::table('eventos_contrato')->where('codigo', 'CONTRATO-20051')->first();
 
         $this->assertSame(9, (int) $package->estados_id);
-        $this->assertSame('entregas/foto.jpg', $package->imagen);
         $this->assertSame('2026-08-15 14:35:00', Carbon::parse($package->updated_at)->format('Y-m-d H:i:s'));
         $this->assertSame('2026-08-15 14:35:00', Carbon::parse($event->created_at)->format('Y-m-d H:i:s'));
         $this->assertSame('2026-08-15 14:35:00', Carbon::parse($event->updated_at)->format('Y-m-d H:i:s'));
@@ -93,7 +90,6 @@ class CarterosDeliveryDateTest extends TestCase
             'id' => 20051,
             'codigo' => 'CONTRATO-20051',
             'estados_id' => 1,
-            'imagen' => null,
             'created_at' => now(),
             'updated_at' => now(),
         ]);

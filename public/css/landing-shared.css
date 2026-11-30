@@ -316,43 +316,6 @@
     box-shadow: 0 8px 16px rgba(20, 53, 101, .12);
 }
 
-.btn-client-login-cta {
-    display: inline-flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: .08rem;
-    min-width: 158px;
-    padding: .7rem 1rem;
-    border: 1px solid rgba(32, 83, 154, .22);
-    color: #fff;
-    background:
-        radial-gradient(circle at top left, rgba(255, 226, 112, .34), transparent 42%),
-        linear-gradient(135deg, #20539A 0%, #173d72 100%);
-    box-shadow: 0 12px 24px rgba(20, 53, 101, .22);
-}
-
-.btn-client-login-cta:hover,
-.btn-client-login-cta:visited,
-.btn-client-login-cta:active {
-    color: #fff;
-    text-decoration: none;
-}
-
-.btn-client-login-cta__eyebrow {
-    font-size: .68rem;
-    line-height: 1;
-    font-weight: 800;
-    letter-spacing: .08em;
-    text-transform: uppercase;
-    color: rgba(255, 226, 112, .92);
-}
-
-.btn-client-login-cta__label {
-    font-size: .92rem;
-    line-height: 1.15;
-    font-weight: 800;
-}
-
 .btn {
     border: 0;
     border-radius: 999px;
@@ -372,6 +335,32 @@
 .btn:hover,
 .btn:active {
     text-decoration: none;
+}
+
+.btn-delivery-express {
+    padding: .68rem .95rem;
+    border: 1px solid #84600b;
+    background: #ffe16c;
+    color: #102d54;
+    box-shadow: 0 5px 12px rgba(4, 30, 66, .17);
+    font-size: .9rem;
+    font-weight: 800;
+    line-height: 1.2;
+    text-align: center;
+    text-wrap: balance;
+}
+
+.btn-delivery-express:visited {
+    color: #102d54;
+}
+
+.btn-delivery-express:hover {
+    background: #ffeb99;
+}
+
+.btn-delivery-express:focus-visible {
+    outline: 2px solid #102d54;
+    outline-offset: 3px;
 }
 
 .btn-light {
@@ -616,6 +605,24 @@
         min-height: 82px;
     }
 
+    .brand span {
+        display: none;
+    }
+
+    .brand img {
+        width: 150px;
+        height: 76px;
+    }
+
+    .menu-client-access-item,
+    .menu-shipping-access-item {
+        display: block;
+    }
+
+    .nav-actions .btn-home-shipping {
+        display: none;
+    }
+
     .cb-news-ticker__inner {
         grid-template-columns: 1fr;
         gap: 10px;
@@ -649,6 +656,14 @@
         max-width: none;
     }
 
+    .footer-grid {
+        grid-template-columns: 1fr;
+        gap: 1.2rem;
+        padding: 16px 0 28px;
+    }
+}
+
+@media (max-width: 1230px) {
     .nav-actions {
         gap: .4rem;
     }
@@ -663,7 +678,7 @@
     .btn-public-login,
     .btn-public-register,
     .btn-public-panel,
-    .btn-client-login-cta {
+    .btn-delivery-express {
         padding: .56rem .75rem;
         font-size: .74rem;
     }
@@ -678,7 +693,8 @@
         position: absolute;
         left: 4%;
         right: 4%;
-        top: 138px;
+        top: 100%;
+        margin: .25rem 0 0;
         display: grid;
         gap: .45rem;
         background: linear-gradient(180deg, rgba(255, 239, 177, .98), rgba(255, 216, 84, .98));
@@ -689,6 +705,7 @@
         transform-origin: top;
         transform: scaleY(0);
         opacity: 0;
+        visibility: hidden;
         pointer-events: none;
         transition: transform .22s cubic-bezier(.2, .75, .2, 1), opacity .22s cubic-bezier(.2, .75, .2, 1);
     }
@@ -696,6 +713,7 @@
     .menu.open {
         transform: scaleY(1);
         opacity: 1;
+        visibility: visible;
         pointer-events: auto;
     }
 
@@ -706,11 +724,6 @@
         font-weight: 700;
         color: #153f78;
         background: rgba(255, 255, 255, .45);
-    }
-
-    .menu-client-access-item,
-    .menu-shipping-access-item {
-        display: block;
     }
 
     .menu-client-access,
@@ -751,25 +764,19 @@
         background: linear-gradient(135deg, rgba(28, 75, 141, 1), rgba(20, 53, 101, 1));
     }
 
-    .nav-actions .btn-home-shipping {
-        display: none;
-    }
-
     .menu a::after { display: none; }
-    .brand span { display: none; }
-    .brand img {
-        width: 150px;
-        height: 76px;
-    }
-    .footer-grid {
-        grid-template-columns: 1fr;
-        gap: 1.2rem;
-        padding: 16px 0 28px;
-    }
 }
 
 
 @media (max-width: 520px) {
+    .nav {
+        gap: .5rem;
+    }
+
+    .brand img {
+        width: clamp(100px, 30vw, 150px);
+    }
+
     .btn-home-shipping {
         max-width: 150px;
         width: auto;
@@ -789,8 +796,7 @@
 
     .btn-public-login,
     .btn-public-register,
-    .btn-public-panel,
-    .btn-client-login-cta {
+    .btn-public-panel {
         display: none;
     }
 }

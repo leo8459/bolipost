@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\ContractDeliveryImage;
+use App\Support\StoredImage;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
@@ -63,7 +65,11 @@ class DeliveryImageController extends Controller
             'eventos_ems' => $this->imageForPackageByCode('paquetes_ems', 'id_paquetes_ems', $codigo, $kind),
             'eventos_certi' => $this->imageForPackageByCode('paquetes_certi', 'id_paquetes_certi', $codigo, $kind),
             'eventos_ordi' => $this->imageForPackageByCode('paquetes_ordi', 'id_paquetes_ordi', $codigo, $kind),
-            'eventos_contrato' => $this->imageForPackageByCode('paquetes_contrato', 'id_paquetes_contrato', $codigo, $kind),
+            'eventos_contrato' => DB::table('paquetes_contrato as p')
+                ->whereRaw('TRIM(UPPER(p.codigo)) = TRIM(UPPER(?))', [$codigo])
+                ->orderByDesc('p.id')
+                ->selectSub(ContractDeliveryImage::forPackageColumn('p.id', $kind), 'imagen')
+                ->first()?->imagen,
             'eventos_tiktoker' => $this->imageForSolicitudByCode($codigo, $kind),
             default => null,
         };
@@ -75,7 +81,7 @@ class DeliveryImageController extends Controller
             'ems' => $this->imageForPackageById('paquetes_ems', 'id_paquetes_ems', $id, $kind),
             'certi' => $this->imageForPackageById('paquetes_certi', 'id_paquetes_certi', $id, $kind),
             'ordi' => $this->imageForPackageById('paquetes_ordi', 'id_paquetes_ordi', $id, $kind),
-            'contrato' => $this->imageForPackageById('paquetes_contrato', 'id_paquetes_contrato', $id, $kind),
+            'contrato' => ContractDeliveryImage::forPackage($id, $kind),
             'solicitud', 'tiktoker' => $this->imageForSolicitudById($id, $kind),
             default => null,
         };
@@ -90,14 +96,6 @@ class DeliveryImageController extends Controller
         $query = DB::table($table . ' as p')
             ->leftJoin('cartero as c', 'c.' . $carteroColumn, '=', 'p.id')
             ->where('p.id', $id);
-
-        if ($table === 'paquetes_contrato' && strtolower($kind) === 'devolucion') {
-            return $query->whereNotNull('c.imagen_devolucion')
-                ->where('c.imagen_devolucion', '<>', '')
-                ->orderByDesc('c.updated_at')
-                ->orderByDesc('c.id')
-                ->value('c.imagen_devolucion');
-        }
 
         $this->whereImageAvailable($query, $kind, 'p');
 
@@ -192,8 +190,13 @@ class DeliveryImageController extends Controller
     private function imageResponse(string $image, bool $download): Response
     {
         $image = trim($image);
+        abort_if($image === '', 404);
 
-        if (preg_match('/^data:(image\/[a-z0-9.+-]+);base64,(.*)$/is', $image, $matches) === 1) {
+        if (! StoredImage::isStoragePath($image)) {
+            $image = StoredImage::url($image) ?? $image;
+        }
+
+        if (preg_match('/^data:(image\/[a-z0-9.+-]+)(?:;[^,]*)?;base64,(.*)$/is', $image, $matches) === 1) {
             $binary = base64_decode($matches[2], true);
             abort_if($binary === false, 404);
             $extension = $this->extensionForMimeType($matches[1]);
