@@ -510,6 +510,11 @@
                                 $showEmitQrAction = false;
                                 $showStandardConsultAction = false;
                                 $autoEmitInvoice = false;
+                                $retryUncertainPaidQrInvoice = $isQrPayment
+                                    && $estadoPago === 'pagado'
+                                    && $facturaEstado === 'EMISION_INCIERTA'
+                                    && $qrTransactionId !== ''
+                                    && !$isAnnulledSale;
 
                                 if ($fechaRaw instanceof \Carbon\CarbonInterface) {
                                     $fecha = $fechaRaw;
@@ -524,6 +529,11 @@
                                 if ($showPdfRecoveryAction) {
                                     $consultActionLabel = 'Consultar factura';
                                     $showStandardConsultAction = true;
+                                } elseif ($retryUncertainPaidQrInvoice) {
+                                    $showEmitQrAction = true;
+                                    $consultActionLabel = 'Reintentar factura';
+                                    $actionRoute = route('facturacion.cart.consultar');
+                                    $autoEmitInvoice = true;
                                 } elseif ($isQrPayment) {
                                     if (!$isAnnulledSale && $estadoPago === 'pendiente') {
                                         $showQrAction = true;
@@ -713,12 +723,18 @@
                                                 @if($facturaEstado === 'PENDIENTE' || $isQrPayment)
                                                     data-pending-consult="true"
                                                 @endif
+                                                @if($retryUncertainPaidQrInvoice)
+                                                    data-retry-uncertain-invoice="true"
+                                                @endif
                                             >
                                                 @csrf
                                                 <input type="hidden" name="cart_id" value="{{ $cartId }}">
                                                 <input type="hidden" name="codigo_seguimiento" value="{{ $referenciaConsulta }}">
                                                 @if($autoEmitInvoice)
                                                     <input type="hidden" name="auto_emit_invoice" value="1">
+                                                @endif
+                                                @if($retryUncertainPaidQrInvoice)
+                                                    <input type="hidden" name="reintentar_si_no_encontrada" value="1">
                                                 @endif
                                                 <button type="submit" class="btn btn-xs btn-outline-secondary btn-block">
                                                     {{ $consultActionLabel }}
@@ -1654,6 +1670,47 @@
             const cajaProcessingText = document.getElementById('ventasCajaProcessingText');
             let pendingCajaForm = null;
             let isCajaSubmitting = false;
+
+            pendingConsultForms
+                .filter((pendingForm) => pendingForm.dataset.retryUncertainInvoice === 'true')
+                .forEach((retryForm) => {
+                    retryForm.addEventListener('submit', async (event) => {
+                        if (retryForm.dataset.retryUncertainConfirmed === 'true') {
+                            return;
+                        }
+
+                        event.preventDefault();
+                        if (retryForm.dataset.retryConfirmationPending === 'true') {
+                            return;
+                        }
+                        retryForm.dataset.retryConfirmationPending = 'true';
+
+                        const message = 'SAFE consultará primero la misma orden en SEFE. Si ya existe una factura, la vinculará. Solo si SEFE confirma que no existe, reintentará esa orden con el pago ya registrado. No se realizará otro cobro.';
+                        let confirmed = false;
+                        if (window.Swal && typeof window.Swal.fire === 'function') {
+                            const result = await window.Swal.fire({
+                                icon: 'warning',
+                                title: 'Verificar y reintentar factura',
+                                text: message,
+                                showCancelButton: true,
+                                confirmButtonText: 'Verificar y reintentar',
+                                cancelButtonText: 'Cancelar',
+                                reverseButtons: true
+                            });
+                            confirmed = Boolean(result.isConfirmed);
+                        } else {
+                            confirmed = window.confirm(message);
+                        }
+
+                        retryForm.dataset.retryConfirmationPending = 'false';
+                        if (!confirmed) {
+                            return;
+                        }
+
+                        retryForm.dataset.retryUncertainConfirmed = 'true';
+                        retryForm.requestSubmit();
+                    });
+                });
 
             if (!form) {
                 return;

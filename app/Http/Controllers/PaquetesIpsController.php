@@ -260,7 +260,10 @@ class PaquetesIpsController extends Controller
             ? IpsOfficeContext::combinedOffices($request) : [];
         if ($combinedOffices !== []) {
             $request->attributes->set('ips_combined_offices', $combinedOffices);
-            $key = $keyPrefix.$user->id.'_offices_'.implode('_', array_column($combinedOffices, 'office_cd'));
+            // Keep the session key stable when display/operation priority changes.
+            $officeCodes = array_column($combinedOffices, 'office_cd');
+            sort($officeCodes, SORT_NUMERIC);
+            $key = $keyPrefix.$user->id.'_offices_'.implode('_', $officeCodes);
             if (! $request->session()->has($key)) {
                 $combinedSelection = [];
                 foreach ($combinedOffices as $office) {

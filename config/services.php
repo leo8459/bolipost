@@ -59,6 +59,13 @@ return [
         ],
     ],
 
+    'api_integracion' => [
+        // Full endpoint prefix, for example https://api.example.bo/api/v1/public/tracking
+        'public_tracking_url' => env('API_INTEGRACION_PUBLIC_TRACKING_URL', ''),
+        'timeout' => (int) env('API_INTEGRACION_TIMEOUT', 5),
+        'ssl_verify' => (bool) env('API_INTEGRACION_SSL_VERIFY', true),
+    ],
+
     'paquetes_ordinarios_api' => [
         'base_url' => env('PAQUETES_ORDINARIOS_API_BASE_URL', 'https://admin.correos.gob.bo:8101/api'),
         'token' => env('PAQUETES_ORDINARIOS_API_TOKEN'),

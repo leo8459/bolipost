@@ -203,15 +203,21 @@
                                         && $queryReference !== '';
                                     $showQueryAction = $canQuerySale || $canRecoverInvoice;
                                     $autoEmitInvoice = $isQrPayment && $isQrPaid && $invoiceStatus !== 'FACTURADA' && !$isAnnulledSale;
-                                    $queryActionLabel = $canRecoverInvoice
-                                        ? 'Consultar factura'
-                                        : ($isQrPayment && $paymentStatus === 'pendiente'
-                                            ? 'Ver QR'
-                                            : ($autoEmitInvoice
-                                                ? 'Emitir factura'
-                                                    : ($invoiceStatus === 'PENDIENTE' && $hasInvoiceNumber
-                                                        ? 'Consultar estado fiscal'
-                                                        : ($isProcessedWithoutInvoice ? 'Consultar estado' : ($invoiceStatus === 'PENDIENTE' ? 'Actualizar estado' : 'Consultar')))));
+                                    $retryUncertainPaidQrInvoice = $isQrPayment
+                                        && $isQrPaid
+                                        && $invoiceStatus === 'EMISION_INCIERTA'
+                                        && trim((string) data_get($row, 'qr_transaction_id', '')) !== ''
+                                        && !$isAnnulledSale;
+                                    $queryActionLabel = match (true) {
+                                        $retryUncertainPaidQrInvoice => 'Reintentar factura',
+                                        $canRecoverInvoice => 'Consultar factura',
+                                        $isQrPayment && $paymentStatus === 'pendiente' => 'Ver QR',
+                                        $autoEmitInvoice => 'Emitir factura',
+                                        $invoiceStatus === 'PENDIENTE' && $hasInvoiceNumber => 'Consultar estado fiscal',
+                                        $isProcessedWithoutInvoice => 'Consultar estado',
+                                        $invoiceStatus === 'PENDIENTE' => 'Actualizar estado',
+                                        default => 'Consultar',
+                                    };
                                     $queryActionRoute = $isQrPayment && $paymentStatus === 'pendiente'
                                         ? route('facturacion.cart.ver-qr')
                                         : route('facturacion.cart.consultar');
@@ -292,11 +298,12 @@
                                                 <div class="kardex-sale-summary__actions">
                                                     <div class="kardex-sale-summary__buttons">
                                                         @if($showQueryAction)
-                                                            <form method="POST" action="{{ $queryActionRoute }}" class="kardex-sale-summary__action-form" @if($invoiceStatus === 'PENDIENTE' || $isQrPayment) data-pending-consult="true" @endif>
+                                                            <form method="POST" action="{{ $queryActionRoute }}" class="kardex-sale-summary__action-form" @if($invoiceStatus === 'PENDIENTE' || $isQrPayment) data-pending-consult="true" @endif @if($retryUncertainPaidQrInvoice) data-retry-uncertain-invoice="true" @endif>
                                                                 @csrf
                                                                 <input type="hidden" name="cart_id" value="{{ $cartId }}">
                                                                 <input type="hidden" name="codigo_seguimiento" value="{{ $queryReference }}">
                                                                 @if($autoEmitInvoice)<input type="hidden" name="auto_emit_invoice" value="1">@endif
+                                                                @if($retryUncertainPaidQrInvoice)<input type="hidden" name="reintentar_si_no_encontrada" value="1">@endif
                                                                 <button type="submit" class="kardex-sale-summary__button kardex-sale-summary__button--primary">{{ $queryActionLabel }}</button>
                                                             </form>
                                                         @endif
@@ -635,6 +642,46 @@
             let isGeneratingManualTicket = false;
             let isConfirmingManualTicket = false;
             let manualTicketLastTrigger = null;
+
+            const uncertainRetryForms = Array.from(document.querySelectorAll('form[data-retry-uncertain-invoice="true"]'));
+            uncertainRetryForms.forEach((retryForm) => {
+                retryForm.addEventListener('submit', async (event) => {
+                    if (retryForm.dataset.retryUncertainConfirmed === 'true') {
+                        return;
+                    }
+
+                    event.preventDefault();
+                    if (retryForm.dataset.retryConfirmationPending === 'true') {
+                        return;
+                    }
+                    retryForm.dataset.retryConfirmationPending = 'true';
+
+                    const message = 'SAFE consultará primero la misma orden en SEFE. Si ya existe una factura, la vinculará. Solo si SEFE confirma que no existe, reintentará esa orden con el pago ya registrado. No se realizará otro cobro.';
+                    let confirmed = false;
+                    if (window.Swal && typeof window.Swal.fire === 'function') {
+                        const result = await window.Swal.fire({
+                            icon: 'warning',
+                            title: 'Verificar y reintentar factura',
+                            text: message,
+                            showCancelButton: true,
+                            confirmButtonText: 'Verificar y reintentar',
+                            cancelButtonText: 'Cancelar',
+                            reverseButtons: true
+                        });
+                        confirmed = Boolean(result.isConfirmed);
+                    } else {
+                        confirmed = window.confirm(message);
+                    }
+
+                    retryForm.dataset.retryConfirmationPending = 'false';
+                    if (!confirmed) {
+                        return;
+                    }
+
+                    retryForm.dataset.retryUncertainConfirmed = 'true';
+                    retryForm.requestSubmit();
+                });
+            });
 
             if (!form || !modal) {
                 return;

@@ -23,6 +23,8 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
+use PhpOffice\PhpSpreadsheet\Cell\DataType;
+use PhpOffice\PhpSpreadsheet\Shared\Date as ExcelDate;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Style\Alignment;
 use PhpOffice\PhpSpreadsheet\Style\Border;
@@ -750,7 +752,9 @@ class MisVentasController extends Controller
         $sheet->mergeCells('F6:G6');
         $sheet->setCellValue('F6', 'Fecha de recaudación:');
         $sheet->mergeCells('H6:L6');
-        $sheet->setCellValue('H6', $this->formatKardexExportDate((string) data_get($report, 'filters.to')));
+        $reportDateValue = $this->kardexExcelDateValue(data_get($report, 'filters.to'));
+        $sheet->setCellValue('H6', $reportDateValue);
+        $sheet->getStyle('H6')->getNumberFormat()->setFormatCode('dd/mm/yyyy');
         $sheet->mergeCells('A7:C7');
         $sheet->setCellValue('A7', 'Nombre Responsable:');
         $sheet->mergeCells('D7:L7');
@@ -771,13 +775,27 @@ class MisVentasController extends Controller
         $sheet->getStyle('A9:L9')->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
 
         $rowNumber = 10;
-        $visibleRows = collect($report['visibleRows'] ?? [])->values();
+        $visibleRows = collect($report['visibleRows'] ?? [])
+            ->values()
+            ->map(function (array $row, int $index): array {
+                $saleKey = trim((string) data_get($row, 'venta_group_key', ''));
+                $row['_kardex_excel_sale_key'] = $saleKey !== '' ? 'sale:' . $saleKey : 'row:' . $index;
+
+                return $row;
+            });
+        $paymentCategoriesBySale = $this->kardexSpreadsheetPaymentCategories($visibleRows);
         $operationGroups = $this->buildKardexOperationGroups($visibleRows, $groupServices);
+        $operationSubtotalRows = [];
+        $deliverySubtotalRows = [];
+        $serviceSubtotalRows = [];
+        $detailRowKind = 'DETALLE';
         foreach ($operationGroups as $operationGroup) {
             $operationRows = collect(data_get($operationGroup, 'rows', []))->values();
+            $operationLabel = mb_strtoupper((string) data_get($operationGroup, 'label', 'ADMISIONES'));
             $sheet->mergeCells('A' . $rowNumber . ':K' . $rowNumber);
-            $sheet->setCellValue('A' . $rowNumber, mb_strtoupper((string) data_get($operationGroup, 'label', 'ADMISIONES')) . ' · ' . number_format($operationRows->count()) . ' registros');
-            $sheet->setCellValue('L' . $rowNumber, 'Bs ' . number_format((float) data_get($operationGroup, 'total_importe', 0), 2, ',', '.'));
+            $sheet->setCellValue('A' . $rowNumber, $operationLabel . ' · ' . $operationRows->count() . ' registros');
+            $sheet->setCellValue('L' . $rowNumber, (float) data_get($operationGroup, 'total_importe', 0));
+            $operationSubtotalRows[] = ['row' => $rowNumber, 'label' => $operationLabel];
             $sheet->getStyle('A' . $rowNumber . ':L' . $rowNumber)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('1D4F7A');
             $sheet->getStyle('A' . $rowNumber . ':L' . $rowNumber)->getFont()->setBold(true)->getColor()->setRGB('FFFFFF');
             $sheet->getStyle('A' . $rowNumber . ':L' . $rowNumber)->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
@@ -800,8 +818,13 @@ class MisVentasController extends Controller
                 $subgroupRows = collect(data_get($deliverySubgroup, 'rows', []));
                 if ($subgroupLabel !== '') {
                     $sheet->mergeCells('A' . $rowNumber . ':K' . $rowNumber);
-                    $sheet->setCellValue('A' . $rowNumber, $subgroupLabel . ' · ' . number_format($subgroupRows->count()) . ' registros');
-                    $sheet->setCellValue('L' . $rowNumber, 'Bs ' . number_format((float) data_get($deliverySubgroup, 'total_importe', 0), 2, ',', '.'));
+                    $sheet->setCellValue('A' . $rowNumber, $subgroupLabel . ' · ' . $subgroupRows->count() . ' registros');
+                    $sheet->setCellValue('L' . $rowNumber, (float) data_get($deliverySubgroup, 'total_importe', 0));
+                    $deliverySubtotalRows[] = [
+                        'row' => $rowNumber,
+                        'group' => $operationLabel,
+                        'subgroup' => $subgroupLabel,
+                    ];
                     $sheet->getStyle('A' . $rowNumber . ':L' . $rowNumber)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('C9DEEF');
                     $sheet->getStyle('A' . $rowNumber . ':L' . $rowNumber)->getFont()->setBold(true)->getColor()->setRGB('18324B');
                     $sheet->getStyle('A' . $rowNumber . ':L' . $rowNumber)->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
@@ -814,8 +837,14 @@ class MisVentasController extends Controller
                 $serviceRows = collect($serviceRows)->values();
                 if ($groupServices && $showServiceSubtitles) {
                     $sheet->mergeCells('A' . $rowNumber . ':K' . $rowNumber);
-                    $sheet->setCellValue('A' . $rowNumber, mb_strtoupper((string) $serviceName) . ' · ' . number_format($serviceRows->count()) . ' registros');
-                    $sheet->setCellValue('L' . $rowNumber, 'Bs ' . number_format((float) $serviceRows->sum(fn ($row) => (float) data_get($row, 'importe', 0)), 2, ',', '.'));
+                    $sheet->setCellValue('A' . $rowNumber, mb_strtoupper((string) $serviceName) . ' · ' . $serviceRows->count() . ' registros');
+                    $sheet->setCellValue('L' . $rowNumber, (float) $serviceRows->sum(fn ($row) => (float) data_get($row, 'importe', 0)));
+                    $serviceSubtotalRows[] = [
+                        'row' => $rowNumber,
+                        'group' => $operationLabel,
+                        'subgroup' => $subgroupLabel,
+                        'service' => $this->normalizeKardexText((string) $serviceName),
+                    ];
                     $sheet->getStyle('A' . $rowNumber . ':L' . $rowNumber)->getFill()->setFillType(Fill::FILL_SOLID)->getStartColor()->setRGB('D9EAF7');
                     $sheet->getStyle('A' . $rowNumber . ':L' . $rowNumber)->getFont()->setBold(true)->getColor()->setRGB('18324B');
                     $sheet->getStyle('A' . $rowNumber . ':L' . $rowNumber)->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
@@ -830,27 +859,40 @@ class MisVentasController extends Controller
             if ((bool) data_get($row, 'es_casilla') && $detalleCasilla !== '') {
                 $tipoCorrespondencia .= ' - ' . $detalleCasilla;
             }
-            $sheet->fromArray([
-                data_get($row, 'nro'),
-                data_get($row, 'fecha'),
-                data_get($row, 'cantidad'),
-                data_get($row, 'origen'),
-                $tipoCorrespondencia,
-                data_get($row, 'guia_casilla'),
-                data_get($row, 'peso') !== null && data_get($row, 'peso') !== '' ? number_format((float) data_get($row, 'peso'), 3, ',', '.') : '',
-                (bool) data_get($row, 'es_casilla')
-                    ? ''
-                    : ((string) data_get($row, 'pais_ciudad', '-') === '-'
-                        ? '-'
-                        : strtoupper((string) data_get($row, 'ubicacion_tipo', 'DESTINO')).': '.data_get($row, 'pais_ciudad')),
-                trim((string) data_get($row, 'modalidad_entrega', '-'))
-                    .(trim((string) data_get($row, 'operacion_detalle', '')) !== ''
-                        ? ' · '.trim((string) data_get($row, 'operacion_detalle'))
-                        : ''),
-                data_get($row, 'metodo_pago_label', 'EFECTIVO'),
-                data_get($row, 'numero_factura'),
-                'Bs ' . number_format((float) data_get($row, 'importe', 0), 2, ',', '.'),
-            ], null, 'A' . $rowNumber);
+            $ubicacion = (bool) data_get($row, 'es_casilla')
+                ? ''
+                : ((string) data_get($row, 'pais_ciudad', '-') === '-'
+                    ? '-'
+                    : strtoupper((string) data_get($row, 'ubicacion_tipo', 'DESTINO')).': '.data_get($row, 'pais_ciudad'));
+            $operacion = trim((string) data_get($row, 'modalidad_entrega', '-'))
+                .(trim((string) data_get($row, 'operacion_detalle', '')) !== ''
+                    ? ' · '.trim((string) data_get($row, 'operacion_detalle'))
+                    : '');
+            $sheet->setCellValue('A' . $rowNumber, (int) data_get($row, 'nro', 0));
+            $sheet->setCellValue('B' . $rowNumber, $this->kardexExcelDateValue(data_get($row, 'fecha')));
+            $sheet->setCellValue('C' . $rowNumber, (int) data_get($row, 'cantidad', 0));
+            $sheet->setCellValueExplicit('D' . $rowNumber, (string) data_get($row, 'origen', ''), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit('E' . $rowNumber, $tipoCorrespondencia, DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit('F' . $rowNumber, (string) data_get($row, 'guia_casilla', ''), DataType::TYPE_STRING);
+            $peso = data_get($row, 'peso');
+            $sheet->setCellValue('G' . $rowNumber, $peso !== null && $peso !== '' ? (float) $peso : null);
+            $sheet->setCellValueExplicit('H' . $rowNumber, (string) $ubicacion, DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit('I' . $rowNumber, $operacion, DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit('J' . $rowNumber, (string) data_get($row, 'metodo_pago_label', 'EFECTIVO'), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit('K' . $rowNumber, (string) data_get($row, 'numero_factura', ''), DataType::TYPE_STRING);
+            $sheet->setCellValue('L' . $rowNumber, round((float) data_get($row, 'importe', 0), 2));
+            $sheet->setCellValueExplicit('M' . $rowNumber, (string) data_get($row, 'operacion_grupo', 'ADMISIONES'), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit('N' . $rowNumber, (string) data_get($row, 'operacion_subgrupo', ''), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit('O' . $rowNumber, $this->normalizeKardexText($tipoCorrespondencia), DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit('P' . $rowNumber, $detailRowKind, DataType::TYPE_STRING);
+            $saleKey = (string) data_get($row, '_kardex_excel_sale_key', '');
+            $paymentCategory = (string) ($paymentCategoriesBySale[$saleKey] ?? '');
+            $sheet->setCellValueExplicit('Q' . $rowNumber, $paymentCategory, DataType::TYPE_STRING);
+            $sheet->setCellValueExplicit('R' . $rowNumber, $saleKey, DataType::TYPE_STRING);
+            $sheet->setCellValue(
+                'S' . $rowNumber,
+                '=IF(AND($R' . $rowNumber . '<>"",$Q' . $rowNumber . '<>"",COUNTIFS($R$10:$R' . $rowNumber . ',$R' . $rowNumber . ',$Q$10:$Q' . $rowNumber . ',$Q' . $rowNumber . ')=1),1,0)'
+            );
             $hasDeliveryMode = trim((string) data_get($row, 'modalidad_entrega', '-')) !== '-';
             $hasOperationDetail = trim((string) data_get($row, 'operacion_detalle', '')) !== '';
             $sheet->getRowDimension($rowNumber)->setRowHeight(((bool) data_get($row, 'es_casilla') && $detalleCasilla !== '') || $hasDeliveryMode || $hasOperationDetail ? 30 : 18);
@@ -875,26 +917,109 @@ class MisVentasController extends Controller
 
         $lastDataRow = max(10, $rowNumber - 1);
         $totalRow = $rowNumber;
-        $paymentMetrics = $this->summarizeKardexPaymentMetrics($visibleRows);
+        $amountRange = '$L$10:$L$' . $lastDataRow;
+        $operationRange = '$M$10:$M$' . $lastDataRow;
+        $subgroupRange = '$N$10:$N$' . $lastDataRow;
+        $serviceRange = '$O$10:$O$' . $lastDataRow;
+        $rowKindRange = '$P$10:$P$' . $lastDataRow;
+        $metricCategoryRange = '$Q$10:$Q$' . $lastDataRow;
+        $metricCountRange = '$S$10:$S$' . $lastDataRow;
+        $detailCriteria = $this->kardexExcelFormulaText($detailRowKind);
+        $hasDetailRows = $visibleRows->isNotEmpty();
+        $detailTotalFormula = $hasDetailRows
+            ? '=SUMIFS(' . $amountRange . ',' . $rowKindRange . ',' . $detailCriteria . ')'
+            : '=0';
+
+        foreach ($operationSubtotalRows as $subtotal) {
+            $groupCriteria = $this->kardexExcelFormulaText((string) $subtotal['label']);
+            $row = (int) $subtotal['row'];
+            $countFormula = '=COUNTIFS(' . $operationRange . ',' . $groupCriteria . ',' . $rowKindRange . ',' . $detailCriteria . ')';
+            $sheet->setCellValue(
+                'A' . $row,
+                '=' . $this->kardexExcelFormulaText((string) $subtotal['label'] . ' · ')
+                    . '&' . substr($countFormula, 1) . '&' . $this->kardexExcelFormulaText(' registros')
+            );
+            $sheet->setCellValue(
+                'L' . $row,
+                '=SUMIFS(' . $amountRange . ',' . $operationRange . ',' . $groupCriteria . ',' . $rowKindRange . ',' . $detailCriteria . ')'
+            );
+        }
+
+        foreach ($deliverySubtotalRows as $subtotal) {
+            $groupCriteria = $this->kardexExcelFormulaText((string) $subtotal['group']);
+            $subgroupCriteria = $this->kardexExcelFormulaText((string) $subtotal['subgroup']);
+            $row = (int) $subtotal['row'];
+            $countFormula = '=COUNTIFS(' . $operationRange . ',' . $groupCriteria . ',' . $subgroupRange . ',' . $subgroupCriteria . ',' . $rowKindRange . ',' . $detailCriteria . ')';
+            $sheet->setCellValue(
+                'A' . $row,
+                '=' . $this->kardexExcelFormulaText((string) $subtotal['subgroup'] . ' · ')
+                    . '&' . substr($countFormula, 1) . '&' . $this->kardexExcelFormulaText(' registros')
+            );
+            $sheet->setCellValue(
+                'L' . $row,
+                '=SUMIFS(' . $amountRange . ',' . $operationRange . ',' . $groupCriteria . ',' . $subgroupRange . ',' . $subgroupCriteria . ',' . $rowKindRange . ',' . $detailCriteria . ')'
+            );
+        }
+
+        foreach ($serviceSubtotalRows as $subtotal) {
+            $groupCriteria = $this->kardexExcelFormulaText((string) $subtotal['group']);
+            $subgroupCriteria = $this->kardexExcelFormulaText((string) $subtotal['subgroup']);
+            $serviceCriteria = $this->kardexExcelFormulaText((string) $subtotal['service']);
+            $row = (int) $subtotal['row'];
+            $countFormula = '=COUNTIFS(' . $operationRange . ',' . $groupCriteria . ',' . $subgroupRange . ',' . $subgroupCriteria . ',' . $serviceRange . ',' . $serviceCriteria . ',' . $rowKindRange . ',' . $detailCriteria . ')';
+            $sheet->setCellValue(
+                'A' . $row,
+                '=' . $serviceCriteria . '&" · "&' . substr($countFormula, 1) . '&' . $this->kardexExcelFormulaText(' registros')
+            );
+            $sheet->setCellValue(
+                'L' . $row,
+                '=SUMIFS(' . $amountRange . ',' . $operationRange . ',' . $groupCriteria . ',' . $subgroupRange . ',' . $subgroupCriteria . ',' . $serviceRange . ',' . $serviceCriteria . ',' . $rowKindRange . ',' . $detailCriteria . ')'
+            );
+        }
+
         $sheet->mergeCells('A' . $totalRow . ':K' . $totalRow);
         $sheet->setCellValue('A' . $totalRow, 'TOTAL PARCIAL');
-        $sheet->setCellValue('L' . $totalRow, 'Bs ' . number_format((float) $report['totalImporte'], 2, ',', '.'));
+        $sheet->setCellValue('L' . $totalRow, $detailTotalFormula);
         $sheet->mergeCells('A' . ($totalRow + 1) . ':K' . ($totalRow + 1));
         $sheet->setCellValue('A' . ($totalRow + 1), 'TOTAL GENERAL');
-        $sheet->setCellValue('L' . ($totalRow + 1), 'Bs ' . number_format((float) $report['totalImporte'], 2, ',', '.'));
-        $sheet->mergeCells('A' . ($totalRow + 2) . ':K' . ($totalRow + 2));
-        $sheet->setCellValue('A' . ($totalRow + 2), 'EFECTIVO · ' . number_format((int) $paymentMetrics['ventasEfectivo']) . ' ventas');
-        $sheet->setCellValue('L' . ($totalRow + 2), 'Bs ' . number_format((float) $paymentMetrics['montoEfectivo'], 2, ',', '.'));
-        $sheet->mergeCells('A' . ($totalRow + 3) . ':K' . ($totalRow + 3));
-        $sheet->setCellValue('A' . ($totalRow + 3), 'QR CONFIRMADO · ' . number_format((int) $paymentMetrics['ventasQrPagadas']) . ' ventas');
-        $sheet->setCellValue('L' . ($totalRow + 3), 'Bs ' . number_format((float) $paymentMetrics['montoQr'], 2, ',', '.'));
-        $sheet->mergeCells('A' . ($totalRow + 4) . ':K' . ($totalRow + 4));
-        $sheet->setCellValue('A' . ($totalRow + 4), 'TARJETA NFC CONFIRMADA · ' . number_format((int) $paymentMetrics['ventasTarjetaPagadas']) . ' ventas');
-        $sheet->setCellValue('L' . ($totalRow + 4), 'Bs ' . number_format((float) $paymentMetrics['montoTarjeta'], 2, ',', '.'));
+        $sheet->setCellValue('L' . ($totalRow + 1), $detailTotalFormula);
+
+        foreach ([
+            2 => ['label' => 'EFECTIVO', 'category' => 'EFECTIVO'],
+            3 => ['label' => 'QR CONFIRMADO', 'category' => 'QR CONFIRMADO'],
+            4 => ['label' => 'TARJETA NFC CONFIRMADA', 'category' => 'TARJETA NFC CONFIRMADA'],
+        ] as $offset => $metric) {
+            $row = $totalRow + $offset;
+            $sheet->mergeCells('A' . $row . ':K' . $row);
+            $categoryCriteria = $this->kardexExcelFormulaText($metric['category']);
+            $countFormula = $hasDetailRows
+                ? 'SUMIFS(' . $metricCountRange . ',' . $metricCategoryRange . ',' . $categoryCriteria . ')'
+                : '0';
+            $sheet->setCellValue(
+                'A' . $row,
+                '=IF(' . $countFormula . '=1,'
+                    . $this->kardexExcelFormulaText($metric['label'] . ' · 1 venta') . ','
+                    . $this->kardexExcelFormulaText($metric['label'] . ' · ') . '&' . $countFormula . '&'
+                    . $this->kardexExcelFormulaText(' ventas') . ')'
+            );
+            $sheet->setCellValue(
+                'L' . $row,
+                $hasDetailRows
+                    ? '=SUMIFS(' . $amountRange . ',' . $metricCategoryRange . ',' . $categoryCriteria . ',' . $rowKindRange . ',' . $detailCriteria . ')'
+                    : '=0'
+            );
+        }
+
         $sheet->getStyle('A' . $totalRow . ':L' . ($totalRow + 4))->getFont()->setBold(true);
         $sheet->getStyle('A' . $totalRow . ':L' . ($totalRow + 4))->getBorders()->getAllBorders()->setBorderStyle(Border::BORDER_THIN);
         $sheet->getStyle('A' . $totalRow . ':A' . ($totalRow + 4))->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
         $sheet->getStyle('L' . $totalRow . ':L' . ($totalRow + 4))->getAlignment()->setHorizontal(Alignment::HORIZONTAL_RIGHT);
+        $sheet->getStyle('A' . $totalRow . ':A' . ($totalRow + 4))->getAlignment()->setShrinkToFit(true);
+        $sheet->getStyle('A10:A' . $lastDataRow)->getNumberFormat()->setFormatCode('0');
+        $sheet->getStyle('B10:B' . $lastDataRow)->getNumberFormat()->setFormatCode('dd/mm/yyyy');
+        $sheet->getStyle('C10:C' . $lastDataRow)->getNumberFormat()->setFormatCode('0');
+        $sheet->getStyle('G10:G' . $lastDataRow)->getNumberFormat()->setFormatCode('0.000');
+        $sheet->getStyle('L10:L' . ($totalRow + 4))->getNumberFormat()->setFormatCode('"Bs " #,##0.00');
 
         $obsRow = $totalRow + 6;
         $sheet->mergeCells('A' . $obsRow . ':E' . ($obsRow + 5));
@@ -912,6 +1037,9 @@ class MisVentasController extends Controller
         $sheet->getStyle('F' . $obsRow . ':L' . ($obsRow + 5))->getAlignment()->setHorizontal(Alignment::HORIZONTAL_CENTER)->setVertical(Alignment::VERTICAL_BOTTOM)->setWrapText(true);
         $sheet->getStyle('A' . $obsRow)->getAlignment()->setVertical(Alignment::VERTICAL_TOP);
 
+        foreach (range('M', 'S') as $helperColumn) {
+            $sheet->getColumnDimension($helperColumn)->setVisible(false);
+        }
         $sheet->freezePane('A10');
         $sheet->setAutoFilter('A9:L' . $lastDataRow);
         $sheet->getPageSetup()->setFitToWidth(1)->setFitToHeight(0)->setOrientation(\PhpOffice\PhpSpreadsheet\Worksheet\PageSetup::ORIENTATION_LANDSCAPE);
@@ -919,6 +1047,76 @@ class MisVentasController extends Controller
         $sheet->getPageSetup()->setPrintArea('A1:L' . ($obsRow + 5));
         $sheet->getStyle('A1:L' . ($obsRow + 5))->getAlignment()->setShrinkToFit(false);
 
+    }
+
+    private function kardexSpreadsheetPaymentCategories(Collection $rows): array
+    {
+        $sales = $rows->groupBy(fn (array $row, int $index): string => (string) (
+            data_get($row, '_kardex_excel_sale_key')
+            ?: ('row:' . $index)
+        ));
+        $categories = [];
+
+        foreach ($sales as $saleKey => $details) {
+            $sale = $details->first();
+            $saleState = strtolower(trim((string) data_get($sale, 'estado_venta', '')));
+            $paymentState = strtolower(trim((string) data_get($sale, 'estado_pago', '')));
+            $invoiceState = strtoupper(trim((string) data_get($sale, 'estado_emision', '')));
+            $isAnnulled = (bool) data_get($sale, 'es_anulada', false);
+            $isQr = $this->isQrPaymentRow($sale);
+            $isCard = $this->isT2pCardPaymentRow($sale);
+            $category = '';
+
+            if ($saleState === 'emitido'
+                && $paymentState === 'pagado'
+                && $invoiceState === 'FACTURADA'
+                && strtolower(trim((string) data_get($sale, 'metodo_pago', ''))) !== 'qr'
+                && ! $isQr
+                && (bool) data_get($sale, 'contabiliza_en_caja', true)
+                && ! (bool) data_get($sale, 'es_cuenta_por_cobrar', false)
+                && strtolower(trim((string) data_get($sale, 'canal_emision', ''))) !== 'oficial'
+                && ! $isAnnulled) {
+                $category = 'EFECTIVO';
+            } elseif ($isQr
+                && ! $isCard
+                && $saleState === 'emitido'
+                && $paymentState === 'pagado'
+                && ! $isAnnulled) {
+                $category = 'QR CONFIRMADO';
+            } elseif ($isCard
+                && $saleState === 'emitido'
+                && $paymentState === 'pagado'
+                && ! $isAnnulled) {
+                $category = 'TARJETA NFC CONFIRMADA';
+            }
+
+            $categories[(string) $saleKey] = $category;
+        }
+
+        return $categories;
+    }
+
+    private function kardexExcelDateValue(mixed $value): string|int|float
+    {
+        $date = trim((string) $value);
+        if ($date === '' || $date === '-') {
+            return $date !== '' ? $date : '-';
+        }
+
+        if (preg_match('/^(\\d{2})\\/(\\d{2})\\/(\\d{4})$/', $date, $matches) === 1) {
+            $date = sprintf('%04d-%02d-%02d', (int) $matches[3], (int) $matches[2], (int) $matches[1]);
+        }
+
+        try {
+            return ExcelDate::PHPToExcel(new \DateTimeImmutable($date));
+        } catch (\Throwable) {
+            return (string) $value;
+        }
+    }
+
+    private function kardexExcelFormulaText(string $value): string
+    {
+        return '"' . str_replace('"', '""', $value) . '"';
     }
 
     private function uniqueKardexWorksheetTitle(Spreadsheet $spreadsheet, string $title): string
@@ -3045,6 +3243,15 @@ class MisVentasController extends Controller
                 $officeArrivalLabel = $stages
                     ->first(fn (string $stage) => $this->normalizeKardexText($stage) === 'RECIBIDO EN OFICINA DE ENTREGA');
                 $distributionLabel = $this->kardexDeliveryModeLabel($rawDistributionLabel ?? $officeArrivalLabel);
+                $isInternationalInboundDelivery = $this->normalizeKardexText((string) ($splitRow['modalidad_entrega'] ?? '')) === 'ENTREGA'
+                    && $codes->contains(function (string $code): bool {
+                        $originCountry = $this->kardexUpuOriginCountryCode($code);
+
+                        return $originCountry !== '' && $originCountry !== 'BO';
+                    });
+                if ($distributionLabel === null && $isInternationalInboundDelivery) {
+                    $distributionLabel = 'DISTRIBUCIÓN NO DOMICILIARIA';
+                }
 
                 if ($isDeliveryExpress) {
                     $splitRow['forma_cobro_delivery_express'] = $paymentLabel;
