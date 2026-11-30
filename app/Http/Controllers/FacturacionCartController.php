@@ -1,4 +1,4 @@
-<?php
+.<?php
 
 namespace App\Http\Controllers;
 
@@ -902,9 +902,22 @@ class FacturacionCartController extends Controller
             // QR uses its role permission; NFC requires the user's individual permission.
             $autoEmitInvoice = $request->boolean('auto_emit_invoice')
                 && ($modePolicy->allows($user, 'qr_factura') || $modePolicy->allows($user, 'tarjeta_nfc'));
+            $retryUncertainFiscalOrder = $request->boolean('reintentar_si_no_encontrada');
+            if ($retryUncertainFiscalOrder && !$autoEmitInvoice) {
+                throw new \RuntimeException('Tu usuario no tiene permiso para reintentar la factura de esta venta.');
+            }
+            if ($retryUncertainFiscalOrder && !$cartId) {
+                throw new \RuntimeException('No se identificó el carrito original para verificar la factura.');
+            }
             $allowPendingRetry = !$request->expectsJson();
             if ($cartId !== null) {
-                $resultado = $service->consultarEstadoEmision($user, $cartId, $autoEmitInvoice, $allowPendingRetry);
+                $resultado = $service->consultarEstadoEmision(
+                    $user,
+                    $cartId,
+                    $autoEmitInvoice,
+                    $allowPendingRetry,
+                    $retryUncertainFiscalOrder
+                );
                 $respuesta = (array) ($resultado['respuesta'] ?? []);
             } elseif ($codigoSeguimiento !== '') {
                 $respuesta = (array) $service->consultarVentaSeguimiento($user, $codigoSeguimiento);

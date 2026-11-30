@@ -7,6 +7,7 @@ use App\Models\TrackingSubscription;
 use App\Services\TrackingLocalEventRuleService;
 use App\Services\TrackingProgressService;
 use App\Services\SitraIpsClient;
+use App\Services\ApiIntegracionTrackingClient;
 use App\Support\CodigoContinuacionEvent;
 use App\Support\CarteroEvent;
 use App\Support\EncargadoEvent;
@@ -689,6 +690,14 @@ class BusquedaController extends Controller
 
         try {
             $eventosApi = $this->consultarEventosDesdeApi($codigo);
+        } catch (\Throwable $e) {
+            report($e);
+        }
+
+        try {
+            $eventosApi = $eventosApi
+                ->merge(app(ApiIntegracionTrackingClient::class)->events($codigo))
+                ->values();
         } catch (\Throwable $e) {
             report($e);
         }

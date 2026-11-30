@@ -13,7 +13,15 @@ class IpsOfficeContext
     {
         $offices = array_values(array_filter($request->user()?->ipsLink?->offices() ?? [],
             fn ($office) => in_array(strtoupper($office['office_fcd']), ['BOLPBA', 'BOLPBB', 'BOLPBC'], true)));
-        usort($offices, fn ($a, $b) => $a['office_cd'] <=> $b['office_cd']);
+        // Prefer La Paz EMS for users IPS already assigns to that work area.
+        // This only orders the combined workbench; package routing still comes from IPS.
+        $priority = ['BOLPBB' => 0, 'BOLPBA' => 1, 'BOLPBC' => 2];
+        usort($offices, static function ($a, $b) use ($priority) {
+            $aPriority = $priority[strtoupper((string) ($a['office_fcd'] ?? ''))] ?? 99;
+            $bPriority = $priority[strtoupper((string) ($b['office_fcd'] ?? ''))] ?? 99;
+
+            return ($aPriority <=> $bPriority) ?: ($a['office_cd'] <=> $b['office_cd']);
+        });
 
         return count($offices) > 1 ? $offices : [];
     }

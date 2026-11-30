@@ -1780,7 +1780,8 @@ class FacturacionCartService
         User $user,
         ?int $cartId = null,
         bool $autoEmitInvoice = false,
-        bool $allowPendingRetry = true
+        bool $allowPendingRetry = true,
+        bool $retryUncertainFiscalOrder = false
     ): array
     {
         $payload = [
@@ -1788,12 +1789,16 @@ class FacturacionCartService
             'cart_id' => $cartId,
             'auto_emit_invoice' => $autoEmitInvoice,
         ];
+        if ($retryUncertainFiscalOrder && $autoEmitInvoice) {
+            $payload['reintentar_si_no_encontrada'] = true;
+        }
 
         Log::info('FacturacionCartService consultarEstadoEmision: inicio.', [
             'user_id' => $user->id,
             'cart_id' => $cartId,
             'auto_emit_invoice' => $autoEmitInvoice,
             'allow_pending_retry' => $allowPendingRetry,
+            'retry_uncertain_fiscal_order' => $retryUncertainFiscalOrder && $autoEmitInvoice,
         ]);
 
         $body = $this->request('POST', '/cart/consultar', $payload);
@@ -1822,7 +1827,7 @@ class FacturacionCartService
             'respuesta_numero_factura' => data_get($respuesta, 'factura.nroFactura') ?? data_get($respuesta, 'nroFactura'),
         ]);
 
-        if ($this->shouldAutoEmitPaidQrInvoice($cart, $respuesta, $autoEmitInvoice)) {
+        if (!$retryUncertainFiscalOrder && $this->shouldAutoEmitPaidQrInvoice($cart, $respuesta, $autoEmitInvoice)) {
             Log::info('FacturacionCartService consultarEstadoEmision: auto factura QR aplicable.', [
                 'user_id' => $user->id,
                 'cart_id' => $cart->id ?? null,
