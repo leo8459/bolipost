@@ -1173,6 +1173,8 @@ $config = [
                 ],
             ],
         ],
+        /*
+         * Ocultos del menú lateral para todos los roles.
         [
             'text' => 'Paquetes Certificados',
             'icon' => 'fas fa-certificate',
@@ -1235,6 +1237,7 @@ $config = [
                 ],
             ],
         ],
+        */
         [
             'text' => 'INDICADORES',
             'icon' => 'fas fa-chart-pie',
