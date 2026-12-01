@@ -3,7 +3,6 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
-use App\Models\Bitacora;
 use App\Models\PaqueteCerti;
 use App\Models\PaqueteEms;
 use App\Models\PaqueteInt;
@@ -11,15 +10,17 @@ use App\Models\PaqueteOrdi;
 use App\Models\Recojo;
 use App\Models\SolicitudCliente;
 use App\Services\BitacoraFacturaQrService;
+use App\Support\BitacoraSpecialCode;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 
 class TransportInvoiceApiController extends Controller
 {
+    private const DUPLICATE_MESSAGE = 'Ya existe una factura de transporte para este código especial.';
+
     public function store(Request $request, BitacoraFacturaQrService $facturaQrService): JsonResponse
     {
         @set_time_limit(120);
@@ -39,17 +40,17 @@ class TransportInvoiceApiController extends Controller
         ]);
 
         $validator->after(function ($validator) use ($request): void {
+            if ($validator->errors()->has('cod_especial')) {
+                return;
+            }
+
             $codEspecial = strtoupper(trim((string) $request->input('cod_especial')));
             if ($codEspecial === '') {
                 return;
             }
 
-            $bitacoraExists = Bitacora::query()
-                ->whereRaw("trim(upper(COALESCE(cod_especial, ''))) = ?", [$codEspecial])
-                ->exists();
-
-            if ($bitacoraExists) {
-                $validator->errors()->add('cod_especial', 'Ya existe una factura de transporte para este código especial.');
+            if (BitacoraSpecialCode::exists($codEspecial)) {
+                $validator->errors()->add('cod_especial', self::DUPLICATE_MESSAGE);
 
                 return;
             }
@@ -100,7 +101,7 @@ class TransportInvoiceApiController extends Controller
         try {
             $imagePath = $file->store('bitacoras/facturas', 'public');
 
-            $bitacora = DB::transaction(fn (): Bitacora => Bitacora::query()->create([
+            $bitacora = BitacoraSpecialCode::create([
                 'paquetes_ems_id' => null,
                 'paquetes_contrato_id' => null,
                 'paquetes_ordi_id' => null,
@@ -122,7 +123,7 @@ class TransportInvoiceApiController extends Controller
                 'factura_cliente' => $invoiceData['nombre_cliente'] ?? null,
                 'factura_direccion' => $invoiceData['direccion_emisor'] ?? null,
                 'imagen_factura' => $imagePath,
-            ]));
+            ], self::DUPLICATE_MESSAGE);
         } catch (\Throwable $error) {
             if ($imagePath !== null) {
                 Storage::disk('public')->delete($imagePath);

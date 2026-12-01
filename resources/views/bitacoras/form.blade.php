@@ -639,6 +639,7 @@
             const transportadoraInput = document.getElementById('transportadora');
             const helpBox = document.getElementById('cn33-summary-help');
             const endpoint = @json(route('bitacoras.cn33-summary'));
+            const duplicateMessage = @json(\App\Support\BitacoraSpecialCode::DUPLICATE_MESSAGE);
             let debounceTimer = null;
             let lastFetchedCode = '';
 
@@ -716,6 +717,7 @@
             const loadSummary = async () => {
                 const rawCode = (codeInput.value || '').trim().toUpperCase();
                 if (rawCode === '') {
+                    codeInput.setCustomValidity('');
                     lastFetchedCode = '';
                     setHelp('Al reconocer el código, el peso se cargará automáticamente si está disponible.');
                     return;
@@ -745,6 +747,12 @@
                         return;
                     }
 
+                    if (data?.has_bitacora) {
+                        codeInput.setCustomValidity(duplicateMessage);
+                        setHelp(duplicateMessage, 'is-warning');
+                        return;
+                    }
+
                     if (!data || !data.exists) {
                         setHelp('No encontramos ese código en CN-33, solicitudes o Delivery Express. Verifica el código especial.', 'is-warning');
                         return;
@@ -760,6 +768,7 @@
             };
 
             const scheduleSummaryLoad = () => {
+                codeInput.setCustomValidity('');
                 lastFetchedCode = '';
                 clearTimeout(debounceTimer);
                 debounceTimer = window.setTimeout(loadSummary, 350);

@@ -8,6 +8,7 @@ use App\Http\Middleware\RegistrarAuditoria;
 use App\Models\Bitacora;
 use App\Models\User;
 use App\Services\BitacoraFacturaQrService;
+use App\Support\BitacoraSpecialCode;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -164,6 +165,41 @@ class BitacoraEditTest extends TestCase
             ->assertOk()
             ->assertSee(route('bitacoras.edit', $incomplete))
             ->assertSee(route('bitacoras.edit', $older));
+    }
+
+    public function test_registration_rejects_a_code_registered_while_processing_the_invoice(): void
+    {
+        auth()->user()->assignRole(Role::create(['name' => config('acl.super_admin_role')]));
+        $disk = Storage::fake('public');
+        foreach (['paquetes_ems', 'paquetes_contrato'] as $tableName) {
+            Schema::table($tableName, fn (Blueprint $table) => $table->decimal('precio', 10, 2)->nullable());
+        }
+        Schema::create('paquetes_int', function (Blueprint $table) {
+            $table->id();
+            $table->string('cod_especial');
+            $table->decimal('peso', 10, 3)->nullable();
+            $table->decimal('precio', 10, 2)->nullable();
+        });
+        DB::table('paquetes_ems')->where('id', 1)->update(['cod_especial' => 'LPZ-DUPLICADO']);
+
+        $this->mock(BitacoraFacturaQrService::class)->shouldReceive('extractFromUploadedFile')->once()->andReturnUsing(function () {
+            Bitacora::create(['cod_especial' => ' lpz-duplicado ', 'user_id' => auth()->id()]);
+
+            return ['success' => false];
+        });
+
+        $this->from(route('bitacoras.create'))->post(route('bitacoras.store'), [
+            'cod_especial' => 'LPZ-DUPLICADO',
+            'tipo_transporte' => 'aereo',
+            'factura' => 'F-002',
+            'precio_total' => 20,
+            'peso' => 1,
+            'imagen_factura' => UploadedFile::fake()->create('factura.pdf', 10, 'application/pdf'),
+        ])->assertRedirect(route('bitacoras.create'))
+            ->assertSessionHasErrors(['cod_especial' => BitacoraSpecialCode::DUPLICATE_MESSAGE]);
+
+        $this->assertDatabaseCount('bitacoras', 1);
+        $this->assertSame([], $disk->allFiles('bitacoras/facturas'));
     }
 
     public function test_only_the_administrator_can_use_the_missing_route_filter(): void

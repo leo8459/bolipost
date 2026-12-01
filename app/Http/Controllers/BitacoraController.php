@@ -13,6 +13,7 @@ use App\Models\SolicitudCliente;
 use App\Models\User;
 use App\Services\BitacoraFacturaQrService;
 use App\Support\BitacoraCn33Service;
+use App\Support\BitacoraSpecialCode;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
@@ -862,7 +863,15 @@ class BitacoraController extends Controller
     public function store(Request $request): RedirectResponse
     {
         $payload = $this->validateStoreData($request);
-        $bitacora = $this->storeManualBitacora($payload);
+        try {
+            $bitacora = $this->storeManualBitacora($payload);
+        } catch (\Throwable $error) {
+            if ($payload['imagen_factura'] !== null) {
+                Storage::disk('public')->delete($payload['imagen_factura']);
+            }
+
+            throw $error;
+        }
 
         return redirect()
             ->route('bitacoras.index')
@@ -916,9 +925,13 @@ class BitacoraController extends Controller
         }
 
         try {
-            [$changed, $oldFile] = DB::transaction(function () use ($bitacora, $data, $request): array {
+            $save = function () use ($bitacora, $data, $request): array {
                 $current = Bitacora::query()->lockForUpdate()->findOrFail($bitacora->getKey());
                 $this->ensureBitacoraDepartmentAccess($current, $request->user());
+
+                if (isset($data['cod_especial']) && $this->normalizeUpperOrNull($data['cod_especial']) !== $this->normalizeUpperOrNull($current->cod_especial)) {
+                    BitacoraSpecialCode::ensureAvailable($data['cod_especial']);
+                }
 
                 $current->forceFill($data);
                 $changed = $current->isDirty();
@@ -929,7 +942,10 @@ class BitacoraController extends Controller
                 }
 
                 return [$changed, $oldFile];
-            });
+            };
+            [$changed, $oldFile] = isset($data['cod_especial'])
+                ? BitacoraSpecialCode::synchronized($data['cod_especial'], $save)
+                : DB::transaction($save);
         } catch (\Throwable $error) {
             if ($newFile !== null) {
                 Storage::disk('public')->delete($newFile);
@@ -992,17 +1008,17 @@ class BitacoraController extends Controller
         );
 
         $validator->after(function ($validator) use ($request) {
+            if ($validator->errors()->has('cod_especial')) {
+                return;
+            }
+
             $codEspecial = strtoupper(trim((string) $request->input('cod_especial')));
             if ($codEspecial === '') {
                 return;
             }
 
-            $bitacoraExists = Bitacora::query()
-                ->whereRaw('trim(upper(COALESCE(cod_especial, \'\'))) = ?', [$codEspecial])
-                ->exists();
-
-            if ($bitacoraExists) {
-                $validator->errors()->add('cod_especial', 'Ya existe una bitacora registrada para este codigo especial.');
+            if (BitacoraSpecialCode::exists($codEspecial)) {
+                $validator->errors()->add('cod_especial', BitacoraSpecialCode::DUPLICATE_MESSAGE);
 
                 return;
             }
@@ -1076,7 +1092,7 @@ class BitacoraController extends Controller
 
     private function storeManualBitacora(array $payload): Bitacora
     {
-        return Bitacora::query()->create([
+        return BitacoraSpecialCode::create([
             'paquetes_ems_id' => null,
             'paquetes_contrato_id' => null,
             'paquetes_ordi_id' => null,
@@ -1132,9 +1148,8 @@ class BitacoraController extends Controller
                 'cod_especial' => ['bail', 'sometimes', 'required', 'string', 'max:50', function ($attribute, $value, $fail) use ($bitacora) {
                     $code = $this->normalizeUpperOrNull($value);
                     if ($code !== $this->normalizeUpperOrNull($bitacora->cod_especial)
-                        && Bitacora::query()->whereKeyNot($bitacora->getKey())
-                            ->whereRaw('trim(upper(cod_especial)) = ?', [$code])->exists()) {
-                        $fail('Ya existe una bitácora registrada para este código especial.');
+                        && BitacoraSpecialCode::exists($code)) {
+                        $fail(BitacoraSpecialCode::DUPLICATE_MESSAGE);
                     }
                 }],
                 'user_id' => ['bail', 'sometimes', 'required', 'integer', $responsable],

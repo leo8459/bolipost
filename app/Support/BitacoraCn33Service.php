@@ -66,12 +66,7 @@ class BitacoraCn33Service
         return [
             'cod_especial' => $codigo,
             'exists' => (int) ($summary->total_registros ?? 0) > 0,
-            'has_bitacora' => Bitacora::query()
-                ->whereRaw('trim(upper(cod_especial)) = ?', [$codigo])
-                ->when($regional !== null && $this->cn33PrefixForRegional($regional) !== null, function ($query) use ($regional) {
-                    $query->whereRaw('trim(upper(cod_especial)) like ?', [$this->cn33PrefixForRegional($regional) . '%']);
-                })
-                ->exists(),
+            'has_bitacora' => BitacoraSpecialCode::exists($codigo),
             'total_registros' => (int) ($summary->total_registros ?? 0),
             'peso' => $summary && $summary->peso_total !== null ? number_format((float) $summary->peso_total, 3, '.', '') : null,
             'precio_total' => $summary && $summary->precio_total !== null ? number_format((float) $summary->precio_total, 2, '.', '') : null,
