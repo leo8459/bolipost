@@ -16,6 +16,15 @@
             </th>
         </tr>
         <tr>
+            <th colspan="3">Período del reporte: {{ $reportPeriod }}</th>
+        </tr>
+        @foreach($reportSelection as $label => $value)
+            <tr>
+                <th>{{ $label }}</th>
+                <td colspan="2" data-type="s">{{ $value }}</td>
+            </tr>
+        @endforeach
+        <tr>
             <th colspan="3">RESUMEN GENERAL</th>
         </tr>
         <tr>

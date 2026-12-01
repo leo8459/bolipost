@@ -555,9 +555,45 @@
                         <div class="bitacoras-panel">
                             <div class="bitacoras-filters">
                                 <div class="bitacoras-filters-title">Busqueda y filtros</div>
-                                <div class="bitacoras-filters-subtitle">Refina la lista por regional del usuario, usuario, codigo especial, origen CN-33, provincia o transportadora.</div>
+                                <div class="bitacoras-filters-subtitle">Aplica los mismos filtros a la lista y a las exportaciones PDF y Excel.</div>
 
-                                <form method="GET" action="{{ route('bitacoras.index') }}">
+                                <form id="bitacoras-filter-form" method="GET" action="{{ route('bitacoras.index') }}">
+                                    @if($sinOrigenNiDestino)
+                                        <input type="hidden" name="sin_origen_ni_destino" value="1">
+                                    @endif
+                                    <div class="row">
+                                        @foreach(['fecha_desde' => ['Fecha de registro desde', $fechaDesde], 'fecha_hasta' => ['Fecha de registro hasta', $fechaHasta]] as $field => [$label, $date])
+                                            <div class="col-md-3">
+                                                <div class="form-group">
+                                                    <label for="{{ $field }}">{{ $label }}</label>
+                                                    <input type="date" id="{{ $field }}" name="{{ $field }}"
+                                                        value="{{ is_string(old($field)) ? old($field) : $date?->toDateString() }}"
+                                                        class="form-control @error($field) is-invalid @enderror">
+                                                    @error($field)
+                                                        <div class="invalid-feedback">{{ $message }}</div>
+                                                    @enderror
+                                                </div>
+                                            </div>
+                                        @endforeach
+                                        @foreach(['departamento_origen' => ['Departamento de origen', $departamentoOrigen], 'departamento_destino' => ['Departamento de destino', $departamentoDestino]] as $field => [$label, $selectedDepartment])
+                                            <div class="col-md-3">
+                                                <div class="form-group">
+                                                    <label for="{{ $field }}">{{ $label }}</label>
+                                                    <select id="{{ $field }}" name="{{ $field }}" class="form-control @error($field) is-invalid @enderror" @disabled($sinOrigenNiDestino)>
+                                                        <option value="">Todos</option>
+                                                        @foreach($departamentosReporte as $departamento)
+                                                            <option value="{{ $departamento }}" @selected(old($field, $selectedDepartment) === $departamento)>
+                                                                {{ $departamento }}
+                                                            </option>
+                                                        @endforeach
+                                                    </select>
+                                                    @error($field)
+                                                        <div class="invalid-feedback">{{ $message }}</div>
+                                                    @enderror
+                                                </div>
+                                            </div>
+                                        @endforeach
+                                    </div>
                                     <div class="row">
                                         <div class="col-md-3">
                                             <div class="form-group">
@@ -602,7 +638,7 @@
                                         <div class="col-md-3">
                                             <div class="form-group">
                                                 <label>Origen CN-33</label>
-                                                <select name="origen_cn33" class="form-control">
+                                                <select name="origen_cn33" class="form-control" @disabled($sinOrigenNiDestino)>
                                                     <option value="">Todos</option>
                                                     @foreach($origenesCn33 as $origenCn33Item)
                                                         <option value="{{ $origenCn33Item }}" {{ strtoupper((string) $origenCn33) === strtoupper((string) $origenCn33Item) ? 'selected' : '' }}>
@@ -654,12 +690,24 @@
                                         <div class="bitacoras-report-subtitle">El resumen usa las mismas bitacoras filtradas actualmente y acumula el `precio_total` por origen, destino y ruta.</div>
                                     </div>
                                     <div class="bitacoras-report-actions">
-                                        <a href="{{ route('bitacoras.export-pdf', request()->query()) }}" class="btn btn-bitacora-export" target="_blank">
+                                        @if($canFilterMissingRoute)
+                                            @if($sinOrigenNiDestino)
+                                                <a href="{{ route('bitacoras.index', request()->except(['page', 'sin_origen_ni_destino', 'departamento_origen', 'departamento_destino', 'origen_cn33'])) }}"
+                                                    class="btn btn-bitacora-export d-inline-flex align-items-center">
+                                                    Quitar filtro sin origen ni destino
+                                                </a>
+                                            @else
+                                                <button type="submit" form="bitacoras-filter-form" name="sin_origen_ni_destino" value="1" class="btn btn-bitacora-export">
+                                                    Ver sin origen ni destino
+                                                </button>
+                                            @endif
+                                        @endif
+                                        <button type="submit" form="bitacoras-filter-form" formaction="{{ route('bitacoras.export-pdf') }}" formtarget="_blank" class="btn btn-bitacora-export">
                                             Exportar PDF
-                                        </a>
-                                        <a href="{{ route('bitacoras.export-excel', request()->query()) }}" class="btn btn-bitacora-export">
+                                        </button>
+                                        <button type="submit" form="bitacoras-filter-form" formaction="{{ route('bitacoras.export-excel') }}" class="btn btn-bitacora-export">
                                             Exportar Excel
-                                        </a>
+                                        </button>
                                     </div>
                                 </div>
 
@@ -848,6 +896,7 @@
                                                 <th>Usuario</th>
                                                 <th>Transportadora</th>
                                                 <th>Provincia</th>
+                                                <th>Ruta</th>
                                                 <th>Factura</th>
                                                 <th>Precio Total</th>
                                                 <th>Peso</th>
@@ -860,6 +909,7 @@
                                                 @php
                                                     $detalleCodigo = strtoupper(trim((string) $bitacora->cod_especial));
                                                     $detallesCodigo = ($detallesPorCodEspecial ?? collect())->get($detalleCodigo, collect());
+                                                    $ruta = $cn33LocationsPorCodEspecial->get($detalleCodigo);
                                                 @endphp
                                                 <tr>
                                                     <td>{{ $bitacora->id }}</td>
@@ -882,6 +932,7 @@
                                                     <td>{{ $bitacora->user->name ?? '-' }}</td>
                                                     <td>{{ $bitacora->transportadora ? strtoupper((string) $bitacora->transportadora) : '-' }}</td>
                                                     <td>{{ $bitacora->provincia ?: '-' }}</td>
+                                                    <td class="text-nowrap">{{ $ruta->ruta_origen ?? 'SIN ORIGEN' }} → {{ $ruta->ruta_destino ?? 'SIN DESTINO' }}</td>
                                                     <td>{{ $bitacora->factura ?: '-' }}</td>
                                                     <td>{{ $bitacora->precio_total !== null ? \App\Support\BolivianNumber::format((float) $bitacora->precio_total, 2) : '-' }}</td>
                                                     <td>{{ $bitacora->peso !== null ? \App\Support\BolivianNumber::format((float) $bitacora->peso, 3) : '-' }}</td>
@@ -934,7 +985,7 @@
                                                 </tr>
                                             @empty
                                                 <tr>
-                                                    <td colspan="10" class="text-center py-4">No hay registros</td>
+                                                    <td colspan="12" class="text-center py-4">{{ $sinOrigenNiDestino ? 'No hay bitácoras sin origen ni destino con estos filtros.' : 'No hay registros' }}</td>
                                                 </tr>
                                             @endforelse
                                         </tbody>

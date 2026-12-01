@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class BitacoraEditTest extends TestCase
@@ -163,6 +164,52 @@ class BitacoraEditTest extends TestCase
             ->assertOk()
             ->assertSee(route('bitacoras.edit', $incomplete))
             ->assertSee(route('bitacoras.edit', $older));
+    }
+
+    public function test_only_the_administrator_can_use_the_missing_route_filter(): void
+    {
+        auth()->user()->assignRole(Role::create(['name' => 'administrador_operaciones']));
+
+        $this->get(route('bitacoras.index'))->assertOk()->assertDontSee('Ver sin origen ni destino');
+
+        foreach (['bitacoras.index', 'bitacoras.export-pdf', 'bitacoras.export-excel'] as $route) {
+            $this->get(route($route, ['sin_origen_ni_destino' => 1]))->assertForbidden();
+        }
+    }
+
+    public function test_the_missing_route_filter_shows_only_bitacoras_without_both_departments(): void
+    {
+        auth()->user()->assignRole(Role::create(['name' => config('acl.super_admin_role')]));
+
+        $destinoSinOrigen = DB::table('paquetes_ems')->insertGetId([
+            'codigo' => 'EMS-SOLO-DESTINO', 'origen' => ' ', 'ciudad' => 'ORURO',
+        ]);
+        DB::table('paquetes_contrato')->where('id', 1)->update(['cod_especial' => 'RUTA-POR-CN33']);
+
+        $base = ['user_id' => auth()->id(), 'precio_total' => 20, 'peso' => 2, 'created_at' => '2026-06-10 10:00:00'];
+        Bitacora::forceCreate($base + ['cod_especial' => 'AMBOS-FALTANTES']);
+        Bitacora::forceCreate($base + ['cod_especial' => 'SOLO-ORIGEN', 'paquetes_ems_id' => 1]);
+        Bitacora::forceCreate($base + ['cod_especial' => 'SOLO-DESTINO', 'paquetes_ems_id' => $destinoSinOrigen]);
+        Bitacora::forceCreate($base + ['cod_especial' => 'RUTA-POR-CN33']);
+        Bitacora::forceCreate($base + ['cod_especial' => 'RUTA-COMPLETADA']);
+        Bitacora::forceCreate($base + ['cod_especial' => 'RUTA-COMPLETADA', 'paquetes_ems_id' => 1]);
+        Bitacora::forceCreate(['created_at' => '2026-06-09 10:00:00', 'cod_especial' => 'FUERA-DEL-RANGO'] + $base);
+
+        $this->get(route('bitacoras.index'))->assertOk()->assertSee('Ver sin origen ni destino');
+
+        $this->get(route('bitacoras.index', [
+            'sin_origen_ni_destino' => 1,
+            'fecha_desde' => '2026-06-10',
+            'departamento_origen' => 'LA PAZ',
+        ]))->assertOk()
+            ->assertSee('Quitar filtro sin origen ni destino')
+            ->assertSee('type="hidden" name="sin_origen_ni_destino" value="1"', false)
+            ->assertSee('AMBOS-FALTANTES')
+            ->assertDontSee('SOLO-ORIGEN')
+            ->assertDontSee('SOLO-DESTINO')
+            ->assertDontSee('RUTA-POR-CN33')
+            ->assertDontSee('RUTA-COMPLETADA')
+            ->assertDontSee('FUERA-DEL-RANGO');
     }
 
     public function test_replacing_and_removing_the_file_preserves_manual_invoice_data(): void

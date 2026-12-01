@@ -14,6 +14,9 @@ use App\Models\User;
 use App\Services\BitacoraFacturaQrService;
 use App\Support\BitacoraCn33Service;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -36,6 +39,32 @@ class BitacoraController extends Controller
     private const FACTURA_IMAGE_MAX_PIXELS = 16_000_000;
 
     private const FACTURA_IMAGE_MAX_SIDE = 1400;
+
+    private const REPORT_DEPARTMENTS = [
+        'BENI' => ['TRINIDAD', 'RIBERALTA', 'RURRENABAQUE', 'SANTA ANA-TRINIDAD'],
+        'CHUQUISACA' => ['SUCRE'],
+        'COCHABAMBA' => [],
+        'LA PAZ' => ['EL ALTO', 'LA PAZ - NACIONAL'],
+        'ORURO' => [],
+        'PANDO' => ['COBIJA'],
+        'POTOSI' => ['POTOSÍ'],
+        'SANTA CRUZ' => ['MONTERO'],
+        'TARIJA' => ['YACUIBA'],
+    ];
+
+    private const REPORT_ORIGIN = "COALESCE(
+        NULLIF(trim(upper(pe.origen)), ''),
+        NULLIF(trim(upper(pc.origen)), ''),
+        NULLIF(cn33_locations.origen_departamento, ''),
+        'SIN ORIGEN'
+    )";
+
+    private const REPORT_DESTINATION = "COALESCE(
+        NULLIF(trim(upper(pe.ciudad)), ''),
+        NULLIF(trim(upper(pc.destino)), ''),
+        NULLIF(cn33_locations.destino_departamento, ''),
+        'SIN DESTINO'
+    )";
 
     private const EDIT_PACKAGE_LINKS = [
         'paquetes_ems_id' => ['Paquete EMS', 'paqueteEms', 'paquetes_ems', 'origen'],
@@ -74,6 +103,31 @@ class BitacoraController extends Controller
 
     private function buildIndexData(Request $request, bool $paginate = true): array
     {
+        $departamentosReporte = array_keys(self::REPORT_DEPARTMENTS);
+        $reportFilters = $request->validate([
+            'fecha_desde' => ['nullable', 'date_format:Y-m-d'],
+            'fecha_hasta' => [
+                'bail', 'nullable', 'date_format:Y-m-d',
+                Rule::when(is_string($request->input('fecha_desde')), 'after_or_equal:fecha_desde'),
+            ],
+            'departamento_origen' => ['nullable', 'string', Rule::in($departamentosReporte)],
+            'departamento_destino' => ['nullable', 'string', Rule::in($departamentosReporte)],
+            'sin_origen_ni_destino' => ['nullable', 'boolean'],
+        ], [
+            'fecha_desde.date_format' => 'Ingresa una fecha de inicio válida.',
+            'fecha_hasta.date_format' => 'Ingresa una fecha final válida.',
+            'fecha_hasta.after_or_equal' => 'La fecha final debe ser igual o posterior a la fecha de inicio.',
+            'departamento_origen.in' => 'Selecciona un departamento de origen válido.',
+            'departamento_destino.in' => 'Selecciona un departamento de destino válido.',
+        ]);
+        $sinOrigenNiDestino = (bool) ($reportFilters['sin_origen_ni_destino'] ?? false);
+        $canFilterMissingRoute = $request->user()?->isSuperAdmin() ?? false;
+        abort_if($sinOrigenNiDestino && !$canFilterMissingRoute, 403);
+
+        $fechaDesde = isset($reportFilters['fecha_desde']) ? CarbonImmutable::parse($reportFilters['fecha_desde'])->startOfDay() : null;
+        $fechaHasta = isset($reportFilters['fecha_hasta']) ? CarbonImmutable::parse($reportFilters['fecha_hasta'])->startOfDay() : null;
+        $departamentoOrigen = $sinOrigenNiDestino ? null : ($reportFilters['departamento_origen'] ?? null);
+        $departamentoDestino = $sinOrigenNiDestino ? null : ($reportFilters['departamento_destino'] ?? null);
         $departmentScope = $this->resolveBitacoraDepartmentScope(Auth::user());
         $regionalScope = $this->resolveRegionalScopeForUser(Auth::user());
         $q = trim((string) $request->query('q', ''));
@@ -81,7 +135,7 @@ class BitacoraController extends Controller
         $codEspecial = strtoupper(trim((string) $request->query('cod_especial', '')));
         $provincia = strtoupper(trim((string) $request->query('provincia', '')));
         $regional = strtoupper(trim((string) $request->query('regional', '')));
-        $origenCn33 = strtoupper(trim((string) $request->query('origen_cn33', '')));
+        $origenCn33 = $sinOrigenNiDestino ? '' : strtoupper(trim((string) $request->query('origen_cn33', '')));
         $transportadora = strtoupper(trim((string) $request->query('transportadora', '')));
 
         $filteredCodEspecialesQuery = Bitacora::query()
@@ -92,14 +146,35 @@ class BitacoraController extends Controller
 
         $canEditFromIndex = $paginate && $request->user()?->can('feature.bitacoras.index.edit');
         $latestIdsQuery = Bitacora::query()
-            ->whereIn(DB::raw('trim(upper(cod_especial))'), $filteredCodEspecialesQuery)
-            ->groupBy(DB::raw('trim(upper(cod_especial))'));
+            ->whereIn(DB::raw('trim(upper(bitacoras.cod_especial))'), $filteredCodEspecialesQuery)
+            ->when($fechaDesde, fn ($query) => $query->where('bitacoras.created_at', '>=', $fechaDesde))
+            ->when($fechaHasta, fn ($query) => $query->where('bitacoras.created_at', '<', $fechaHasta->addDay()))
+            ->groupByRaw('trim(upper(bitacoras.cod_especial))');
+
+        if ($departamentoOrigen !== null || $departamentoDestino !== null) {
+            $this->joinReportLocations($latestIdsQuery)
+                ->when($departamentoOrigen, fn ($query) => $query->whereIn(
+                    DB::raw(self::REPORT_ORIGIN), [$departamentoOrigen, ...self::REPORT_DEPARTMENTS[$departamentoOrigen]]
+                ))
+                ->when($departamentoDestino, fn ($query) => $query->whereIn(
+                    DB::raw(self::REPORT_DESTINATION), [$departamentoDestino, ...self::REPORT_DEPARTMENTS[$departamentoDestino]]
+                ));
+        }
+
         if ($canEditFromIndex) {
-            $latestIdsQuery->selectRaw('coalesce(max(case when precio_total is not null and peso is not null then id end), max(id)) as id');
+            $latestIdsQuery->selectRaw('coalesce(max(case when bitacoras.precio_total is not null and bitacoras.peso is not null then bitacoras.id end), max(bitacoras.id)) as id');
         } else {
-            $latestIdsQuery->selectRaw('max(id) as id')->whereNotNull('precio_total')->whereNotNull('peso');
+            $latestIdsQuery->selectRaw('max(bitacoras.id) as id')->whereNotNull(['bitacoras.precio_total', 'bitacoras.peso']);
         }
         $this->applyBitacoraDepartmentScope($latestIdsQuery, $departmentScope);
+
+        if ($sinOrigenNiDestino) {
+            $latestIdsQuery = $this->joinReportLocations(Bitacora::query())
+                ->select('bitacoras.id')
+                ->whereIn('bitacoras.id', $latestIdsQuery)
+                ->where(DB::raw(self::REPORT_ORIGIN), 'SIN ORIGEN')
+                ->where(DB::raw(self::REPORT_DESTINATION), 'SIN DESTINO');
+        }
 
         $bitacorasQuery = Bitacora::query()
             ->with([
@@ -116,19 +191,31 @@ class BitacoraController extends Controller
             ? $bitacorasQuery->paginate(15)->withQueryString()
             : $bitacorasQuery->get();
 
-        $codEspecialesPagina = collect($bitacoras instanceof \Illuminate\Contracts\Pagination\Paginator ? $bitacoras->getCollection() : $bitacoras)
+        $bitacorasPagina = $paginate ? $bitacoras->getCollection() : $bitacoras;
+        $codEspecialesPagina = $bitacorasPagina
             ->pluck('cod_especial')
             ->map(fn ($codigo) => strtoupper(trim((string) $codigo)))
             ->filter()
             ->unique()
             ->values();
 
-        $cn33LocationsPorCodEspecial = $codEspecialesPagina->isNotEmpty()
-            ? $this->buildCn33LocationSubquery()
-                ->whereIn('cod_especial_normalizado', $codEspecialesPagina)
-                ->get()
-                ->keyBy('cod_especial_normalizado')
-            : collect();
+        $cn33LocationsPorCodEspecial = collect();
+        if ($bitacorasPagina->isNotEmpty()) {
+            $cn33Locations = $this->buildCn33LocationSubquery()
+                ->whereIn('cod_especial_normalizado', $codEspecialesPagina);
+
+            if ($paginate) {
+                $cn33Locations = $this->joinReportLocations(Bitacora::query(), $cn33Locations)
+                    ->whereKey($bitacorasPagina->modelKeys())
+                    ->selectRaw('trim(upper(bitacoras.cod_especial)) as cod_especial_normalizado')
+                    ->addSelect('cn33_locations.origen_departamento', 'cn33_locations.destino_departamento', 'cn33_locations.peso_total')
+                    ->selectRaw(self::REPORT_ORIGIN . ' as ruta_origen')
+                    ->selectRaw(self::REPORT_DESTINATION . ' as ruta_destino')
+                    ->toBase();
+            }
+
+            $cn33LocationsPorCodEspecial = $cn33Locations->get()->keyBy('cod_especial_normalizado');
+        }
         $cn33PackagesPorCodEspecial = $this->buildCn33PackagesPorCodEspecial($codEspecialesPagina);
 
         $detallesPorCodEspecial = Bitacora::query()
@@ -249,6 +336,13 @@ class BitacoraController extends Controller
             'transportadoras',
             'regionales',
             'origenesCn33',
+            'departamentosReporte',
+            'departamentoOrigen',
+            'departamentoDestino',
+            'canFilterMissingRoute',
+            'sinOrigenNiDestino',
+            'fechaDesde',
+            'fechaHasta',
             'q',
             'userId',
             'codEspecial',
@@ -269,37 +363,33 @@ class BitacoraController extends Controller
         );
     }
 
+    private function joinReportLocations(Builder $query, ?QueryBuilder $cn33Locations = null): Builder
+    {
+        return $query
+            ->leftJoin('paquetes_ems as pe', 'pe.id', '=', 'bitacoras.paquetes_ems_id')
+            ->leftJoin('paquetes_contrato as pc', 'pc.id', '=', 'bitacoras.paquetes_contrato_id')
+            ->leftJoinSub($cn33Locations ?? $this->buildCn33LocationSubquery(), 'cn33_locations', function ($join) {
+                $join->on('cn33_locations.cod_especial_normalizado', '=', DB::raw('trim(upper(bitacoras.cod_especial))'));
+            });
+    }
+
     private function buildDepartmentReportRows($latestIdsQuery)
     {
-        $cn33Locations = $this->buildCn33LocationSubquery();
-        $origenExpr = "COALESCE(
-            NULLIF(trim(upper(pe.origen)), ''),
-            NULLIF(trim(upper(pc.origen)), ''),
-            NULLIF(cn33_locations.origen_departamento, ''),
-            'SIN ORIGEN'
-        )";
-        $destinoExpr = "COALESCE(
-            NULLIF(trim(upper(pe.ciudad)), ''),
-            NULLIF(trim(upper(pc.destino)), ''),
-            NULLIF(cn33_locations.destino_departamento, ''),
-            'SIN DESTINO'
-        )";
+        $origenExpr = self::REPORT_ORIGIN;
+        $destinoExpr = self::REPORT_DESTINATION;
 
-        return Bitacora::query()
-            ->from('bitacoras as b')
-            ->leftJoin('paquetes_ems as pe', 'pe.id', '=', 'b.paquetes_ems_id')
-            ->leftJoin('paquetes_contrato as pc', 'pc.id', '=', 'b.paquetes_contrato_id')
-            ->leftJoinSub($cn33Locations, 'cn33_locations', function ($join) {
-                $join->on('cn33_locations.cod_especial_normalizado', '=', DB::raw('trim(upper(b.cod_especial))'));
-            })
-            ->whereIn('b.id', $latestIdsQuery)
+        return $this->joinReportLocations(Bitacora::query())
+            ->whereIn('bitacoras.id', $latestIdsQuery)
             ->selectRaw("
                 {$origenExpr} as origen_departamento,
                 {$destinoExpr} as destino_departamento,
                 COUNT(*) as total_registros,
-                COALESCE(SUM(b.precio_total), 0) as total_precio,
-                COALESCE(SUM(COALESCE(b.peso, cn33_locations.peso_total, 0)), 0) as total_peso
+                MIN(bitacoras.created_at) as period_start,
+                MAX(bitacoras.created_at) as period_end,
+                COALESCE(SUM(bitacoras.precio_total), 0) as total_precio,
+                COALESCE(SUM(COALESCE(bitacoras.peso, cn33_locations.peso_total, 0)), 0) as total_peso
             ")
+            ->withCasts(['period_start' => 'datetime', 'period_end' => 'datetime'])
             ->groupByRaw("
                 {$origenExpr},
                 {$destinoExpr}
@@ -423,8 +513,23 @@ class BitacoraController extends Controller
 
     private function buildDepartmentReportPayload(array $data): array
     {
+        $reportRows = $data['reportRows'];
+        $periodStart = $reportRows->min('period_start');
+        $periodEnd = $reportRows->max('period_end');
+        $selectedFilters = array_filter([
+            'Fecha desde' => $data['fechaDesde']?->format('d/m/Y'),
+            'Fecha hasta' => $data['fechaHasta']?->format('d/m/Y'),
+            'Departamento de origen' => $data['departamentoOrigen'],
+            'Departamento de destino' => $data['departamentoDestino'],
+            'Ruta' => $data['sinOrigenNiDestino'] ? 'Sin origen ni destino' : null,
+        ]);
+
         return [
             'generatedAt' => now(),
+            'reportPeriod' => $periodStart && $periodEnd
+                ? 'Del ' . $periodStart->format('d/m/Y') . ' al ' . $periodEnd->format('d/m/Y')
+                : 'Sin fechas de registro',
+            'reportSelection' => $selectedFilters,
             'filters' => [
                 'q' => (string) ($data['q'] ?? ''),
                 'regional' => (string) ($data['regional'] ?? ''),
@@ -434,7 +539,7 @@ class BitacoraController extends Controller
                 'transportadora' => (string) ($data['transportadora'] ?? ''),
                 'origenCn33' => (string) ($data['origenCn33'] ?? ''),
             ],
-            'reportRows' => $data['reportRows'] ?? collect(),
+            'reportRows' => $reportRows,
             'reportByOrigin' => $data['reportByOrigin'] ?? collect(),
             'reportByDestination' => $data['reportByDestination'] ?? collect(),
             'reportByTransportadora' => $data['reportByTransportadora'] ?? collect(),

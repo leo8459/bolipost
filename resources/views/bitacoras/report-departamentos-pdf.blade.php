@@ -26,6 +26,14 @@
     <div class="subtitle">Resumen profesional por origen, destino y ruta con sumado de precio total</div>
 
     <div class="filters">
+        <div><strong>Período del reporte:</strong> {{ $reportPeriod }}</div>
+        @if($reportSelection)
+            <div>
+                @foreach($reportSelection as $label => $value)
+                    <strong>{{ $label }}:</strong> {{ $value }}@unless($loop->last) | @endunless
+                @endforeach
+            </div>
+        @endif
         <strong>Generado:</strong> {{ $generatedAt->format('d/m/Y H:i') }}
         | <strong>Busqueda:</strong> {{ $filters['q'] !== '' ? $filters['q'] : 'Todas' }}
         | <strong>Regional:</strong> {{ $filters['regional'] !== '' ? $filters['regional'] : 'Todas' }}
