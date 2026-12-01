@@ -1299,6 +1299,12 @@ class AclPermissionRegistry
         ?object $component = null,
         bool $includeAmbiguous = false
     ): array {
+        // Users checks the selected status action and active window in each method.
+        if ($componentClass === \App\Livewire\Users::class
+            && in_array($methodName, ['confirmStatusAction', 'applyStatusAction'], true)) {
+            return [];
+        }
+
         $targets = self::livewireFeatureTargets($componentClass, $methodName, $component, $includeAmbiguous);
 
         if ($targets === []) {

@@ -1,4 +1,6 @@
 import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geometria.js';
+import { crearCapaPuertas } from './catastro-puertas.js';
+import { buscarEnCatastro, indexarCatastro } from './catastro-busqueda.js';
 
 (() => {
     const root = document.getElementById('catastro');
@@ -18,8 +20,10 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
     const feed = element('results');
     const status = element('status');
     const mapElement = element('map');
-    const buscadorBarrio = element('search-barrio');
-    const resultadosBarrio = element('barrio-results');
+    const buscador = element('buscar');
+    const coincidencias = element('coincidencias');
+    const listaBusqueda = element('busqueda-lista');
+    const masResultados = element('busqueda-mas');
     const filtroCartero = element('cartero-filtro');
     const carteros = new Map();
     const barrios = new Map();
@@ -29,6 +33,12 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
     let vistaBarrios = '';
     let zonas = [];
     let terrenos = [];
+    let puertas;
+    let cargaPuertas;
+    let errorPuertas = false;
+    let estadoBarrios = 'cargando';
+    let indiceBusqueda;
+    let limiteResultados = 15;
     let registrosCargados = false;
     let errorCargandoRegistros = false;
     let editing = null;
@@ -209,9 +219,11 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
     const soloRutas = element('solo-rutas');
     const controlBase = element('layer-base');
     const controlZonas = element('layer-zonas');
+    const puertasLayer = crearCapaPuertas(L, mapa, element('puertas-info'), cargarPuertas);
     const capasMapa = [
         [controlBase, base], [element('layer-mun'), municipiosLayer],
         [controlZonas, barriosLayer], [element('layer-terrenos'), terrenosLayer],
+        [element('layer-puertas'), puertasLayer],
     ];
 
     function actualizarCapasMapa() {
@@ -400,8 +412,9 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
         return asignados.some(({ id }) => String(id) === filtroCartero.value);
     }
 
-    function cargarFiltroCarteros() {
+    function cargarFiltroCarteros(incluir = null) {
         const asignados = new Map();
+        if (incluir) asignados.set(incluir.id, incluir);
         for (const zona of zonas) {
             for (const cartero of zona.carteros ?? []) asignados.set(cartero.id, cartero);
         }
@@ -410,7 +423,7 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
             records.push({ codigo: cartero.id, nombre: [cartero.name, cartero.ciudad].filter(Boolean).join(' · ') });
         }
         options(filtroCartero, records, 'Todos los carteros', filtroCartero.value);
-        element('cartero-filtro-box').hidden = zonas.length === 0;
+        element('cartero-filtro-box').hidden = !incluir && zonas.length === 0;
     }
 
     function renderMisZonas(visibles) {
@@ -440,36 +453,94 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
     }
 
     function selectBarrio(barrio) {
-        buscadorBarrio.value = barrio.nombre;
-        resultadosBarrio.hidden = true;
+        buscador.value = barrio.nombre;
+        coincidencias.hidden = true;
         if (!element('layer-zonas').checked) element('layer-zonas').click();
         seleccionar(barrio.municipio.slice(0, 2), barrio.municipio, barrio.id, true);
     }
 
-    function buscarBarrios() {
-        const consulta = normalize(buscadorBarrio.value);
-        resultadosBarrio.hidden = consulta.length < 2;
-        if (resultadosBarrio.hidden) return;
+    function cargarPuertas() {
+        if (!cargaPuertas) {
+            errorPuertas = false;
+            cargaPuertas = leerCartografia(settings.puertas).then((datos) => {
+                puertas = datos;
+                actualizarIndiceBusqueda();
+                return datos;
+            }).catch((error) => {
+                cargaPuertas = null;
+                errorPuertas = true;
+                if (!coincidencias.hidden) mostrarBusqueda();
+                throw error;
+            });
+        }
+        return cargaPuertas;
+    }
 
-        const terms = consulta.split(/\s+/);
-        const coincidencias = [...barrios.values()].filter((barrio) => terms.every((term) => barrio.busqueda.includes(term)));
-        coincidencias.sort((a, b) => (b.busqueda === consulta) - (a.busqueda === consulta)
-            || Number(b.contorno) - Number(a.contorno) || a.nombre.localeCompare(b.nombre, 'es'));
+    function actualizarIndiceBusqueda() {
+        indiceBusqueda = null;
+        if (!coincidencias.hidden) mostrarBusqueda();
+    }
+
+    function mostrarBusqueda() {
+        const consulta = buscador.value.trim();
+        coincidencias.hidden = !consulta;
+        if (!consulta) return;
+        indiceBusqueda ??= indexarCatastro({ departamentos, municipios, barrios, zonas, terrenos, carteros, puertas: puertas ?? [] });
+        const resultados = buscarEnCatastro(indiceBusqueda, consulta, filtro.municipio.value);
         const content = document.createDocumentFragment();
-        for (const barrio of coincidencias.slice(0, 12)) {
-            const town = municipioPorCodigo.get(barrio.municipio);
+        for (const item of resultados.slice(0, limiteResultados)) {
             const button = node('button', null, 'catastro-result');
             button.type = 'button';
             const label = node('span');
-            label.append(node('strong', barrio.nombre),
-                node('small', [town.nombre, town.nombreDepartamento, barrio.unidad && `UV ${barrio.unidad}`,
-                    !barrio.contorno && 'Punto'].filter(Boolean).join(' · ')));
+            label.append(node('strong', item.titulo), node('small', [item.tipo, item.descripcion].filter(Boolean).join(' · ')));
             button.append(label);
-            button.addEventListener('click', () => selectBarrio(barrio));
+            button.addEventListener('click', () => abrirResultado(item));
             content.append(button);
         }
-        if (!coincidencias.length) content.append(node('p', 'No se encontraron barrios con ese nombre.', 'catastro-empty'));
-        resultadosBarrio.replaceChildren(content);
+        listaBusqueda.replaceChildren(content);
+        masResultados.hidden = resultados.length <= limiteResultados;
+        const estado = resultados.length ? (resultados.length === 1 ? '1 resultado.' : number.format(resultados.length) + ' resultados.') : '';
+        const pendientes = (!puertas && !errorPuertas) || estadoBarrios === 'cargando' || (!registrosCargados && !errorCargandoRegistros);
+        const incompleto = [errorPuertas && 'puertas', estadoBarrios === 'error' && 'barrios', errorCargandoRegistros && 'fichas'].filter(Boolean);
+        const aviso = [pendientes && 'Cargando datos…', incompleto.length && 'Búsqueda parcial. Faltan ' + incompleto.join(' y ') + '.'].filter(Boolean).join(' ');
+        element('busqueda-estado').textContent = [estado || (!pendientes && 'Sin coincidencias.'), aviso].filter(Boolean).join(' ');
+    }
+
+    function abrirResultado({ tipo, registro, municipio, titulo, descripcion }) {
+        coincidencias.hidden = true;
+        buscador.value = titulo;
+        filtroCartero.value = '';
+        element('search').value = '';
+        if (tipo === 'Cartero') {
+            cargarFiltroCarteros(registro);
+            filtroCartero.value = String(registro.id);
+            if (!soloRutas.checked) soloRutas.click();
+            seleccionar('', '', '', true);
+            const limites = zonasLayer.getBounds();
+            if (limites.isValid()) mapa.fitBounds(limites, { maxZoom: 17, padding: [24, 24] });
+            filtroCartero.focus();
+            return;
+        }
+        if (soloRutas.checked) soloRutas.click();
+        const capa = { Puerta: 'puertas', Terreno: 'terrenos', Barrio: 'zonas', Zona: 'zonas', Departamento: 'mun', Municipio: 'mun' }[tipo];
+        const control = element('layer-' + capa);
+        if (!control.checked) control.click();
+        mapa.closePopup();
+        if (tipo === 'Barrio') selectBarrio(registro);
+        else if (tipo === 'Puerta') {
+            seleccionar(municipio?.slice(0, 2), municipio);
+            const posicion = registro.slice(0, 2);
+            mapa.setView(posicion, 20, { animate: false });
+            const ficha = node('div');
+            ficha.append(node('strong', titulo), node('div', descripcion));
+            L.popup().setLatLng(posicion).setContent(ficha).openOn(mapa);
+        } else if (tipo === 'Terreno') {
+            seleccionar(municipio.slice(0, 2), municipio, zonaTerreno(registro));
+            openEditor('terreno', registro);
+            return;
+        } else if (tipo === 'Departamento') seleccionar(registro.codigo, '', '', true);
+        else seleccionar(municipio.slice(0, 2), municipio, tipo === 'Zona' ? registro.id : '', true);
+        if (window.matchMedia('(max-width: 767px)').matches) mapElement.scrollIntoView({ block: 'center' });
     }
 
     async function leerCartografia(url) {
@@ -556,6 +627,15 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
         }
     }
 
+    function puertaRegistrada(terreno) {
+        const campo = terreno.campos?.find(({ nombre, valor }) =>
+            /^(?:numero|nro\.?|num\.?|n[°º])\s*(?:de\s+)?(?:puerta|casa|domicilio)$/u.test(normalize(nombre))
+            && String(valor ?? '').trim());
+        if (campo) return String(campo.valor).trim();
+        const coincidencia = terreno.direccion?.match(/(?:#|\bn(?:[º°]|ro\.?|úm(?:ero)?\.?))\s*(\d[\w/-]*)\b/iu);
+        return coincidencia?.[1] ?? '';
+    }
+
     function renderRecords() {
         const { departamento, municipio, zona } = filtro;
         const insideArea = (record) => (!departamento.value || record.municipio.startsWith(departamento.value))
@@ -563,7 +643,7 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
         const search = normalize(element('search').value).split(/\s+/);
         const found = terrenos.filter((terreno) => insideArea(terreno)
             && (!zona.value || zonaTerreno(terreno) === zona.value)
-            && search.every((word) => normalize([terreno.nombre, terreno.codigo_catastral, terreno.direccion].join(' ')).includes(word)));
+            && search.every((word) => normalize([terreno.nombre, terreno.codigo_catastral, terreno.direccion, puertaRegistrada(terreno)].join(' ')).includes(word)));
         const content = document.createDocumentFragment();
         const count = number.format(found.length);
         terrenosLayer.clearLayers();
@@ -574,6 +654,8 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
             const summary = node('span');
             summary.append(node('strong', terreno.nombre),
                 node('small', [terreno.codigo_catastral, place].filter(Boolean).join(' · ')));
+            const puerta = puertaRegistrada(terreno);
+            if (puerta) summary.prepend(node('span', 'Puerta ' + puerta, 'catastro-puerta-ficha'));
             button.append(summary, node('span', '›'));
             button.addEventListener('click', () => openEditor('terreno', terreno));
             content.append(button);
@@ -613,6 +695,8 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
             if (capturandoMapa()) return;
             const popup = node('div');
             popup.append(node('strong', terreno.nombre));
+            const puerta = puertaRegistrada(terreno);
+            if (puerta) popup.prepend(node('span', 'Puerta ' + puerta, 'catastro-puerta-ficha'));
             const details = [
                 terreno.codigo_catastral && `Código ${terreno.codigo_catastral}`,
                 terreno.direccion,
@@ -657,10 +741,32 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
         seleccionar(filtro.departamento.value, filtro.municipio.value, zona);
     });
     element('search').addEventListener('input', renderRecords);
-    buscadorBarrio.addEventListener('input', buscarBarrios);
-    buscadorBarrio.addEventListener('keydown', (event) => {
-        if (event.key === 'Escape') resultadosBarrio.hidden = true;
-        if (event.key === 'Enter' && !resultadosBarrio.hidden) resultadosBarrio.querySelector('button')?.click();
+    function iniciarBusqueda() {
+        limiteResultados = 15;
+        if (buscador.value.trim()) cargarPuertas().catch(() => {});
+        mostrarBusqueda();
+    }
+    buscador.addEventListener('input', iniciarBusqueda);
+    buscador.addEventListener('focus', iniciarBusqueda);
+    coincidencias.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') {
+            buscador.focus();
+            coincidencias.hidden = true;
+        }
+    });
+    masResultados.addEventListener('click', () => {
+        const anteriores = limiteResultados;
+        limiteResultados += 15;
+        mostrarBusqueda();
+        listaBusqueda.children[anteriores]?.focus();
+    });
+    buscador.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') coincidencias.hidden = true;
+        if (!coincidencias.hidden && event.key === 'ArrowDown') {
+            event.preventDefault();
+            listaBusqueda.firstElementChild?.focus();
+        }
+        if (event.key === 'Enter' && !coincidencias.hidden) listaBusqueda.firstElementChild?.click();
     });
     mapa.on('moveend', renderBarrios);
     mapa.on('zoomend', () => municipiosLayer.setStyle(formaMunicipal));
@@ -668,8 +774,8 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
         cuadricula.cerrar();
         element('search').value = '';
         filtroCartero.value = '';
-        buscadorBarrio.value = '';
-        resultadosBarrio.hidden = true;
+        buscador.value = '';
+        coincidencias.hidden = true;
         seleccionar('', '', '', true);
     });
 
@@ -716,6 +822,10 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
         element('errors').hidden = true;
         element('browse').hidden = true;
         editor.hidden = false;
+        const puerta = record && tipo === 'terreno' ? puertaRegistrada(record) : '';
+        const placa = element('puerta-ficha');
+        placa.hidden = !puerta;
+        placa.textContent = puerta ? 'Puerta ' + puerta : '';
         refrescarCombinacion();
         if (record && tipo === 'terreno') zoomTerreno(record);
         else if (record?.geometria?.length || record?.barrios_referencia?.length) zoomTo(departamento, municipio, record);
@@ -1131,6 +1241,7 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
             if (index < 0) current.push(record);
             else current[index] = record;
             current.sort((first, second) => first.nombre.localeCompare(second.nombre, 'es'));
+            actualizarIndiceBusqueda();
             if (isZone) {
                 cargarFiltroCarteros();
                 if (!coincideCartero(record)) filtroCartero.value = '';
@@ -1169,6 +1280,7 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
             for (const cartero of records.carteros ?? []) carteros.set(cartero.id, cartero);
             cargarFiltroCarteros();
             registrosCargados = true;
+            actualizarIndiceBusqueda();
             gridButton.disabled = false;
             element('new-zone').disabled = false;
             element('new-group').disabled = !barrios.size;
@@ -1176,6 +1288,7 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
             seleccionar(filtro.departamento.value, filtro.municipio.value, filtro.zona.value);
         } catch (error) {
             errorCargandoRegistros = true;
+            actualizarIndiceBusqueda();
             renderRecords();
             const message = error.locked ? error.message : 'No se pudieron cargar las zonas y terrenos del catastro.';
             showMessage(status, message, true, error.locked);
@@ -1189,24 +1302,31 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
 
     leerCartografia(settings.geojson).then((data) => {
         municipiosLayer.addData(data);
-        if (filtro.departamento.value && !filtro.zona.value && !editing) zoomTo(filtro.departamento.value, filtro.municipio.value);
+        if (filtro.departamento.value && !filtro.zona.value && !editing && !mapa.getPane('popupPane').childElementCount) {
+            zoomTo(filtro.departamento.value, filtro.municipio.value);
+        }
     }).catch(() => showMessage(status, 'No se pudieron cargar los límites municipales.', true));
 
     leerCartografia(`${settings.barrios}/catalogo.json`).then((catalogo) => {
         for (const [codigo, datos] of Object.entries(catalogo)) {
             const id = `ref:${codigo}`;
             const unidad = /-uv-(.+)$/.exec(codigo)?.[1].toUpperCase();
-            const barrio = { ...datos, id, codigo, unidad, busqueda: normalize(`${datos.nombre}${unidad ? ` UV ${unidad}` : ''}`) };
+            const barrio = { ...datos, id, codigo, unidad };
             barrios.set(id, barrio);
             if (!barriosPorMunicipio.has(barrio.municipio)) barriosPorMunicipio.set(barrio.municipio, []);
             barriosPorMunicipio.get(barrio.municipio).push(barrio);
         }
-        buscadorBarrio.disabled = false;
+        estadoBarrios = 'listo';
+        actualizarIndiceBusqueda();
         element('new-group').disabled = !registrosCargados;
         if (editing) {
             updateEditorPlaces(fields.municipio.value, fields.zona_id.value);
             refrescarCombinacion();
         }
         seleccionar(filtro.departamento.value, filtro.municipio.value, filtro.zona.value);
-    }).catch(() => showMessage(status, 'No se pudo cargar el catálogo de barrios de Bolivia.', true));
+    }).catch(() => {
+        estadoBarrios = 'error';
+        actualizarIndiceBusqueda();
+        showMessage(status, 'No se pudo cargar el catálogo de barrios de Bolivia.', true);
+    });
 })();

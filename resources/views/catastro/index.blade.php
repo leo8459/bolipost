@@ -16,6 +16,7 @@
      data-geojson="{{ asset('data/catastro/municipios.geojson') }}"
      data-limite="{{ asset('data/catastro/bolivia.geojson') }}"
      data-barrios="{{ asset('data/catastro/barrios') }}"
+     data-puertas="{{ asset('data/catastro/puertas.json') }}"
      data-tiles="{{ $tileUrl }}" data-token="{{ csrf_token() }}">
     <header class="catastro-header">
         <div class="catastro-heading">
@@ -37,10 +38,16 @@
         <aside class="catastro-sidebar" aria-label="Búsqueda y fichas">
             <section id="catastro-browse">
                 <div class="catastro-filters">
-                    <h2>Explorar territorio</h2>
-                    <label for="catastro-search-barrio">Buscar barrio o zona en Bolivia</label>
-                    <input id="catastro-search-barrio" class="form-control" type="search" placeholder="Ej. Obrajes, San Pedro, Gran Poder" autocomplete="off" disabled>
-                    <div id="catastro-barrio-results" class="catastro-barrio-results" aria-live="polite" hidden></div>
+                    <h2><label for="catastro-buscar" class="catastro-buscar-titulo">Buscar en todo el catastro</label></h2>
+                    <div class="catastro-search">
+                        <i class="fas fa-search" aria-hidden="true"></i>
+                        <input id="catastro-buscar" class="form-control" type="search" placeholder="Calle, puerta, barrio, cartero…" autocomplete="off" aria-controls="catastro-coincidencias">
+                    </div>
+                    <div id="catastro-coincidencias" class="catastro-barrio-results" hidden>
+                        <p id="catastro-busqueda-estado" class="catastro-empty" role="status"></p>
+                        <div id="catastro-busqueda-lista"></div>
+                        <button id="catastro-busqueda-mas" type="button" class="catastro-muted-button" hidden>Ver más resultados</button>
+                    </div>
                     <label for="catastro-departamento">Departamento</label>
                     <select id="catastro-departamento" class="form-control"></select>
                     <label for="catastro-municipio">Municipio o territorio</label>
@@ -70,7 +77,7 @@
                     <label class="sr-only" for="catastro-search">Buscar terrenos</label>
                     <div class="catastro-search">
                         <i class="fas fa-search" aria-hidden="true"></i>
-                        <input id="catastro-search" class="form-control" type="search" placeholder="Código, nombre o dirección">
+                        <input id="catastro-search" class="form-control" type="search" placeholder="Nombre, código, dirección o puerta">
                     </div>
                     <button id="catastro-new-terrain" class="catastro-primary catastro-add" type="button">
                         <i class="fas fa-plus" aria-hidden="true"></i> Registrar terreno
@@ -84,6 +91,7 @@
                     <h2 id="catastro-editor-title"></h2>
                     <button class="catastro-muted-button" type="button" id="catastro-cancel">Volver</button>
                 </div>
+                <p id="catastro-puerta-ficha" class="catastro-puerta-ficha" hidden></p>
                 <div class="catastro-form-grid">
                     <label class="catastro-full">Departamento
                         <select class="form-control" name="departamento" required></select>
@@ -162,6 +170,7 @@
                     <label><input id="catastro-layer-mun" type="checkbox" checked> <i class="catastro-key catastro-key-mun" aria-hidden="true"></i> Municipios</label>
                     <label><input id="catastro-layer-zonas" type="checkbox" checked> <i class="catastro-key catastro-key-zona" aria-hidden="true"></i> Barrios y zonas</label>
                     <label><input id="catastro-layer-terrenos" type="checkbox" checked> <i class="catastro-key catastro-key-terreno" aria-hidden="true"></i> Terrenos</label>
+                    <label><input id="catastro-layer-puertas" type="checkbox" checked> <i class="fas fa-door-open" aria-hidden="true"></i> Números de puerta</label>
                     <label><input id="catastro-layer-base" type="checkbox" checked> Mapa base al acercar</label>
                     <label><input id="catastro-solo-rutas" type="checkbox"> Mostrar solo rutas creadas</label>
                 </div>
@@ -177,6 +186,7 @@
                     </button>
                 </div>
             </div>
+            <p id="catastro-puertas-info" class="catastro-puertas-info" role="status"></p>
             <div id="catastro-grid-options" class="catastro-grid-options" hidden>
                 <label for="catastro-grid-size">Lado aproximado</label>
                 <select id="catastro-grid-size" class="form-control">
@@ -208,6 +218,7 @@
                 Límites referenciales · <a href="https://lab-tecnosocial.github.io/municipios-bolivia-2024/" target="_blank" rel="noopener noreferrer">Lab TecnoSocial, CPV 2024</a>
                 · <a href="https://creativecommons.org/licenses/by/4.0/deed.es" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>
                 <br>Barrios y zonas · <a href="https://hogaria.com/geo" target="_blank" rel="noopener noreferrer">Hogaria 2026-10</a>
+                · Números de puerta · <a href="https://download.geofabrik.de/south-america/bolivia.html" target="_blank" rel="noopener noreferrer">Geofabrik, 30/11/2026</a>
                 · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a>
                 · <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener noreferrer">ODbL 1.0</a>
             </div>

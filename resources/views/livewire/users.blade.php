@@ -147,6 +147,71 @@
             z-index: 2;
         }
 
+        .users-status-progress-title,
+        .users-status-progress-body,
+        #statusModal[data-status-processing] [data-status-progress-available] [data-status-confirmation] {
+            display: none;
+        }
+
+        #statusModal[data-status-processing] .users-status-progress-title {
+            display: inline;
+        }
+
+        #statusModal[data-status-processing] .users-status-progress-body {
+            display: block;
+        }
+
+        .users-consolidator-illustration {
+            position: relative;
+            display: grid;
+            place-items: center;
+            width: min(14rem, 56vw, 38vh);
+            aspect-ratio: 1;
+        }
+
+        .users-consolidator-illustration::before {
+            content: '';
+            position: absolute;
+            inset: 8%;
+            border: 1px solid #f1d278;
+            border-radius: 50%;
+            background: radial-gradient(circle at 42% 38%, #fffaf0, #ffe8a1);
+            box-shadow: 0 0 0 .45rem #fff6dc;
+        }
+
+        .users-consolidator-illustration img {
+            position: relative;
+            width: 100%;
+            height: auto;
+            filter: drop-shadow(0 8px 8px rgb(24 50 84 / 22%));
+        }
+
+        .users-consolidator-shield {
+            position: absolute;
+            top: 5%;
+            right: 1%;
+            display: grid;
+            place-items: center;
+            width: 2.75rem;
+            height: 2.75rem;
+            border: 3px solid #fff;
+            border-radius: 50%;
+            background: var(--dorado);
+            color: #183254;
+            box-shadow: 0 3px 10px rgb(24 50 84 / 18%);
+        }
+
+        @media (prefers-reduced-motion: no-preference) {
+            .users-consolidator-illustration img {
+                animation: users-consolidator-float 1.5s ease-in-out infinite alternate;
+            }
+        }
+
+        @keyframes users-consolidator-float {
+            from { transform: translateY(0); }
+            to { transform: translateY(-7px); }
+        }
+
         .users-muted {
             color: var(--muted);
         }
@@ -1404,16 +1469,30 @@
         </div>
     </div>
 
-    <div class="modal fade" id="statusModal" tabindex="-1" aria-hidden="true" wire:ignore.self>
+    @php
+        $enablingConsolidator = $statusAction === 'enable_consolidator';
+        $statusProgressTitle = match ($statusAction) {
+            'restore' => 'Reactivando usuario',
+            'enable_consolidator' => 'Habilitando consolidador',
+            default => null,
+        };
+    @endphp
+    <div class="modal fade" id="statusModal" tabindex="-1" aria-hidden="true" aria-labelledby="usersStatusModalTitle"
+        wire:ignore.self wire:loading.attr="data-status-processing" wire:target="applyStatusAction">
         <div class="modal-dialog">
-            <div class="modal-content">
+            <div class="modal-content" @if($statusProgressTitle) data-status-progress-available @endif>
                 <div class="modal-header">
-                    <h5 class="modal-title">Confirmar accion</h5>
-                    <button type="button" class="close" data-dismiss="modal" aria-label="Close">
+                    <h5 class="modal-title" id="usersStatusModalTitle">
+                        <span data-status-confirmation>Confirmar acción</span>
+                        @if($statusProgressTitle)
+                            <span class="users-status-progress-title">{{ $statusProgressTitle }}</span>
+                        @endif
+                    </h5>
+                    <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar" data-status-confirmation>
                         <span aria-hidden="true">&times;</span>
                     </button>
                 </div>
-                <div class="modal-body">
+                <div class="modal-body" data-status-confirmation>
                     @if($statusAction === 'restore')
                         Se reactivara el usuario seleccionado.
                     @elseif($statusAction === 'enable_consolidator')
@@ -1422,9 +1501,26 @@
                         El usuario seleccionado sera dado de baja.
                     @endif
                 </div>
-                <div class="modal-footer">
+                @if($statusProgressTitle)
+                    <div class="modal-body users-status-progress-body text-center py-4" role="status">
+                        <div @class(['mx-auto mb-3', 'users-consolidator-illustration' => $enablingConsolidator])>
+                            <img src="{{ asset('images/eventos/cartero-buscando.webp') }}"
+                                @class(['img-fluid', 'rounded-circle bg-light p-2' => ! $enablingConsolidator])
+                                width="144" height="144" alt="">
+                            @if($enablingConsolidator)
+                                <span class="users-consolidator-shield" aria-hidden="true">
+                                    <i class="fas fa-user-shield"></i>
+                                </span>
+                            @endif
+                        </div>
+                        <p class="mb-0 text-muted">
+                            <span class="spinner-border spinner-border-sm text-primary mr-2" aria-hidden="true"></span>Espere por favor.
+                        </p>
+                    </div>
+                @endif
+                <div class="modal-footer" data-status-confirmation>
                     <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancelar</button>
-                    <button type="button" class="btn btn-primary" wire:click="applyStatusAction">
+                    <button type="button" class="btn btn-primary" wire:click="applyStatusAction" wire:loading.attr="disabled" wire:target="applyStatusAction">
                         {{ $statusAction === 'enable_consolidator' ? 'Habilitar consolidador' : 'Confirmar' }}
                     </button>
                 </div>
@@ -1532,6 +1628,7 @@
     @endif
 </div>
 
+@script
 <script>
     if (!window.__usersModalHandlersBound) {
         window.__usersModalHandlersBound = true;
@@ -1562,6 +1659,12 @@
 
         window.addEventListener('openStatusModal', () => {
             $('#statusModal').modal('show');
+        });
+
+        $(document).on('hide.bs.modal', '#statusModal[data-status-processing]', function (event) {
+            if (this.querySelector('[data-status-progress-available]')) {
+                event.preventDefault();
+            }
         });
 
         window.addEventListener('closeStatusModal', () => {
@@ -1628,3 +1731,4 @@
         });
     }
 </script>
+@endscript

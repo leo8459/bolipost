@@ -58,7 +58,9 @@ class Users extends Component
     public $newPassword = '';
     public $passwordUserId = null;
 
+    #[\Livewire\Attributes\Locked]
     public $statusUserId = null;
+    #[\Livewire\Attributes\Locked]
     public $statusAction = '';
 
     public $bulkCodigoCliente = '';
@@ -323,25 +325,13 @@ class Users extends Component
         $permission = $this->statusAction === 'delete' ? $this->permissionFor('destroy') : $this->permissionFor('restore');
         $this->authorizePermission($permission);
 
-        $user = User::withTrashed()->findOrFail((int) $this->statusUserId);
-
-        if ($this->statusAction === 'delete') {
-            if ((int) auth()->id() === (int) $user->id) {
-                session()->flash('warning', 'No puedes darte de baja a ti mismo.');
-            } elseif (! $user->trashed()) {
-                $user->delete();
-                session()->flash('success', 'Usuario dado de baja correctamente.');
-            }
-        }
-
-        if ($this->statusAction === 'restore' && $user->trashed()) {
-            $user->restore();
-            session()->flash('success', 'Usuario reactivado correctamente.');
-        }
+        $userId = (int) $this->statusUserId;
+        $statusUsers = User::withTrashed()
+            ->when($this->empresaMode, fn ($query) => $query->whereNotNull('empresa_id'));
 
         if ($this->statusAction === 'enable_consolidator') {
-            $enabled = DB::transaction(function () use ($user): bool {
-                $lockedUser = User::withTrashed()->lockForUpdate()->findOrFail((int) $user->id);
+            $enabled = DB::transaction(function () use ($statusUsers, $userId): bool {
+                $lockedUser = $statusUsers->lockForUpdate()->findOrFail($userId);
                 if (! $lockedUser->trashed()) {
                     return false;
                 }
@@ -365,6 +355,20 @@ class Users extends Component
                     ? 'Usuario habilitado como consolidador. Se quitaron sus otros roles.'
                     : 'El usuario ya está activo; no se modificaron sus roles.'
             );
+        } else {
+            $user = $statusUsers->findOrFail($userId);
+
+            if ($this->statusAction === 'delete') {
+                if ((int) auth()->id() === $userId) {
+                    session()->flash('warning', 'No puedes darte de baja a ti mismo.');
+                } elseif (! $user->trashed()) {
+                    $user->delete();
+                    session()->flash('success', 'Usuario dado de baja correctamente.');
+                }
+            } elseif ($user->trashed()) {
+                $user->restore();
+                session()->flash('success', 'Usuario reactivado correctamente.');
+            }
         }
 
         $this->statusUserId = null;

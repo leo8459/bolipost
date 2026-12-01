@@ -118,6 +118,8 @@
     margin-top: .3rem;
 }
 .catastro-barrio-results .catastro-empty { padding-bottom: .5rem; }
+.catastro-filters .catastro-buscar-titulo { font: inherit; margin: 0; }
+#catastro-busqueda-lista small { display: block; overflow-wrap: anywhere; }
 .catastro-barrio-label.leaflet-tooltip {
     padding: .1rem .3rem;
     color: #312b4f;
@@ -164,6 +166,38 @@
 .catastro-key-mun { background: #b8d9d5; color: #296e6d; }
 .catastro-key-zona { background: #e4d9f7; color: #8055b3; }
 .catastro-key-terreno { background: #ffd481; color: #95560c; }
+.catastro-puertas-info {
+    margin: 0;
+    padding: .45rem .8rem;
+    border-top: 1px solid var(--cat-line);
+    background: #edf7f5;
+    color: #24574f;
+    font-size: .85rem;
+}
+.catastro-puerta.leaflet-tooltip {
+    padding: 2px 5px;
+    color: white;
+    background: #174e47;
+    border: 1px solid white;
+    border-radius: 5px;
+    font: bold 14px/18px monospace;
+    box-shadow: 0 1px 3px #17342f55;
+    pointer-events: none;
+}
+.catastro-puerta.leaflet-tooltip::before { display: none; }
+.catastro-puerta-ficha {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    margin: .25rem 0;
+    padding: .2rem .6rem;
+    background: #174e47;
+    color: white;
+    border-radius: .35rem;
+    font-size: 1rem;
+    font-weight: 700;
+}
 .catastro-map-frame { position: relative; }
 #catastro-map { height: clamp(32rem, 70vh, 55rem); background: var(--cat-map-background); z-index: 0; }
 .catastro-base-mask { fill: var(--cat-map-background); }
