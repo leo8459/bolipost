@@ -61,16 +61,102 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
     }
 
     const L = window.L;
-    const mapa = L.map(mapElement, { minZoom: 4, maxZoom: 22, zoomSnap: 0.5, zoomControl: false });
+    const bolivia = L.latLngBounds([[-22.91, -69.66], [-9.67, -57.45]]);
+    const mapa = L.map(mapElement, {
+        minZoom: 4,
+        maxZoom: 22,
+        zoomSnap: 0.5,
+        zoomControl: false,
+        maxBounds: bolivia,
+        maxBoundsViscosity: 1,
+        trackResize: false,
+    });
     L.control.zoom({ position: 'topright', zoomInTitle: 'Acercar', zoomOutTitle: 'Alejar' }).addTo(mapa);
     L.control.scale({ imperial: false }).addTo(mapa);
-    const bolivia = L.latLngBounds([[-22.91, -69.66], [-9.67, -57.45]]);
     mapa.fitBounds(bolivia, { padding: [18, 18] });
-    const base = L.tileLayer(settings.tiles, {
-        maxNativeZoom: 19,
-        maxZoom: 22,
-        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+
+    const panelMapa = element('map-panel');
+    const pantallaCompleta = element('fullscreen');
+    const iconoPantallaCompleta = pantallaCompleta.querySelector('i');
+    const textoPantallaCompleta = pantallaCompleta.querySelector('span');
+
+    function actualizarPantallaCompleta() {
+        const activa = document.fullscreenElement === panelMapa || panelMapa.classList.contains('is-expanded');
+        iconoPantallaCompleta.classList.toggle('fa-expand', !activa);
+        iconoPantallaCompleta.classList.toggle('fa-compress', activa);
+        textoPantallaCompleta.textContent = activa ? 'Salir de pantalla completa' : 'Pantalla completa';
+    }
+
+    function expandirMapa(expandido) {
+        panelMapa.classList.toggle('is-expanded', expandido);
+        document.documentElement.classList.toggle('catastro-map-expanded', expandido);
+        actualizarPantallaCompleta();
+    }
+
+    pantallaCompleta.addEventListener('click', async () => {
+        if (document.fullscreenElement === panelMapa) {
+            await document.exitFullscreen();
+        } else if (panelMapa.classList.contains('is-expanded')) {
+            expandirMapa(false);
+        } else if (document.fullscreenEnabled) {
+            try {
+                await panelMapa.requestFullscreen();
+            } catch {
+                expandirMapa(true);
+            }
+        } else {
+            expandirMapa(true);
+        }
     });
+    document.addEventListener('fullscreenchange', actualizarPantallaCompleta);
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && panelMapa.classList.contains('is-expanded')) {
+            expandirMapa(false);
+            pantallaCompleta.focus();
+        }
+    });
+    new ResizeObserver(() => mapa.invalidateSize({ debounceMoveend: true })).observe(mapElement);
+
+    const zoomMapaBase = 8;
+    const base = L.layerGroup();
+    mapa.createPane('limite-base').style.zIndex = 250;
+    let cargandoLimite = false;
+
+    async function cargarMapaBase() {
+        if (!mapa.hasLayer(base) || Math.round(mapa.getZoom()) < zoomMapaBase
+            || cargandoLimite || base.getLayers().length) return;
+
+        cargandoLimite = true;
+        try {
+            const { geometry } = await leerCartografia(settings.limite);
+            const exterior = [[-85, -180], [85, -180], [85, 180], [-85, 180]];
+            const contornos = geometry.coordinates.map(([anillo]) => L.GeoJSON.coordsToLatLngs(anillo));
+            // Los anillos de Bolivia son huecos en la máscara que cubre las calles del exterior.
+            L.polygon([exterior, ...contornos], {
+                pane: 'limite-base',
+                className: 'catastro-base-mask',
+                interactive: false,
+                stroke: false,
+                fillOpacity: 1,
+            }).addTo(base);
+            L.tileLayer(settings.tiles, {
+                bounds: bolivia,
+                noWrap: true,
+                minZoom: zoomMapaBase,
+                maxNativeZoom: 19,
+                maxZoom: 22,
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+            }).addTo(base);
+        } catch {
+            showMessage(status, 'No se pudo cargar el mapa base de Bolivia.', true);
+        } finally {
+            cargandoLimite = false;
+        }
+    }
+
+    base.on('add', cargarMapaBase);
+    mapa.on('zoomend', cargarMapaBase);
+
     const colores = {
         '01': '#638f87', '02': '#25828d', '03': '#569359', '04': '#8b6798', '05': '#ab7847',
         '06': '#9e6570', '07': '#609067', '08': '#5387a4', '09': '#797ea7',

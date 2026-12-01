@@ -1,5 +1,5 @@
 @php
-    $editOnlyPhoto = $editOnlyPhoto ?? false;
+    $isEditing = $isEditing ?? false;
 @endphp
 
 <style>
@@ -281,7 +281,7 @@
         opacity: 1;
     }
 
-    .bitacora-form-shell .form-control:read-only {
+    .bitacora-form-shell .form-control[readonly] {
         background: #f4f6f9;
     }
 
@@ -289,16 +289,6 @@
         margin-top: 1.35rem;
         padding-top: 1rem;
         border-top: 1px solid #e8edf3;
-    }
-
-    .bitacora-edit-summary {
-        margin-bottom: 1rem;
-        padding: 1rem 1.1rem;
-        border: 1px solid #e1e8f1;
-        border-radius: 10px;
-        background: #f8fafc;
-        color: #52657d;
-        line-height: 1.8;
     }
 
     @media (max-width: 576px) {
@@ -322,7 +312,7 @@
 </style>
 
 <div class="bitacora-form-shell">
-        @if (!$editOnlyPhoto)
+        @unless ($isEditing)
             <div class="bitacora-form-intro">
                 <span class="bitacora-form-intro-icon" aria-hidden="true"><i class="fas fa-user-check"></i></span>
                 <div>
@@ -330,13 +320,16 @@
                     <span class="bitacora-form-intro-copy">Registro manual de transporte, costos y evidencia para el envío.</span>
                 </div>
             </div>
+        @endunless
 
             <section class="bitacora-form-section" aria-labelledby="bitacora-identificacion-heading">
                 <div class="bitacora-section-heading">
                     <span class="bitacora-section-step">01</span>
                     <div>
                         <h4 id="bitacora-identificacion-heading">Identificación del envío</h4>
-                        <p>Ingresa el código especial para consultar los datos disponibles.</p>
+                        @unless ($isEditing)
+                            <p>Ingresa el código especial para consultar los datos disponibles.</p>
+                        @endunless
                     </div>
                 </div>
                 <div class="bitacora-code-entry">
@@ -355,17 +348,62 @@
                         spellcheck="false"
                         required
                     >
-                        <div class="bitacora-code-types" aria-label="Tipos de código admitidos">
-                            <span class="bitacora-code-type">CN-33</span>
-                            <span class="bitacora-code-type">Solicitud</span>
-                            <span class="bitacora-code-type">Delivery Express</span>
-                        </div>
-                        <small id="cn33-summary-help" class="bitacora-lookup-status" role="status" aria-live="polite">Al reconocer el código, el peso se cargará automáticamente si está disponible.</small>
+                        @unless ($isEditing)
+                            <div class="bitacora-code-types" aria-label="Tipos de código admitidos">
+                                <span class="bitacora-code-type">CN-33</span>
+                                <span class="bitacora-code-type">Solicitud</span>
+                                <span class="bitacora-code-type">Delivery Express</span>
+                            </div>
+                            <small id="cn33-summary-help" class="bitacora-lookup-status" role="status" aria-live="polite">Al reconocer el código, el peso se cargará automáticamente si está disponible.</small>
+                        @endunless
                         @error('cod_especial')
                             <div class="invalid-feedback">{{ $message }}</div>
                         @enderror
                     </div>
                 </div>
+                @if ($isEditing)
+                    <div class="row mt-3">
+                        <div class="col-md-6 form-group">
+                            <label for="user_id">Usuario responsable <span class="text-danger">*</span></label>
+                            <select id="user_id" name="user_id" class="form-control @error('user_id') is-invalid @enderror" required>
+                                <option value="">Selecciona un usuario</option>
+                                @foreach ($responsables as $responsable)
+                                    <option value="{{ $responsable->id }}" @selected((string) old('user_id', $bitacora->user_id) === (string) $responsable->id)>
+                                        {{ $responsable->name }} (#{{ $responsable->id }})
+                                    </option>
+                                @endforeach
+                            </select>
+                            @error('user_id')
+                                <div class="invalid-feedback">{{ $message }}</div>
+                            @enderror
+                        </div>
+                        <div class="col-md-6 form-group">
+                            <label for="created_at">Fecha de registro</label>
+                            <input type="datetime-local" step="1" id="created_at" name="created_at"
+                                value="{{ old('created_at', $bitacora->created_at?->format('Y-m-d\TH:i:s')) }}"
+                                class="form-control @error('created_at') is-invalid @enderror">
+                            @error('created_at')
+                                <div class="invalid-feedback">{{ $message }}</div>
+                            @enderror
+                        </div>
+                    </div>
+                    <div class="row">
+                        @foreach ($packageLinks as $field => [$label, $relation])
+                            <div class="col-lg-3 col-md-6 form-group">
+                                <label for="{{ $field }}">{{ $label }} (ID)</label>
+                                <input type="number" min="1" step="1" id="{{ $field }}" name="{{ $field }}"
+                                    value="{{ old($field, $bitacora->{$field}) }}"
+                                    class="form-control @error($field) is-invalid @enderror">
+                                @error($field)
+                                    <div class="invalid-feedback">{{ $message }}</div>
+                                @enderror
+                                @if ($bitacora->{$relation})
+                                    <small class="bitacora-form-helper">Código actual {{ $bitacora->{$relation}->codigo }}</small>
+                                @endif
+                            </div>
+                        @endforeach
+                    </div>
+                @endif
             </section>
 
             <section class="bitacora-form-section" aria-labelledby="bitacora-transporte-heading">
@@ -377,6 +415,7 @@
                     </div>
                 </div>
                 <div class="row">
+                @unless ($isEditing)
                 <div class="col-lg-3 col-md-6">
                     <div class="form-group mb-3">
                         <label for="tipo_transporte">Tipo de transporte <span class="text-danger">*</span></label>
@@ -395,10 +434,11 @@
                         @enderror
                     </div>
                 </div>
+                @endunless
 
-                <div class="col-lg-3 col-md-6">
+                <div class="{{ $isEditing ? 'col-lg-4' : 'col-lg-3' }} col-md-6">
                     <div class="form-group mb-3">
-                        <label for="transportadora">Transportadora <span class="text-danger">*</span></label>
+                        <label for="transportadora">Transportadora @unless($isEditing)<span class="text-danger">*</span>@endunless</label>
                         <input
                             type="text"
                             id="transportadora"
@@ -406,17 +446,22 @@
                             value="{{ old('transportadora', $bitacora->transportadora) }}"
                             class="form-control text-uppercase-live @error('transportadora') is-invalid @enderror"
                             style="text-transform: uppercase;"
-                            placeholder="Selecciona primero el tipo de transporte"
-                            disabled
+                            maxlength="255"
+                            @unless ($isEditing)
+                                placeholder="Selecciona primero el tipo de transporte"
+                                disabled
+                            @endunless
                         >
                         @error('transportadora')
                             <div class="invalid-feedback">{{ $message }}</div>
                         @enderror
-                        <small class="bitacora-form-helper">Para aéreo se asigna BOA automáticamente. Para terrestre, escribe la transportadora.</small>
+                        @unless ($isEditing)
+                            <small class="bitacora-form-helper">Para aéreo se asigna BOA automáticamente. Para terrestre, escribe la transportadora.</small>
+                        @endunless
                     </div>
                 </div>
 
-                <div class="col-lg-3 col-md-6">
+                <div class="{{ $isEditing ? 'col-lg-4' : 'col-lg-3' }} col-md-6">
                     <div class="form-group mb-3">
                         <label for="provincia">Provincia <span class="text-muted">(opcional)</span></label>
                         <input
@@ -425,6 +470,7 @@
                             name="provincia"
                             value="{{ old('provincia', $bitacora->provincia) }}"
                             class="form-control @error('provincia') is-invalid @enderror"
+                            maxlength="255"
                         >
                         @error('provincia')
                             <div class="invalid-feedback">{{ $message }}</div>
@@ -432,16 +478,17 @@
                     </div>
                 </div>
 
-                <div class="col-lg-3 col-md-6">
+                <div class="{{ $isEditing ? 'col-lg-4' : 'col-lg-3' }} col-md-6">
                     <div class="form-group mb-3">
-                        <label for="factura">Factura <span class="text-danger">*</span></label>
+                        <label for="factura">Factura @unless($isEditing)<span class="text-danger">*</span>@endunless</label>
                         <input
                             type="text"
                             id="factura"
                             name="factura"
                             value="{{ old('factura', $bitacora->factura) }}"
                             class="form-control @error('factura') is-invalid @enderror"
-                            required
+                            maxlength="255"
+                            @unless($isEditing) required @endunless
                         >
                         @error('factura')
                             <div class="invalid-feedback">{{ $message }}</div>
@@ -462,7 +509,7 @@
             <div class="row">
                 <div class="col-md-6">
                     <div class="form-group mb-3">
-                        <label for="precio_total">Precio Total <span class="text-danger">*</span></label>
+                        <label for="precio_total">Precio total @unless($isEditing)<span class="text-danger">*</span>@endunless</label>
                         <input
                             type="number"
                             step="0.01"
@@ -472,7 +519,7 @@
                             value="{{ old('precio_total', $bitacora->precio_total) }}"
                             class="form-control @error('precio_total') is-invalid @enderror"
                             placeholder="Ingresa el precio total"
-                            required
+                            @if ($isEditing) max="99999999.99" @else required @endif
                         >
                         @error('precio_total')
                             <div class="invalid-feedback">{{ $message }}</div>
@@ -482,7 +529,7 @@
 
                 <div class="col-md-6">
                     <div class="form-group mb-3">
-                        <label for="peso">Peso <span class="text-danger">*</span></label>
+                        <label for="peso">Peso @unless($isEditing)<span class="text-danger">*</span>@endunless</label>
                         <input
                             type="number"
                             step="0.001"
@@ -493,63 +540,51 @@
                             value="{{ old('peso', $bitacora->peso) }}"
                             class="form-control @error('peso') is-invalid @enderror"
                             placeholder="Ingresa el peso"
-                            required
+                            @unless($isEditing) required @endunless
                         >
                         @error('peso')
                             <div class="invalid-feedback">{{ $message }}</div>
                         @enderror
-                        <small class="bitacora-form-helper is-info">Peso máximo de {{ $maxPesoKg }} kg. El peso detectado se puede corregir manualmente.</small>
+                        <small class="bitacora-form-helper is-info">Peso máximo de {{ $maxPesoKg }} kg.@unless($isEditing) El peso detectado se puede corregir manualmente.@endunless</small>
                     </div>
                 </div>
             </div>
             </section>
-        @else
-            <div class="bitacora-edit-summary">
-                <div><strong>Cod. especial:</strong> {{ $bitacora->cod_especial ?: '-' }}</div>
-                <div><strong>Factura:</strong> {{ $bitacora->factura ?: '-' }}</div>
-                <div><strong>Transportadora:</strong> {{ $bitacora->transportadora ?: '-' }}</div>
-                <div><strong>Usuario:</strong> {{ $bitacora->user->name ?? '-' }}</div>
-            </div>
 
-            <div class="form-group mb-3">
-                <label for="factura">Factura</label>
-                <input
-                    type="text"
-                    id="factura"
-                    name="factura"
-                    value="{{ old('factura', $bitacora->factura) }}"
-                    class="form-control @error('factura') is-invalid @enderror"
-                    placeholder="Puedes anadir o cambiar la factura despues"
-                >
-                @error('factura')
-                    <div class="invalid-feedback">{{ $message }}</div>
-                @enderror
-            </div>
+        @if ($isEditing)
+            @include('bitacoras.invoice-edit-fields')
         @endif
 
         <section class="bitacora-form-section bitacora-evidence-section" aria-labelledby="bitacora-evidencia-heading">
             <div class="bitacora-section-heading">
-                <span class="bitacora-section-step">{{ $editOnlyPhoto ? '01' : '04' }}</span>
+                <span class="bitacora-section-step">{{ $isEditing ? '05' : '04' }}</span>
                 <div>
-                    <h4 id="bitacora-evidencia-heading">{{ $editOnlyPhoto ? 'Actualizar evidencia' : 'Factura o evidencia' }}</h4>
+                    <h4 id="bitacora-evidencia-heading">Factura o evidencia</h4>
                     <p>Adjunta un archivo legible para respaldar el registro.</p>
                 </div>
             </div>
         <div class="bitacora-photo-card">
             <div class="form-group mb-0">
-                <label for="imagen_factura">Archivo de factura @if(!$editOnlyPhoto)<span class="text-danger">*</span>@endif</label>
+                <label for="imagen_factura">Archivo de factura @unless($isEditing)<span class="text-danger">*</span>@endunless</label>
                 <input
                     type="file"
                     id="imagen_factura"
                     name="imagen_factura"
                     accept=".jpg,.jpeg,.png,.webp,.pdf"
                     class="form-control-file @error('imagen_factura') is-invalid @enderror"
-                    @if(!$editOnlyPhoto) required @endif
+                    @unless($isEditing) required @endunless
                 >
                 @error('imagen_factura')
                     <div class="invalid-feedback d-block">{{ $message }}</div>
                 @enderror
-                <small class="bitacora-form-helper">Formatos permitidos: JPG, PNG, WEBP o PDF. Las imágenes se optimizan al guardarse.</small>
+                <small class="bitacora-form-helper">Se admite JPG, PNG, WEBP o PDF de hasta 10 MB.</small>
+                @if ($isEditing)
+                    <input type="hidden" name="leer_qr_archivo" value="0">
+                    <div class="custom-control custom-checkbox mt-2">
+                        <input type="checkbox" class="custom-control-input" id="leer_qr_archivo" name="leer_qr_archivo" value="1" @checked(old('leer_qr_archivo'))>
+                        <label class="custom-control-label" for="leer_qr_archivo">Completar los campos vacíos con el QR del archivo nuevo</label>
+                    </div>
+                @endif
                 @php
                     $existingImageUrl = $bitacora->imagen_factura ? asset('storage/' . $bitacora->imagen_factura) : null;
                     $existingImageExtension = $bitacora->imagen_factura ? strtolower(pathinfo((string) $bitacora->imagen_factura, PATHINFO_EXTENSION)) : null;
@@ -572,8 +607,14 @@
                 @endif
                 @if ($existingImageUrl)
                     <div class="mt-2">
-                        <a href="{{ $existingImageUrl }}" target="_blank" class="btn btn-sm btn-outline-azul">Ver archivo actual</a>
+                        <a href="{{ $existingImageUrl }}" target="_blank" rel="noopener" class="btn btn-sm btn-outline-azul">Ver archivo actual</a>
                     </div>
+                    @if ($isEditing)
+                        <div class="custom-control custom-checkbox mt-2">
+                            <input type="checkbox" class="custom-control-input" id="quitar_imagen_factura" name="quitar_imagen_factura" value="1" @checked(old('quitar_imagen_factura'))>
+                            <label class="custom-control-label" for="quitar_imagen_factura">Quitar archivo actual</label>
+                        </div>
+                    @endif
                 @endif
             </div>
         </div>
@@ -582,14 +623,14 @@
     <div class="bitacora-form-footer">
         <div class="bitacora-form-actions">
             <a href="{{ route('bitacoras.index') }}" class="btn btn-outline-azul">Cancelar</a>
-            @if ($editOnlyPhoto || auth()->user()?->can('feature.bitacoras.index.save') || auth()->user()?->can('feature.bitacoras.create.save'))
-                <button type="submit" class="btn btn-dorado">{{ $editOnlyPhoto ? 'Guardar cambios' : 'Registrar bitácora' }}</button>
+            @if ($isEditing || auth()->user()?->can('feature.bitacoras.index.save') || auth()->user()?->can('feature.bitacoras.create.save'))
+                <button type="submit" class="btn btn-dorado">{{ $isEditing ? 'Guardar cambios' : 'Registrar bitácora' }}</button>
             @endif
         </div>
     </div>
 </div>
 
-@if (!$editOnlyPhoto)
+@unless ($isEditing)
     <script>
         document.addEventListener('DOMContentLoaded', function () {
             const codeInput = document.getElementById('cod_especial');
@@ -736,7 +777,7 @@
             }
         });
     </script>
-@endif
+@endunless
 
 <script>
     document.addEventListener('DOMContentLoaded', function () {

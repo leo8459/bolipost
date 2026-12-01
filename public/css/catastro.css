@@ -4,6 +4,7 @@
     --cat-muted: #526b73;
     --cat-line: #dce7e8;
     --cat-teal: #08776d;
+    --cat-map-background: #e2eceb;
     color: var(--cat-ink);
 }
 
@@ -164,7 +165,24 @@
 .catastro-key-zona { background: #e4d9f7; color: #8055b3; }
 .catastro-key-terreno { background: #ffd481; color: #95560c; }
 .catastro-map-frame { position: relative; }
-#catastro-map { height: clamp(32rem, 70vh, 55rem); background: #e2eceb; z-index: 0; }
+#catastro-map { height: clamp(32rem, 70vh, 55rem); background: var(--cat-map-background); z-index: 0; }
+.catastro-base-mask { fill: var(--cat-map-background); }
+html.catastro-map-expanded { overflow: hidden; }
+.catastro-map-panel.is-expanded { position: fixed; inset: 0; z-index: 1100; }
+.catastro-map-panel:is(:fullscreen, .is-expanded) {
+    display: flex;
+    flex-direction: column;
+    overflow: auto;
+}
+.catastro-map-panel:is(:fullscreen, .is-expanded) .catastro-map-frame {
+    flex: 1 0 12rem;
+    display: flex;
+}
+.catastro-map-panel:is(:fullscreen, .is-expanded) #catastro-map {
+    width: 100%;
+    height: auto;
+    min-height: 0;
+}
 #catastro-map.catastro-map-drawing { cursor: crosshair; }
 #catastro-map.catastro-map-grid, #catastro-map.catastro-map-grid .leaflet-interactive { cursor: crosshair; }
 #catastro-map.catastro-map-combining .leaflet-barrios-pane .leaflet-interactive { cursor: crosshair; }

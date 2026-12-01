@@ -1005,6 +1005,9 @@
                                                                     <th>Peso</th>
                                                                     <th>Imagen</th>
                                                                     <th>Creado</th>
+                                                                    @can('feature.bitacoras.index.edit')
+                                                                        <th>Editar</th>
+                                                                    @endcan
                                                                 </tr>
                                                             </thead>
                                                             <tbody>
@@ -1099,10 +1102,17 @@
                                                                             @endif
                                                                         </td>
                                                                         <td>{{ optional($detalle->created_at)->format('d/m/Y H:i') }}</td>
+                                                                        @can('feature.bitacoras.index.edit')
+                                                                            <td>
+                                                                                <a class="btn btn-sm btn-success" href="{{ route('bitacoras.edit', $detalle) }}" aria-label="Editar bitácora #{{ $detalle->id }}" title="Editar">
+                                                                                    <i class="fa fa-fw fa-edit" aria-hidden="true"></i>
+                                                                                </a>
+                                                                            </td>
+                                                                        @endcan
                                                                     </tr>
                                                                 @empty
                                                                     <tr>
-                                                                        <td colspan="13" class="text-center text-muted py-4">No hay registros para este codigo especial.</td>
+                                                                        <td colspan="{{ auth()->user()?->can('feature.bitacoras.index.edit') ? 14 : 13 }}" class="text-center text-muted py-4">No hay registros para este codigo especial.</td>
                                                                     </tr>
                                                                 @endforelse
                                                             </tbody>

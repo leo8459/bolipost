@@ -1,7 +1,7 @@
 @extends('adminlte::page')
-@section('title', 'Editar Bitacora')
+@section('title', 'Editar bitácora')
 @section('template_title')
-    Bitacoras
+    Bitácoras
 @endsection
 
 @section('content')
@@ -20,13 +20,13 @@
 
                 <div class="card card-default">
                     <div class="card-header">
-                        <span class="card-title">Anadir factura o foto a Bitacora #{{ $bitacora->id }}</span>
+                        <span class="card-title">Editar bitácora #{{ $bitacora->id }}</span>
                     </div>
                     <div class="card-body">
                         <form method="POST" action="{{ route('bitacoras.update', $bitacora) }}" role="form" enctype="multipart/form-data">
                             @csrf
                             @method('PUT')
-                            @include('bitacoras.form', ['editOnlyPhoto' => true])
+                            @include('bitacoras.form', ['isEditing' => true])
                         </form>
                     </div>
                 </div>

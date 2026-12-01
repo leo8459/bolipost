@@ -13,6 +13,7 @@
      data-zonas="{{ route('catastro.zonas.store', [], false) }}"
      data-terrenos="{{ route('catastro.terrenos.store', [], false) }}"
      data-geojson="{{ asset('data/catastro/municipios.geojson') }}"
+     data-limite="{{ asset('data/catastro/bolivia.geojson') }}"
      data-barrios="{{ asset('data/catastro/barrios') }}"
      data-tiles="{{ $tileUrl }}" data-token="{{ csrf_token() }}">
     <header class="catastro-header">
@@ -154,13 +155,13 @@
             </form>
         </aside>
 
-        <section class="catastro-map-panel" aria-label="Mapa catastral">
+        <section id="catastro-map-panel" class="catastro-map-panel" aria-label="Mapa catastral">
             <div class="catastro-map-toolbar">
                 <div class="catastro-layers" aria-label="Capas del mapa">
                     <label><input id="catastro-layer-mun" type="checkbox" checked> <i class="catastro-key catastro-key-mun" aria-hidden="true"></i> Municipios</label>
                     <label><input id="catastro-layer-zonas" type="checkbox" checked> <i class="catastro-key catastro-key-zona" aria-hidden="true"></i> Barrios y zonas</label>
                     <label><input id="catastro-layer-terrenos" type="checkbox" checked> <i class="catastro-key catastro-key-terreno" aria-hidden="true"></i> Terrenos</label>
-                    <label><input id="catastro-layer-base" type="checkbox" checked> Mapa base</label>
+                    <label><input id="catastro-layer-base" type="checkbox" checked> Mapa base al acercar</label>
                     <label><input id="catastro-solo-rutas" type="checkbox"> Mostrar solo rutas creadas</label>
                 </div>
                 <div class="catastro-map-actions">
@@ -169,6 +170,9 @@
                     </button>
                     <button id="catastro-reset" class="catastro-secondary" type="button" title="Restablecer vista nacional">
                         <i class="fas fa-globe-americas" aria-hidden="true"></i> Ver Bolivia
+                    </button>
+                    <button id="catastro-fullscreen" class="catastro-secondary" type="button">
+                        <i class="fas fa-expand" aria-hidden="true"></i> <span>Pantalla completa</span>
                     </button>
                 </div>
             </div>

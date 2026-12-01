@@ -25,6 +25,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 use Maatwebsite\Excel\Facades\Excel;
 
@@ -35,6 +36,13 @@ class BitacoraController extends Controller
     private const FACTURA_IMAGE_MAX_PIXELS = 16_000_000;
 
     private const FACTURA_IMAGE_MAX_SIDE = 1400;
+
+    private const EDIT_PACKAGE_LINKS = [
+        'paquetes_ems_id' => ['Paquete EMS', 'paqueteEms', 'paquetes_ems', 'origen'],
+        'paquetes_contrato_id' => ['Paquete de contrato', 'paqueteContrato', 'paquetes_contrato', 'origen'],
+        'paquetes_ordi_id' => ['Paquete ordinario', 'paqueteOrdi', 'paquetes_ordi', 'ciudad'],
+        'paquetes_certi_id' => ['Paquete certificado', 'paqueteCerti', 'paquetes_certi', 'cuidad'],
+    ];
 
     public function __construct(
         private readonly BitacoraCn33Service $cn33Service,
@@ -82,12 +90,15 @@ class BitacoraController extends Controller
 
         $this->applyBitacoraFilters($filteredCodEspecialesQuery, $q, $userId, $codEspecial, $provincia, $regional, $origenCn33, $transportadora, $departmentScope);
 
+        $canEditFromIndex = $paginate && $request->user()?->can('feature.bitacoras.index.edit');
         $latestIdsQuery = Bitacora::query()
-            ->selectRaw('max(id) as id')
             ->whereIn(DB::raw('trim(upper(cod_especial))'), $filteredCodEspecialesQuery)
-            ->whereNotNull('precio_total')
-            ->whereNotNull('peso')
             ->groupBy(DB::raw('trim(upper(cod_especial))'));
+        if ($canEditFromIndex) {
+            $latestIdsQuery->selectRaw('coalesce(max(case when precio_total is not null and peso is not null then id end), max(id)) as id');
+        } else {
+            $latestIdsQuery->selectRaw('max(id) as id')->whereNotNull('precio_total')->whereNotNull('peso');
+        }
         $this->applyBitacoraDepartmentScope($latestIdsQuery, $departmentScope);
 
         $bitacorasQuery = Bitacora::query()
@@ -755,10 +766,24 @@ class BitacoraController extends Controller
 
     public function edit(Bitacora $bitacora): View
     {
-        $this->ensureBitacoraDepartmentAccess($bitacora, Auth::user());
+        $user = Auth::user();
+        $this->ensureBitacoraDepartmentAccess($bitacora, $user);
+
+        $users = User::query();
+        $departments = $this->resolveBitacoraDepartmentScope($user);
+        if ($departments !== null) {
+            $this->applyUserDepartmentScope($users, $departments);
+        }
+
+        foreach (self::EDIT_PACKAGE_LINKS as [, $relation]) {
+            $bitacora->load("{$relation}:id,codigo");
+        }
 
         return view('bitacoras.edit', [
             'bitacora' => $bitacora,
+            'maxPesoKg' => max(self::MAX_PESO_KG, (float) $bitacora->peso),
+            'responsables' => $users->orderBy('name')->get(['id', 'name']),
+            'packageLinks' => self::EDIT_PACKAGE_LINKS,
         ]);
     }
 
@@ -767,16 +792,54 @@ class BitacoraController extends Controller
         $this->ensureBitacoraDepartmentAccess($bitacora, $request->user());
 
         $data = $this->validateEditData($request, $bitacora);
-        $message = 'No se actualizaron datos. La bitacora quedo sin cambios.';
+        $newFile = null;
+        if ($file = $request->file('imagen_factura')) {
+            if ($data['leer_qr_archivo'] ?? true) {
+                $extracted = array_filter($this->mergeQrFacturaData([], $file), fn ($value) => $value !== null);
+                $manual = ($data['leer_qr_archivo'] ?? false)
+                    ? array_filter($data, fn ($value) => $value !== null)
+                    : $data;
+                $data = array_replace($data, array_diff_key($extracted, $manual));
+            }
+            $newFile = $this->storeOptimizedFacturaFile($file);
+        }
 
-        if ($data !== []) {
-            $bitacora->update($data);
-            $message = 'Factura e imagen de bitacora actualizadas correctamente.';
+        $removeFile = $data['quitar_imagen_factura'] ?? false;
+        unset($data['imagen_factura'], $data['quitar_imagen_factura'], $data['leer_qr_archivo']);
+        if ($newFile !== null || $removeFile) {
+            $data['imagen_factura'] = $newFile;
+        }
+
+        try {
+            [$changed, $oldFile] = DB::transaction(function () use ($bitacora, $data, $request): array {
+                $current = Bitacora::query()->lockForUpdate()->findOrFail($bitacora->getKey());
+                $this->ensureBitacoraDepartmentAccess($current, $request->user());
+
+                $current->forceFill($data);
+                $changed = $current->isDirty();
+                $oldFile = $current->isDirty('imagen_factura') ? $current->getOriginal('imagen_factura') : null;
+
+                if ($changed) {
+                    $current->save();
+                }
+
+                return [$changed, $oldFile];
+            });
+        } catch (\Throwable $error) {
+            if ($newFile !== null) {
+                Storage::disk('public')->delete($newFile);
+            }
+
+            throw $error;
+        }
+
+        if ($oldFile && !Bitacora::query()->where('imagen_factura', $oldFile)->exists()) {
+            Storage::disk('public')->delete($oldFile);
         }
 
         return redirect()
             ->route('bitacoras.index')
-            ->with('success', $message);
+            ->with('success', $changed ? 'Bitácora actualizada correctamente.' : 'La bitácora quedó sin cambios.');
     }
 
     public function destroy(Bitacora $bitacora): RedirectResponse
@@ -935,72 +998,113 @@ class BitacoraController extends Controller
 
     private function validateEditData(Request $request, Bitacora $bitacora): array
     {
+        $departments = $this->resolveBitacoraDepartmentScope($request->user());
+        $maxPesoKg = max(self::MAX_PESO_KG, (float) $bitacora->peso);
+        $responsable = Rule::exists('users', 'id');
+        if ($departments !== null) {
+            $responsable->where(fn ($query) => $this->applyUserDepartmentScope($query, $departments));
+        }
+
+        $packageRules = [];
+        $packageLabels = [];
+        foreach (self::EDIT_PACKAGE_LINKS as $field => [$label, , $table, $departmentColumn]) {
+            $packageLabels[$field] = $label;
+            $packageRules[$field] = ['bail', 'nullable', 'integer', 'min:1'];
+            $packageId = $request->input($field);
+            if (is_scalar($packageId) && (string) $packageId === (string) $bitacora->{$field}) {
+                continue;
+            }
+
+            $package = Rule::exists($table, 'id');
+            if ($departments !== null) {
+                $package->where(fn ($query) => $query->whereIn(DB::raw("trim(upper({$departmentColumn}))"), $departments));
+            }
+            $packageRules[$field][] = $package;
+        }
+
         $data = $request->validate(
             [
+                'cod_especial' => ['bail', 'sometimes', 'required', 'string', 'max:50', function ($attribute, $value, $fail) use ($bitacora) {
+                    $code = $this->normalizeUpperOrNull($value);
+                    if ($code !== $this->normalizeUpperOrNull($bitacora->cod_especial)
+                        && Bitacora::query()->whereKeyNot($bitacora->getKey())
+                            ->whereRaw('trim(upper(cod_especial)) = ?', [$code])->exists()) {
+                        $fail('Ya existe una bitácora registrada para este código especial.');
+                    }
+                }],
+                'user_id' => ['bail', 'sometimes', 'required', 'integer', $responsable],
+                'created_at' => ['nullable', 'date'],
+                ...$packageRules,
+                'transportadora' => ['nullable', 'string', 'max:255'],
+                'provincia' => ['nullable', 'string', 'max:255'],
                 'factura' => ['nullable', 'string', 'max:255'],
-                'qr_url' => ['nullable', 'url', 'max:2048'],
+                'precio_total' => ['nullable', 'numeric', 'decimal:0,2', 'min:0', 'max:99999999.99'],
+                'peso' => ['nullable', 'numeric', 'decimal:0,3', 'min:0', 'max:' . $maxPesoKg],
+                'qr_url' => ['nullable', 'url', 'max:255'],
+                'qr_texto' => ['nullable', 'string'],
+                'qr_datos' => ['bail', 'nullable', 'json', function ($attribute, $value, $fail) {
+                    if (!is_array(json_decode($value, true))) {
+                        $fail('Los datos del QR deben ser un objeto o una lista JSON.');
+                    }
+                }],
                 'factura_fecha_emision' => ['nullable', 'date'],
                 'factura_nit_emisor' => ['nullable', 'string', 'max:50'],
                 'factura_cuf' => ['nullable', 'string', 'max:255'],
                 'factura_razon_social' => ['nullable', 'string', 'max:255'],
                 'factura_cliente' => ['nullable', 'string', 'max:255'],
                 'factura_direccion' => ['nullable', 'string', 'max:255'],
-                'imagen_factura' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
+                'imagen_factura' => ['nullable', 'prohibited_if:quitar_imagen_factura,true,1', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:10240'],
+                'quitar_imagen_factura' => ['boolean'],
+                'leer_qr_archivo' => ['boolean'],
             ],
-            [],
             [
+                'peso.max' => 'El peso no puede ser mayor a :max kg.',
+                'qr_datos.json' => 'Los datos del QR deben estar en formato JSON válido.',
+                'imagen_factura.prohibited_if' => 'Elige entre reemplazar el archivo o quitarlo.',
+            ],
+            [
+                'cod_especial' => 'código especial',
+                'user_id' => 'usuario responsable',
+                'created_at' => 'fecha de registro',
+                ...$packageLabels,
+                'transportadora' => 'transportadora',
+                'provincia' => 'provincia',
                 'factura' => 'factura',
-                'qr_url' => 'url del QR',
-                'factura_fecha_emision' => 'fecha de emision',
-                'factura_nit_emisor' => 'NIT emisor',
+                'precio_total' => 'precio total',
+                'peso' => 'peso',
+                'qr_url' => 'enlace del QR',
+                'qr_texto' => 'texto del QR',
+                'qr_datos' => 'datos del QR',
+                'factura_fecha_emision' => 'fecha de emisión',
+                'factura_nit_emisor' => 'NIT del emisor',
                 'factura_cuf' => 'CUF',
-                'factura_razon_social' => 'razon social',
+                'factura_razon_social' => 'razón social',
                 'factura_cliente' => 'cliente de factura',
-                'factura_direccion' => 'direccion de factura',
-                'imagen_factura' => 'imagen de factura',
+                'factura_direccion' => 'dirección de factura',
+                'imagen_factura' => 'archivo de factura',
             ]
         );
 
-        $updates = [];
-
-        $factura = $this->emptyToNull($data['factura'] ?? null);
-        if ($factura !== $this->emptyToNull($bitacora->factura)) {
-            $updates['factura'] = $factura;
-        }
-
-        foreach ([
-            'qr_url',
-            'factura_nit_emisor',
-            'factura_cuf',
-            'factura_razon_social',
-            'factura_cliente',
-            'factura_direccion',
-        ] as $field) {
-            $incoming = $this->emptyToNull($data[$field] ?? null);
-            $current = $this->emptyToNull($bitacora->{$field});
-
-            if ($incoming !== $current) {
-                $updates[$field] = $incoming;
+        foreach (['cod_especial', 'transportadora', 'provincia'] as $field) {
+            if (array_key_exists($field, $data)) {
+                $normalized = $this->normalizeUpperOrNull($data[$field]);
+                $data[$field] = $normalized === $this->normalizeUpperOrNull($bitacora->{$field})
+                    ? $bitacora->{$field}
+                    : $normalized;
             }
         }
 
-        $facturaFecha = $this->normalizeDateTimeOrNull($data['factura_fecha_emision'] ?? null);
-        $facturaFechaActual = $this->normalizeDateTimeOrNull($bitacora->factura_fecha_emision?->format('Y-m-d H:i:s'));
-        if ($facturaFecha !== $facturaFechaActual) {
-            $updates['factura_fecha_emision'] = $facturaFecha;
-        }
-
-        if ($request->hasFile('imagen_factura')) {
-            $updates = $this->mergeQrFacturaData($updates, $request->file('imagen_factura'));
-
-            if (!empty($bitacora->imagen_factura) && Storage::disk('public')->exists($bitacora->imagen_factura)) {
-                Storage::disk('public')->delete($bitacora->imagen_factura);
+        foreach (['created_at', 'factura_fecha_emision'] as $field) {
+            if (array_key_exists($field, $data)) {
+                $data[$field] = $this->normalizeDateTimeOrNull($data[$field]);
             }
-
-            $updates['imagen_factura'] = $this->storeOptimizedFacturaFile($request->file('imagen_factura'));
         }
 
-        return $updates;
+        if (isset($data['qr_datos'])) {
+            $data['qr_datos'] = json_decode($data['qr_datos']);
+        }
+
+        return $data;
     }
 
     private function obtenerTotalesPorCodEspecial(string $codEspecial): array
@@ -1114,17 +1218,20 @@ class BitacoraController extends Controller
 
     private function storeOptimizedFacturaFile(UploadedFile $file): string
     {
-        if (!$this->canOptimizeFacturaImage($file)) {
-            return $file->store('bitacoras/facturas', 'public');
-        }
-
-        $optimized = $this->buildOptimizedFacturaImageBinary($file);
+        $optimized = $this->canOptimizeFacturaImage($file) ? $this->buildOptimizedFacturaImageBinary($file) : null;
         if ($optimized === null) {
-            return $file->store('bitacoras/facturas', 'public');
+            $path = $file->store('bitacoras/facturas', 'public');
+            if ($path === false) {
+                throw new \RuntimeException('No se pudo guardar el archivo de factura.');
+            }
+
+            return $path;
         }
 
         $relativePath = 'bitacoras/facturas/' . now()->format('Y/m') . '/' . Str::uuid() . '.' . $optimized['extension'];
-        Storage::disk('public')->put($relativePath, $optimized['binary']);
+        if (!Storage::disk('public')->put($relativePath, $optimized['binary'])) {
+            throw new \RuntimeException('No se pudo guardar el archivo de factura.');
+        }
 
         return $relativePath;
     }

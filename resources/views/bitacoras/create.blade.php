@@ -170,7 +170,7 @@
                             <div class="bitacora-create-panel">
                                 <form method="POST" action="{{ route('bitacoras.store') }}" role="form" enctype="multipart/form-data">
                                     @csrf
-                                    @include('bitacoras.form', ['editOnlyPhoto' => false])
+                                    @include('bitacoras.form')
                                 </form>
                             </div>
                         </div>
