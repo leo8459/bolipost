@@ -48,7 +48,8 @@ class CatastroTest extends TestCase
             ->assertSessionHasErrors('password')->assertSessionMissing('_old_input.password');
         $this->getJson(route('catastro.registros'))->assertStatus(423);
         $this->desbloquear();
-        $this->get(route('catastro.index'))->assertOk()->assertSee('Catastro de Bolivia')->assertSee('343 unidades');
+        $this->get(route('catastro.index'))->assertOk()->assertSee('Catastro de Bolivia')->assertSee('343 unidades')
+            ->assertSee('data-departamento-inicial=""', false);
         $this->getJson(route('catastro.registros'))->assertOk()->assertJson(['zonas' => [], 'terrenos' => []]);
 
         $this->travel(31)->minutes();
@@ -58,6 +59,23 @@ class CatastroTest extends TestCase
         $this->getJson(route('catastro.registros'))->assertStatus(423);
 
         $this->withSession(['impersonator_id' => 14])->getJson(route('catastro.registros'))->assertForbidden();
+    }
+
+    public function test_initial_department_matches_the_users_registered_regional(): void
+    {
+        $usuario = $this->administrador();
+        $this->actingAs($usuario);
+        $this->desbloquear();
+
+        foreach (['LA PAZ' => '02', ' Potosí ' => '05', 'SUCRE' => '01', 'TRINIDAD' => '08', 'COBIJA' => '09'] as $ciudad => $codigo) {
+            $usuario->ciudad = $ciudad;
+            $this->get(route('catastro.index'))->assertOk()
+                ->assertSee('data-departamento-inicial="'.$codigo.'"', false);
+        }
+
+        $usuario->ciudad = null;
+        $usuario->regionales = ['ORURO', 'TARIJA'];
+        $this->get(route('catastro.index'))->assertOk()->assertSee('data-departamento-inicial="04"', false);
     }
 
     public function test_zones_and_parcels_are_editable_and_grouped_under_the_correct_municipality(): void

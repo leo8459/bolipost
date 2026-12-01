@@ -643,7 +643,7 @@ import { contieneAnillo, contieneGeoJSON, crearCuadricula } from './catastro-geo
     }
 
     options(filtro.departamento, departamentos, 'Toda Bolivia');
-    seleccionar();
+    seleccionar(settings.departamentoInicial);
     filtro.departamento.addEventListener('change', () => seleccionar(filtro.departamento.value, '', '', true));
     filtro.municipio.addEventListener('change', () => seleccionar(filtro.departamento.value, filtro.municipio.value, '', true));
     filtro.zona.addEventListener('change', () => {

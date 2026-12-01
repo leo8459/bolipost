@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use Illuminate\Support\Str;
+
 class CatastroMunicipios
 {
     public static function catalogo(): array
@@ -29,5 +31,24 @@ class CatastroMunicipios
         }
 
         return $municipios;
+    }
+
+    public static function departamentoParaRegional(array $municipios, ?string $regional): ?string
+    {
+        $regional = Str::upper(Str::ascii(trim((string) $regional)));
+        $departamento = match ($regional) {
+            'SUCRE' => 'CHUQUISACA',
+            'TRINIDAD' => 'BENI',
+            'COBIJA' => 'PANDO',
+            default => $regional,
+        };
+
+        foreach ($municipios as $municipio) {
+            if (Str::upper(Str::ascii($municipio['nombreDepartamento'])) === $departamento) {
+                return $municipio['departamento'];
+            }
+        }
+
+        return null;
     }
 }

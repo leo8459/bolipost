@@ -27,8 +27,13 @@ class CatastroController extends Controller
             return view('catastro.unlock', ['configurado' => filled(config('catastro.password_hash'))]);
         }
 
+        $municipios = CatastroMunicipios::catalogo();
+        $usuario = $request->user();
+        $regional = filled($usuario->ciudad) ? $usuario->ciudad : ($usuario->regionalesLista()[0] ?? null);
+
         return view('catastro.index', [
-            'municipios' => CatastroMunicipios::catalogo(),
+            'municipios' => $municipios,
+            'departamentoInicial' => CatastroMunicipios::departamentoParaRegional($municipios, $regional),
             'tileUrl' => config('catastro.tile_url'),
         ]);
     }

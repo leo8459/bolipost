@@ -12,6 +12,7 @@
      data-registros="{{ route('catastro.registros', [], false) }}"
      data-zonas="{{ route('catastro.zonas.store', [], false) }}"
      data-terrenos="{{ route('catastro.terrenos.store', [], false) }}"
+     data-departamento-inicial="{{ $departamentoInicial }}"
      data-geojson="{{ asset('data/catastro/municipios.geojson') }}"
      data-limite="{{ asset('data/catastro/bolivia.geojson') }}"
      data-barrios="{{ asset('data/catastro/barrios') }}"
