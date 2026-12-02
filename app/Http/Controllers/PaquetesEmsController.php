@@ -302,10 +302,8 @@ class PaquetesEmsController extends Controller
             ->mapWithKeys(fn ($value, $id) => [(int) $id => (int) $value])
             ->all();
 
-        $updated = 0;
-        $updatedIds = [];
-
-        DB::transaction(function () use ($ids, $kilosExtras, $estadoSolicitudId, $estadoAlmacenId, &$updated, &$updatedIds) {
+        $actorUserId = (int) $request->user()->id;
+        $updatedIds = DB::transaction(function () use ($ids, $kilosExtras, $estadoSolicitudId, $estadoAlmacenId, $actorUserId) {
             $solicitudes = SolicitudCliente::query()
                 ->whereIn('id', $ids)
                 ->where('estado_id', $estadoSolicitudId)
@@ -319,28 +317,20 @@ class PaquetesEmsController extends Controller
                     'peso' => $extras > 0 ? round((float) $solicitud->peso + $extras, 3) : $solicitud->peso,
                     'precio' => round((float) $solicitud->precio + $extras * 10, 2),
                 ]);
-
-                $updated++;
-                $updatedIds[] = (int) $solicitud->id;
             }
-        });
 
-        if ($updated > 0) {
-            $actorUserId = (int) optional(Auth::user())->id;
-
-            if ($actorUserId > 0) {
-                $solicitudes = SolicitudCliente::query()
-                    ->whereIn('id', $updatedIds)
-                    ->where('estado_id', $estadoAlmacenId)
-                    ->get(['codigo_solicitud', 'barcode']);
-
+            if ($solicitudes->isNotEmpty() && $actorUserId > 0) {
                 $this->registrarEventosTiktoker(
                     $solicitudes,
                     $actorUserId,
                     TiktokerEvent::resolveId(TiktokerEvent::RECIBIDA_ALMACEN)
                 );
             }
-        }
+
+            return $solicitudes->modelKeys();
+        });
+
+        $updated = count($updatedIds);
 
         $response = redirect()
             ->route('paquetes-ems.solicitudes.index')
@@ -3144,7 +3134,10 @@ class PaquetesEmsController extends Controller
 
         $rows = collect($solicitudes)
             ->map(function ($solicitud) use ($userId, $eventoId, $now) {
-                $codigo = trim((string) ($solicitud->codigo_solicitud ?? $solicitud->barcode ?? ''));
+                $codigo = trim((string) $solicitud->codigo_solicitud);
+                if ($codigo === '') {
+                    $codigo = trim((string) $solicitud->barcode);
+                }
                 if ($codigo === '') {
                     return null;
                 }

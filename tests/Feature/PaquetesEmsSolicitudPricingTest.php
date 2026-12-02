@@ -191,6 +191,47 @@ class PaquetesEmsSolicitudPricingTest extends TestCase
         $this->assertSame('3.500', $solicitud->peso);
     }
 
+    public function test_sending_prelista_records_only_warehouse_receipt_once_per_updated_solicitud(): void
+    {
+        Schema::create('users', function (Blueprint $table): void {
+            $table->id();
+        });
+        (require database_path('migrations/2026_02_22_000009_create_eventos_table.php'))->up();
+        (require database_path('migrations/2026_03_26_120000_create_eventos_tiktoker_table.php'))->up();
+        DB::table('eventos')->insert(['id' => 295, 'nombre_evento' => 'Paquete recibido del cliente.']);
+
+        $first = $this->createPendingSolicitud(30);
+        $legacy = $first->replicate();
+        $legacy->fill(['codigo_solicitud' => '', 'barcode' => 'SL00000147LP'])->save();
+        $alreadySent = $first->replicate();
+        $alreadySent->fill(['codigo_solicitud' => 'SL00000148LP', 'barcode' => 'SL00000148LP', 'estado_id' => 2])->save();
+
+        $request = $this->request([
+            'solicitud_ids' => [$first->id, $legacy->id, $alreadySent->id, $first->id],
+        ]);
+        $user = $request->user();
+        DB::table('users')->insert(['id' => 42]);
+        $user->id = 42;
+        $this->actingAs($user);
+
+        $controller = app(PaquetesEmsController::class);
+        $controller->sendSolicitudesToAlmacen($request);
+        $controller->sendSolicitudesToAlmacen($request);
+
+        $warehouseEventId = DB::table('eventos')
+            ->where('nombre_evento', 'Delivery Express recibido en almacen.')
+            ->value('id');
+        $this->assertNotNull($warehouseEventId);
+        foreach ([$first->codigo_solicitud, $legacy->barcode] as $codigo) {
+            $this->assertDatabaseHas('eventos_tiktoker', [
+                'codigo' => $codigo,
+                'evento_id' => $warehouseEventId,
+                'user_id' => $user->id,
+            ]);
+        }
+        $this->assertDatabaseCount('eventos_tiktoker', 2);
+    }
+
     public static function invalidExtraKilos(): array
     {
         return [[-1], [1.5], ['abc']];
