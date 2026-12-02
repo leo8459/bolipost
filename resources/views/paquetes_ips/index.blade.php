@@ -143,7 +143,7 @@
                         <small id="ips-batch-target-help" class="ips-help"></small>
                     </div>
                 @endif
-                @if(in_array($workflowAction ?? '', ['EMR', 'EMG', 'CUSTOMS_RETURN'], true))
+                @if(in_array($workflowAction ?? '', ['EMR', 'CUSTOMS_RETURN'], true))
                     <div id="ips-batch-physical-fields" class="ips-batch-fields mt-3" hidden>
                         <label class="ips-receipt-confirm-label"><input id="ips-batch-physical-confirm" type="checkbox" class="mr-1"><span id="ips-batch-physical-label">Confirmo la recepción física del lote.</span></label>
                     </div>
@@ -167,7 +167,8 @@
                 @endif
                 <div class="ips-tray-items">
                     @forelse($selection as $code=>$entry)
-                        <article class="ips-tray-item" data-code="{{ $code }}" data-event="{{ (int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0) }}" data-actions="{{ implode(',', $entry['package']['allowed_actions'] ?? []) }}" data-status="{{ $entry['status'] }}" data-payload-action="{{ $entry['payload']['event'] ?? '' }}" data-customs-return="{{ in_array((int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0), [31, 34, 1251], true) && (int) ($entry['package']['state_cd'] ?? -1) === 1 ? '1' : '0' }}" data-route-mismatch="{{ !empty($entry['route_mismatch_receipt']) ? '1' : '0' }}" data-destination-missing-receipt="{{ !empty($entry['package']['destination_missing_receipt']) ? '1' : '0' }}" data-receptacle-pid="{{ $entry['receptacle_pid'] ?? $entry['package']['receptacle_pid'] ?? '' }}" data-receipt-offices="{{ json_encode($entry['package']['receipt_office_options'] ?? []) }}" data-receipt-locked-office="{{ $entry['package']['receipt_office_locked_cd'] ?? '' }}" data-workbench-office-cd="{{ $entry['office_cd'] ?? $entry['package']['workbench_office_cd'] ?? '' }}" data-upu-receipt="{{ json_encode($entry['upu_receipt'] ?? ['destinatario' => $entry['package']['recipient'] ?? '', 'telefono' => $entry['package']['phone'] ?? '', 'zona' => $entry['package']['address'] ?? '', 'peso' => $entry['package']['weight_kg'] ?? '']) }}">
+                        @php($upuFormData = $entry['upu_receipt'] ?? array_replace(['destinatario' => $entry['package']['recipient'] ?? '', 'telefono' => $entry['package']['phone'] ?? '', 'zona' => $entry['package']['address'] ?? '', 'peso' => $entry['package']['weight_kg'] ?? ''], $entry['upu_draft'] ?? []))
+                        <article class="ips-tray-item" data-code="{{ $code }}" data-event="{{ (int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0) }}" data-actions="{{ implode(',', $entry['package']['allowed_actions'] ?? []) }}" data-status="{{ $entry['status'] }}" data-payload-action="{{ $entry['payload']['event'] ?? '' }}" data-customs-return="{{ in_array((int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0), [31, 34, 1251], true) && (int) ($entry['package']['state_cd'] ?? -1) === 1 ? '1' : '0' }}" data-route-mismatch="{{ !empty($entry['route_mismatch_receipt']) ? '1' : '0' }}" data-destination-missing-receipt="{{ !empty($entry['package']['destination_missing_receipt']) ? '1' : '0' }}" data-receptacle-pid="{{ $entry['receptacle_pid'] ?? $entry['package']['receptacle_pid'] ?? '' }}" data-receipt-offices="{{ json_encode($entry['package']['receipt_office_options'] ?? []) }}" data-receipt-locked-office="{{ $entry['package']['receipt_office_locked_cd'] ?? '' }}" data-workbench-office-cd="{{ $entry['office_cd'] ?? $entry['package']['workbench_office_cd'] ?? '' }}" data-upu-receipt="{{ json_encode($upuFormData) }}">
                             <div class="d-flex align-items-center"><input class="ips-choice mr-2" type="checkbox" aria-label="Seleccionar {{ $code }}" @if($deliveryOnly) hidden @endif><strong>{{ $code }}</strong>
                                 @unless(in_array($entry['status'],['processing','uncertain'],true))<form class="ml-auto ips-selection-remove" method="POST" action="{{ route($selectionRemoveRouteName, \App\Support\IpsOfficeContext::parameters(request(), ($workflowAction ?? null) ? (['section' => $section, 'codigo' => $code] + (($workflowAction === 'CUSTOMS_RETURN' && !empty($entry['receptacle_pid'])) ? ['receptacle_pid' => $entry['receptacle_pid']] : [])) : ['codigo' => $code])) }}">@csrf @method('DELETE')<button type="submit" class="btn btn-sm text-muted" aria-label="Quitar {{ $code }}"><i class="fas fa-times"></i></button></form>@endunless
                             </div>
@@ -176,7 +177,7 @@
                             @if(($workflowAction ?? '') === 'EMG')
                                 <div class="ips-upu-zone-fields mt-2">
                                     <label class="ips-field-label">Zona / dirección
-                                        <textarea class="form-control form-control-sm ips-upu-zone" rows="2" maxlength="1000" @disabled(!empty($entry['payload']))>{{ isset($entry['upu_receipt']) ? ($entry['upu_receipt']['zona'] ?? '') : ($entry['package']['address'] ?? '') }}</textarea>
+                                        <textarea class="form-control form-control-sm ips-upu-zone" rows="2" maxlength="1000" @disabled(!empty($entry['payload']))>{{ $upuFormData['zona'] ?? '' }}</textarea>
                                     </label>
                                     <small>Dirección de IPS. Puedes editarla para guardarla en Bolipost al recibir.</small>
                                 </div>
@@ -185,16 +186,8 @@
                             <div class="ips-physical-receipt mt-2" @if(($workflowAction ?? '') !== 'EMR') hidden @endif>
                                 <label class="ips-receipt-confirm-label"><input class="ips-physical-receipt-confirm mr-1" type="checkbox" @checked(!empty($entry['payload']['physical_receipt_confirmed'])) @disabled(!empty($entry['payload']))> Confirmo que el envío llegó físicamente a esta oficina.</label>
                             </div>
-                            @if(!empty($smartReception))
-                                <div class="ips-customs-release-fields mt-2" hidden>
-                                    <label class="ips-field-label">Resultado de Aduana</label>
-                                    <select class="form-control form-control-sm ips-customs-release-status" @disabled(!empty($entry['payload']))>
-                                        <option value="">Selecciona el resultado real de Aduana</option>
-                                        @foreach(($catalog['customs_release_statuses'] ?? []) as $releaseStatus)
-                                            <option value="{{ data_get($releaseStatus, 'CUSTOMS_RELEASE_STATUS_CD') }}" @selected(($entry['payload']['customs_release_status_cd'] ?? '') === data_get($releaseStatus, 'CUSTOMS_RELEASE_STATUS_CD'))>{{ data_get($releaseStatus, 'CUSTOMS_RELEASE_STATUS_CD') }} · {{ data_get($releaseStatus, 'CUSTOMS_RELEASE_STATUS_NM') }}</option>
-                                        @endforeach
-                                    </select>
-                                </div>
+                            @if(!empty($entry['payload']['customs_release_status_cd']))
+                                <input type="hidden" class="ips-original-customs-release" value="{{ $entry['payload']['customs_release_status_cd'] }}">
                             @endif
                             <div class="ips-exchange-receptacle-fields mt-2" @if(($workflowAction ?? '') !== 'EMR') hidden @endif><label class="ips-field-label">Envase internacional recibido y abierto</label><select class="form-control form-control-sm ips-exchange-receptacle" @disabled(!empty($entry['payload']))><option value="">Seleccionar envase</option>@foreach(($entry['package']['exchange_receptacles'] ?? []) as $receptacle)<option value="{{ data_get($receptacle, 'RECPTCL_PID') }}" @selected((string) ($entry['payload']['receptacle_pid'] ?? '') === (string) data_get($receptacle, 'RECPTCL_PID'))>{{ data_get($receptacle, 'RECPTCL_FID') }} · {{ data_get($receptacle, 'RECPTCL_MAILITMS_NO') !== null ? data_get($receptacle, 'RECPTCL_MAILITMS_NO').' declarados' : 'cantidad no declarada' }}</option>@endforeach</select></div>
                             <div class="ips-condition-fields mt-2" @if(($workflowAction ?? '') !== 'EMR') hidden @endif><label class="ips-field-label">Condicion fisica del paquete</label><select class="form-control form-control-sm ips-package-condition" @disabled(!empty($entry['payload']))><option value="">Revisar y seleccionar</option>@foreach(($catalog['item_conditions'] ?? []) as $condition)<option value="{{ data_get($condition, 'ITEM_CONDITION_CD') }}" @selected((string) ($entry['payload']['condition_cd'] ?? '') === (string) data_get($condition, 'ITEM_CONDITION_CD'))>{{ data_get($condition, 'ITEM_CONDITION_NM') }}</option>@endforeach</select></div>
@@ -300,19 +293,49 @@
 <dialog id="ips-confirm" aria-labelledby="ips-confirm-title" aria-describedby="ips-confirm-description">
     <form method="dialog">
         <div class="ips-delivery-confirm-heading"><span aria-hidden="true"><i class="fas fa-hand-holding-heart"></i></span><p>ENTREGA AL DESTINATARIO</p></div>
-        <h3 id="ips-confirm-title">Confirmar movimiento</h3>
+        <h3 id="ips-confirm-title" tabindex="-1">Confirmar movimiento</h3>
         <p id="ips-confirm-description"></p>
         <p id="ips-confirm-codes"></p>
+        <p id="ips-confirm-feedback" class="alert py-2" role="status" hidden></p>
         <fieldset id="ips-receipt-confirm-fields" hidden disabled>
             <div id="ips-confirm-receipt-offices"></div>
             <section class="ips-upu-confirm-section" aria-labelledby="ips-upu-confirm-title">
                 <h4 id="ips-upu-confirm-title">Registro de paquetes UPU</h4>
-                <p class="small text-muted">Revisa y completa estos datos para guardarlos en el registro UPU de Bolipost cuando se confirme la recepción.</p>
+                <p class="small text-muted">Revisa y completa estos datos. Bolipost los guarda en UPU al confirmar la recepción en destino.</p>
                 <div id="ips-confirm-upu-fields"></div>
             </section>
-            <label class="d-block mb-3"><input id="ips-confirm-physical-receipt" type="checkbox" class="mr-2" required> Confirmo que los paquetes seleccionados llegaron físicamente a las oficinas indicadas.</label>
+            <label id="ips-confirm-physical-label" class="d-block mb-3"><input id="ips-confirm-physical-receipt" type="checkbox" class="mr-2" required> Confirmo que los paquetes seleccionados llegaron físicamente a las oficinas indicadas.</label>
             <label id="ips-confirm-route-fields" class="d-block alert alert-warning" hidden><input id="ips-confirm-receipt-route" type="checkbox" class="mr-2"> Confirmo la recepción física en una oficina distinta a la ruta que figura en IPS.</label>
         </fieldset>
+        @if(!empty($smartReception))
+            <fieldset id="ips-customs-confirm-fields" hidden disabled>
+                <p class="mb-3"><strong>Oficina</strong> <span id="ips-confirm-customs-office"></span></p>
+                <div id="ips-confirm-customs-result" class="form-group" hidden>
+                    <label for="ips-confirm-customs-release">Resultado de Aduana</label>
+                    <select id="ips-confirm-customs-release" class="form-control" required>
+                        <option value="">Selecciona el resultado real de Aduana</option>
+                        @php($customsReleaseTranslations = [
+                            'EA' => 'Exportación autorizada',
+                            'ER' => 'Exportación rechazada',
+                            'ER0' => 'Exportación rechazada por artículos prohibidos',
+                            'IA0' => 'Importación autorizada',
+                            'IA1' => 'Importación autorizada con impuestos y/o aranceles por pagar',
+                            'IA2' => 'Importación autorizada solo para traslado y despacho en una aduana remota',
+                            'IA9' => 'Importación autorizada sin impuestos ni aranceles por pagar',
+                            'IR' => 'Importación rechazada',
+                            'IR0' => 'Importación rechazada por artículos prohibidos',
+                        ])
+                        @foreach(($catalog['customs_release_statuses'] ?? []) as $releaseStatus)
+                            @php($releaseCode = (string) data_get($releaseStatus, 'CUSTOMS_RELEASE_STATUS_CD'))
+                            @php($translation = $customsReleaseTranslations[strtoupper(trim($releaseCode))] ?? null)
+                            <option value="{{ $releaseCode }}">{{ $releaseCode }} · {{ data_get($releaseStatus, 'CUSTOMS_RELEASE_STATUS_NM') }}{{ $translation ? ' ('.$translation.')' : '' }}</option>
+                        @endforeach
+                    </select>
+                    <small id="ips-confirm-customs-unavailable" class="text-danger" hidden>El catálogo de resultados de Aduana no está disponible. Actualiza la página e inténtalo de nuevo.</small>
+                </div>
+                <label class="ips-customs-confirm-label"><input id="ips-confirm-customs-physical" type="checkbox" required><span id="ips-confirm-customs-physical-label"></span></label>
+            </fieldset>
+        @endif
         <p class="ips-delivery-confirm-note">Confirma únicamente si el destinatario ya recibió físicamente el paquete.</p>
         <p>Cada paquete tendrá su propio resultado. Revisa el resumen al terminar.</p>
         <div class="ips-confirm-actions d-flex justify-content-end mt-3"><button value="cancel" formnovalidate class="btn btn-light mr-2">Volver</button><button id="ips-confirm-submit" value="confirm" class="btn btn-primary">Confirmar y registrar</button></div>
@@ -408,7 +431,7 @@
 .ips-search--operation>a{display:inline-flex;align-items:center;justify-content:center;border-radius:10px}
 @media(max-width:600px){.ips-search--operation #ips-code{flex-basis:100%;width:100%}.ips-search--operation .ips-search-submit{flex:1;min-width:0}.ips-search--operation .ips-search-label{font-size:.95rem}}
 .ips-delivery-confirm-heading,.ips-delivery-confirm-note{display:none}
-#ips-receipt-confirm-fields[hidden],#ips-confirm-route-fields[hidden]{display:none!important}
+#ips-receipt-confirm-fields[hidden],#ips-confirm-route-fields[hidden],#ips-confirm-physical-label[hidden]{display:none!important}
 #ips-confirm[data-operation="receipt"]{max-width:680px;max-height:calc(100dvh - 32px);overflow:auto;border-top:6px solid #245b99}
 #ips-confirm[data-operation="receipt"] fieldset{border:0;padding:0;margin:16px 0;text-align:left;font-size:.9rem}
 #ips-confirm .ips-upu-confirm-section{margin:20px 0;padding:16px;border:1px solid #dce6f1;border-radius:10px;background:#f7faff}
@@ -561,6 +584,11 @@ document.addEventListener('DOMContentLoaded', () => {
     const courierOnly = workspaceRoot?.dataset.courierOnly === '1';
     const fixedWorkflow = workspaceRoot?.dataset.workflowAction || '';
     const smartReception = workspaceRoot?.dataset.smartReception === '1';
+    const customsConfirmFields = document.getElementById('ips-customs-confirm-fields');
+    const customsConfirmPhysical = document.getElementById('ips-confirm-customs-physical');
+    const customsConfirmRelease = document.getElementById('ips-confirm-customs-release');
+    const confirmSubmit = document.getElementById('ips-confirm-submit');
+    const confirmFeedback = document.getElementById('ips-confirm-feedback');
     const batchTargetFields = document.getElementById('ips-batch-target-fields');
     const batchTarget = document.getElementById('ips-batch-target');
     const batchTargetLabel = document.getElementById('ips-batch-target-label');
@@ -577,11 +605,18 @@ document.addEventListener('DOMContentLoaded', () => {
         EIB: {selector: '.ips-domestic-receptacle', label: 'Saca abierta para todo el lote', placeholder: 'Selecciona la saca nacional', key: 'DOM_REC_PID'},
         EMR: {selector: '.ips-exchange-receptacle', label: 'Envase abierto para todo el lote', placeholder: 'Selecciona el envase recibido', key: 'RECPTCL_PID'},
     };
-    function isReadyForWorkflow(row) {
+    const receptionActions = ['CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG'];
+    function receptionActionForRow(row) {
+        if (['processing', 'uncertain'].includes(row.dataset.status)) {
+            return receptionActions.includes(row.dataset.payloadAction) ? row.dataset.payloadAction : '';
+        }
         const allowed = row.dataset.actions.split(',');
+        return row.dataset.status === 'ready' ? receptionActions.find(code => allowed.includes(code)) || '' : '';
+    }
+    function isReadyForWorkflow(row) {
         return row.dataset.status === 'ready' && (smartReception
-            ? allowed.some(code => ['CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG'].includes(code))
-            : allowed.includes(fixedWorkflow));
+            ? Boolean(receptionActionForRow(row))
+            : row.dataset.actions.split(',').includes(fixedWorkflow));
     }
     function compatibleBatch(rowsToCheck) {
         const config = batchTargetConfig[fixedWorkflow];
@@ -603,20 +638,16 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!fixedWorkflow) return;
         rows.forEach(row => { row.querySelector('.ips-choice').checked = false; });
         if (smartReception) {
-            const retry = rows.find(row => ['processing', 'uncertain'].includes(row.dataset.status)
-                && ['CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG'].includes(row.dataset.payloadAction));
-            if (retry) {
-                action.value = retry.dataset.payloadAction;
-                retry.querySelector('.ips-choice').checked = true;
-                return;
+            const nextRow = rows.find(row => row.dataset.status !== 'ready' && receptionActionForRow(row))
+                || rows.find(isReadyForWorkflow);
+            if (nextRow) {
+                action.value = receptionActionForRow(nextRow);
+                nextRow.querySelector('.ips-choice').checked = true;
             }
+            return;
         }
         const readyRows = rows.filter(isReadyForWorkflow);
-        const nextRows = (fixedWorkflow === 'EMG' || smartReception) ? readyRows.slice(0, 1) : compatibleBatch(readyRows);
-        if (smartReception && nextRows.length) {
-            const allowed = nextRows[0].dataset.actions.split(',');
-            action.value = ['CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG'].find(code => allowed.includes(code)) || '';
-        }
+        const nextRows = fixedWorkflow === 'EMG' ? readyRows.slice(0, 1) : compatibleBatch(readyRows);
         nextRows.forEach(row => { row.querySelector('.ips-choice').checked = true; });
     }
     function canJoinSelectedWorkflowBatch(row) {
@@ -624,10 +655,11 @@ document.addEventListener('DOMContentLoaded', () => {
         return !selectedRows.length || compatibleBatch([...selectedRows, row]).includes(row);
     }
     let running = false;
-    let confirmationRows = [], confirmationAction = '';
+    let confirmationRows = [], confirmationAction = '', customsConfirmation = false;
     const receiptSearchQueue = window.IpsReceiptConfirmation.createSearchQueue({
         find: code => rows.find(row => row.dataset.code === code &&
-            (isReadyForWorkflow(row) || (['processing', 'uncertain'].includes(row.dataset.status) && row.dataset.payloadAction === action.value))),
+            (smartReception ? receptionActionForRow(row)
+                : isReadyForWorkflow(row) || (['processing', 'uncertain'].includes(row.dataset.status) && row.dataset.payloadAction === action.value))),
         isBlocked: () => running || confirmationRows.length > 0 || Boolean(document.querySelector('dialog[open]')),
         open: row => openOperationConfirmation([row]),
         onIdle: () => { if (fixedWorkflow === 'EMG' || smartReception) document.getElementById('ips-code')?.focus(); },
@@ -686,25 +718,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 batchTarget.value = '';
             }
         }
-        const needsPhysicalReceipt = smartReception
-            ? ['CUSTOMS_INFO', 'CUSTOMS_RETURN'].includes(action.value)
-            : ['EMR', 'CUSTOMS_RETURN'].includes(workflowAction);
+        const needsPhysicalReceipt = ['EMR', 'CUSTOMS_RETURN'].includes(workflowAction);
         let missingPhysicalReceipt = false;
         if (batchPhysicalFields && batchPhysicalConfirm && batchPhysicalLabel) {
-            const selectionKey = (smartReception ? action.value : workflowAction) + '|' + selectedRows.map(row => row.dataset.code).sort().join('|');
+            const selectionKey = workflowAction + '|' + selectedRows.map(row => row.dataset.code).sort().join('|');
             if (selectionKey !== lastPhysicalSelection) {
-                batchPhysicalConfirm.checked = !smartReception && workflowAction === 'EMR' && selectedRows.length > 0
+                batchPhysicalConfirm.checked = workflowAction === 'EMR' && selectedRows.length > 0
                     && selectedRows.every(row => row.dataset.scanned === '1');
                 lastPhysicalSelection = selectionKey;
             }
             batchPhysicalFields.hidden = !needsPhysicalReceipt || selectedRows.length === 0;
             batchPhysicalConfirm.disabled = running || !needsPhysicalReceipt || selectedRows.length === 0;
             batchPhysicalConfirm.required = needsPhysicalReceipt && selectedRows.length > 0;
-            batchPhysicalLabel.textContent = (smartReception ? action.value : workflowAction) === 'CUSTOMS_INFO'
-                ? 'Confirmo que el envío llegó físicamente a esta oficina y registro el resultado aduanero real.'
-                : ((smartReception ? action.value : workflowAction) === 'CUSTOMS_RETURN'
+            batchPhysicalLabel.textContent = workflowAction === 'CUSTOMS_RETURN'
                 ? 'Confirmo que Aduana devolvió físicamente estos paquetes a esta oficina.'
-                : 'Confirmo que estos paquetes están físicamente en el envase recibido y abierto.');
+                : 'Confirmo que estos paquetes están físicamente en el envase recibido y abierto.';
             selectedRows.forEach(row => {
                 const perItemConfirm = row.querySelector('.ips-physical-receipt-confirm');
                 perItemConfirm.checked = batchPhysicalConfirm.checked;
@@ -761,7 +789,7 @@ document.addEventListener('DOMContentLoaded', () => {
             handoverEventFilter = choice.action === 'HANDOVER_AGENT' ? choice.eventFilter : null;
             const eligible = new Set(choice.rows);
             rows.forEach(row => { row.querySelector('.ips-choice').checked = eligible.has(row); });
-        } else if (!deliveryOnly && candidateActions.length === 1 && (!workflowAction || smartReception)) {
+        } else if (!deliveryOnly && candidateActions.length === 1 && !workflowAction) {
             action.value = candidateActions[0];
         }
         if (deliveryAgentSelect && action.value !== 'HANDOVER_AGENT') deliveryAgentSelect.value = '';
@@ -831,17 +859,7 @@ document.addEventListener('DOMContentLoaded', () => {
             customsOfficeSelect.disabled = running || !needsCustoms;
             customsOfficeTypeSelect.disabled = running || !needsCustoms;
         }
-        const releaseStatusMissing = smartReception && action.value === 'CUSTOMS_INFO'
-            && selectedRows.some(row => !row.querySelector('.ips-customs-release-status')?.value);
-        rows.forEach(row => {
-            const fields = row.querySelector('.ips-customs-release-fields');
-            const select = row.querySelector('.ips-customs-release-status');
-            if (!fields || !select) return;
-            fields.hidden = action.value !== 'CUSTOMS_INFO';
-            select.required = action.value === 'CUSTOMS_INFO' && row.querySelector('.ips-choice').checked;
-            select.disabled = running || action.value !== 'CUSTOMS_INFO';
-        });
-        process.disabled = running || count === 0 || batchState.missingTarget || batchState.missingPhysicalReceipt || batchState.missingRouteMismatchConfirmation || releaseStatusMissing || Boolean(deliveryAgentSelect && action.value === 'HANDOVER_AGENT' && !deliveryAgentSelect.value) || Boolean(customsDetailsMissing);
+        process.disabled = running || count === 0 || batchState.missingTarget || batchState.missingPhysicalReceipt || batchState.missingRouteMismatchConfirmation || Boolean(deliveryAgentSelect && action.value === 'HANDOVER_AGENT' && !deliveryAgentSelect.value) || Boolean(customsDetailsMissing);
         if (deliveryOnly) {
             const selectedRows = rows.filter(row => row.querySelector('.ips-choice').checked);
             let label = deliveryActionLabels[action.value] || 'Registrar movimiento';
@@ -864,13 +882,11 @@ document.addEventListener('DOMContentLoaded', () => {
         } else {
             const batchLabels = {EMR: 'Registrar paquetes', EDN: 'Registrar despacho', EIB: 'Asociar a saca', EMG: 'Registrar recepción en IPS (32)', CUSTOMS_INFO: 'Registrar resultado aduanero (34)', CUSTOMS_RETURN: 'Registrar devolución física (38)', HANDOVER_AGENT: 'Asignar cartero', EDG: 'Registrar salida a reparto', EMH: 'Registrar intento fallido'};
             process.textContent = count
-                ? (releaseStatusMissing
-                    ? 'Selecciona el resultado real de Aduana · ' + count + (count === 1 ? ' paquete' : ' paquetes')
-                    : (batchState.missingRouteMismatchConfirmation
+                ? (batchState.missingRouteMismatchConfirmation
                     ? 'Confirma recepción con ruta distinta · ' + count + (count === 1 ? ' paquete' : ' paquetes')
                     : (batchState.missingPhysicalReceipt
                         ? (action.value === 'CUSTOMS_RETURN' ? 'Confirma devolución física de Aduana · ' : 'Confirma llegada física · ') + count + (count === 1 ? ' paquete' : ' paquetes')
-                        : (batchLabels[action.value] || 'Registrar movimiento') + ' · ' + count + (count === 1 ? ' paquete' : ' paquetes'))))
+                        : (batchLabels[action.value] || 'Registrar movimiento') + ' · ' + count + (count === 1 ? ' paquete' : ' paquetes')))
                 : 'Selecciona paquetes compatibles';
         }
     }
@@ -911,6 +927,7 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     function choiceChanged(event) {
         if ((fixedWorkflow === 'EMG' || smartReception) && event.target.checked) {
+            if (smartReception) action.value = receptionActionForRow(event.target.closest('.ips-tray-item'));
             rows.forEach(row => {
                 const checkbox = row.querySelector('.ips-choice');
                 if (checkbox !== event.target) checkbox.checked = false;
@@ -947,8 +964,7 @@ document.addEventListener('DOMContentLoaded', () => {
             + '<div class="ips-route-fields mt-2" hidden><label class="ips-field-label">Siguiente oficina de la ruta</label><select class="form-control form-control-sm ips-next-office" required><option value="">Seleccionar oficina</option></select></div>'
             + '<div class="ips-sack-fields mt-2" hidden><label class="ips-field-label">Saca nacional abierta</label><select class="form-control form-control-sm ips-domestic-receptacle" required><option value="">Seleccionar saca</option></select></div>'
             + '<div class="ips-exchange-receptacle-fields mt-2" hidden><label class="ips-field-label">Envase internacional recibido y abierto</label><select class="form-control form-control-sm ips-exchange-receptacle" required><option value="">Seleccionar envase</option></select></div>'
-            + '<div class="ips-condition-fields mt-2" hidden><label class="ips-field-label">Condicion fisica del paquete</label><select class="form-control form-control-sm ips-package-condition"><option value="">Revisar y seleccionar</option></select></div>'
-            + (smartReception ? '<div class="ips-customs-release-fields mt-2" hidden><label class="ips-field-label">Resultado de Aduana</label><select class="form-control form-control-sm ips-customs-release-status" required><option value="">Selecciona el resultado real de Aduana</option></select></div>' : '');
+            + '<div class="ips-condition-fields mt-2" hidden><label class="ips-field-label">Condicion fisica del paquete</label><select class="form-control form-control-sm ips-package-condition"><option value="">Revisar y seleccionar</option></select></div>';
         if (courierOnly) article.querySelector('.ips-delivery-fields').outerHTML = deliveryModeField;
         const upuZone = article.querySelector('.ips-upu-zone');
         if (upuZone) upuZone.value = packageData.address ?? '';
@@ -968,15 +984,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const reasonCatalog = @json($catalog['non_delivery_reasons'] ?? []);
         const measureCatalog = @json($catalog['non_delivery_measures'] ?? []);
         const itemConditionCatalog = @json($catalog['item_conditions'] ?? []);
-        const customsReleaseStatuses = @json($catalog['customs_release_statuses'] ?? []);
         const appendOptions = (select, items, idKey, labelKey) => items.forEach(item => {
             const option = document.createElement('option'); option.value = item[idKey]; option.textContent = item[labelKey]; select.appendChild(option);
         });
         appendOptions(article.querySelector('.ips-nondelivery-reason'), reasonCatalog, 'NON_DELIVERY_REASON_CD', 'NON_DELIVERY_REASON_NM');
         appendOptions(article.querySelector('.ips-nondelivery-measure'), measureCatalog, 'NON_DELIVERY_MEASURE_CD', 'NON_DELIVERY_MEASURE_NM');
         appendOptions(article.querySelector('.ips-package-condition'), itemConditionCatalog, 'ITEM_CONDITION_CD', 'ITEM_CONDITION_NM');
-        const releaseStatusSelect = article.querySelector('.ips-customs-release-status');
-        if (releaseStatusSelect) appendOptions(releaseStatusSelect, customsReleaseStatuses, 'CUSTOMS_RELEASE_STATUS_CD', 'CUSTOMS_RELEASE_STATUS_NM');
         (packageData.next_offices || []).forEach(office => {
             const option = document.createElement('option');
             option.value = office.OWN_OFFICE_CD;
@@ -1008,12 +1021,6 @@ document.addEventListener('DOMContentLoaded', () => {
                 message.textContent = 'En bandeja para otro lote: su destino o saca no coincide.';
                 message.hidden = false;
             }
-        }
-        if (smartReception) {
-            rows.forEach(row => { row.querySelector('.ips-choice').checked = false; });
-            const allowed = (packageData.allowed_actions || []);
-            action.value = ['CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG'].find(code => allowed.includes(code)) || '';
-            article.querySelector('.ips-choice').checked = Boolean(action.value);
         }
         update();
         if (fixedWorkflow === 'EMG' || smartReception) receiptSearchQueue.request(data.code);
@@ -1082,10 +1089,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const selected = rows.filter(row => row.querySelector('.ips-choice').checked);
         openOperationConfirmation(fixedWorkflow === 'EMG' ? selected.slice(0, 1) : selected);
     });
-    function openOperationConfirmation(selected) {
-        if (running || dialog.open || !selected.length) return;
-        if (fixedWorkflow === 'EMG' && !smartReception) {
-            action.value = 'EMG';
+    function openOperationConfirmation(selected, continuing = false) {
+        if (running || (dialog.open && !continuing) || !selected.length) return;
+        if (fixedWorkflow === 'EMG') {
+            action.value = smartReception ? receptionActionForRow(selected[0]) : 'EMG';
+            if (!action.value) return;
             rows.forEach(row => { row.querySelector('.ips-choice').checked = selected.includes(row); });
             update();
         }
@@ -1103,7 +1111,6 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         for (const row of selected) {
             if (action.value === 'EMR' && !row.querySelector('.ips-package-condition').value) { row.querySelector('.ips-package-condition').reportValidity(); return; }
-            if (action.value === 'CUSTOMS_INFO' && !row.querySelector('.ips-customs-release-status')?.value) { row.querySelector('.ips-customs-release-status')?.reportValidity(); return; }
         }
         if (deliveryAgentSelect && action.value === 'HANDOVER_AGENT' && !deliveryAgentSelect.value) {
             deliveryAgentSelect?.reportValidity();
@@ -1116,12 +1123,50 @@ document.addEventListener('DOMContentLoaded', () => {
         const targetDescription = batchTarget && !batchTargetFields.hidden
             ? ' Destino común: ' + batchTarget.options[batchTarget.selectedIndex]?.textContent.trim() + '.'
             : '';
-        dialog.dataset.operation = action.value === 'EMI' ? 'delivery' : (action.value === 'EMG' ? 'receipt' : '');
+        const customsResult = smartReception && action.value === 'CUSTOMS_INFO';
+        const customsReturn = smartReception && action.value === 'CUSTOMS_RETURN';
+        dialog.dataset.operation = action.value === 'EMI' ? 'delivery' : (action.value === 'EMG' || customsResult || customsReturn ? 'receipt' : '');
         window.IpsReceiptConfirmation.reset(dialog);
-        if (action.value === 'EMG') window.IpsReceiptConfirmation.prepare(dialog, selected,
-            workspaceRoot?.dataset.upuDestination || '', workspaceRoot?.dataset.receiptPreferredOffice || '');
-        document.getElementById('ips-confirm-title').textContent = action.value === 'EMI' ? 'Confirmar entrega al destinatario' : (action.value === 'EMG' ? 'Confirmar recepción de paquetes' : 'Confirmar movimiento');
-        document.getElementById('ips-confirm-submit').textContent = action.value === 'EMI' ? 'Sí, registrar entrega' : (action.value === 'EMG' ? 'Sí, recibir y registrar UPU' : 'Confirmar y registrar');
+        confirmSubmit.disabled = false;
+        confirmSubmit.hidden = false;
+        if (!continuing) {
+            customsConfirmation = customsResult || customsReturn;
+            confirmFeedback.hidden = true;
+        }
+        if (customsConfirmFields) {
+            customsConfirmFields.hidden = customsConfirmFields.disabled = !customsResult && !customsReturn;
+            if (customsResult || customsReturn) {
+                const row = selected[0];
+                document.getElementById('ips-confirm-customs-office').textContent = row.querySelector('.ips-item-office')?.textContent.trim()
+                    || @json($link?->ips_office_name) || 'Oficina asignada en IPS';
+                customsConfirmPhysical.checked = false;
+                document.getElementById('ips-confirm-customs-physical-label').textContent = customsResult
+                    ? 'Confirmo que el envío llegó físicamente a esta oficina.'
+                    : 'Confirmo que Aduana devolvió físicamente el envío a esta oficina.';
+                document.getElementById('ips-confirm-customs-result').hidden = !customsResult;
+                const originalRelease = ['processing', 'uncertain'].includes(row.dataset.status)
+                    ? (row.dataset.originalCustomsRelease || row.querySelector('.ips-original-customs-release')?.value || '') : '';
+                customsConfirmRelease.querySelector('[data-original-release]')?.remove();
+                if (originalRelease && ![...customsConfirmRelease.options].some(option => option.value === originalRelease)) {
+                    const option = new Option(originalRelease, originalRelease);
+                    option.dataset.originalRelease = '1';
+                    customsConfirmRelease.add(option);
+                }
+                customsConfirmRelease.value = originalRelease;
+                const missingCatalog = customsResult && customsConfirmRelease.options.length === 1;
+                customsConfirmRelease.disabled = !customsResult || Boolean(originalRelease) || missingCatalog;
+                document.getElementById('ips-confirm-customs-unavailable').hidden = !missingCatalog;
+                confirmSubmit.disabled = missingCatalog;
+            }
+        }
+        if (action.value === 'EMG' || customsResult || customsReturn) {
+            window.IpsReceiptConfirmation.prepare(dialog, selected, workspaceRoot?.dataset.upuDestination || '',
+                workspaceRoot?.dataset.receiptPreferredOffice || '', action.value === 'EMG');
+        }
+        const confirmationTitles = {EMI: 'Confirmar entrega al destinatario', EMG: 'Confirmar recepción de paquetes', CUSTOMS_INFO: 'Registrar resultado de Aduana', CUSTOMS_RETURN: 'Confirmar devolución física de Aduana'};
+        const confirmationLabels = {EMI: 'Sí, registrar entrega', EMG: 'Sí, recibir y registrar UPU', CUSTOMS_INFO: 'Registrar resultado (34)', CUSTOMS_RETURN: 'Registrar devolución (38)'};
+        document.getElementById('ips-confirm-title').textContent = confirmationTitles[action.value] || 'Confirmar movimiento';
+        confirmSubmit.textContent = confirmationLabels[action.value] || 'Confirmar y registrar';
         document.getElementById('ips-confirm-description').textContent = (action.value === 'CUSTOMS_INFO'
                 ? 'IPS registrará el resultado de Aduana seleccionado para este paquete. La decisión debe coincidir con la revisión física.'
                 : (action.value === 'CUSTOMS_RETURN' && smartReception
@@ -1147,13 +1192,14 @@ document.addEventListener('DOMContentLoaded', () => {
             confirmationRows = [...selected];
             confirmationAction = action.value;
             dialog.returnValue = '';
-            dialog.showModal();
+            if (!dialog.open) dialog.showModal();
         }
     }
-    async function executeBatch(selected, chosenAction, receiptConfirmation = null) {
+    async function executeBatch(selected, chosenAction, confirmation = null, inline = false) {
         if (running) return;
         running = true; action.disabled = true; update();
         let successes = 0;
+        let lastResult;
         for (let i = 0; i < selected.length; i++) {
             const row = selected[i];
             progress.textContent = chosenAction === 'EMG'
@@ -1162,25 +1208,28 @@ document.addEventListener('DOMContentLoaded', () => {
             try {
                 const operation = {codigo:row.dataset.code,action:chosenAction,confirmed:true,signatory:row.querySelector('.ips-signatory').value || null};
                 if (chosenAction === 'EMR') operation.physical_receipt_confirmed = batchPhysicalConfirm?.checked || false;
-                if (chosenAction === 'CUSTOMS_INFO') operation.physical_receipt_confirmed = batchPhysicalConfirm?.checked || false;
+                if (chosenAction === 'CUSTOMS_INFO') {
+                    operation.physical_receipt_confirmed = confirmation.physical;
+                    operation.customs_release_status_cd = confirmation.releaseStatus;
+                    row.dataset.originalCustomsRelease = confirmation.releaseStatus;
+                }
+                const upuReceipt = confirmation?.upu[row.dataset.code];
+                if (upuReceipt) operation.upu_receipt = upuReceipt;
                 if (chosenAction === 'CUSTOMS_RETURN') {
-                    operation.physical_receipt_confirmed = batchPhysicalConfirm?.checked || false;
+                    operation.physical_receipt_confirmed = smartReception ? confirmation.physical : batchPhysicalConfirm?.checked || false;
                     operation.receptacle_pid = smartReception ? (row.dataset.receptaclePid || '') : (workspaceRoot?.dataset.preferredReceptacle || '');
                 }
-                if (chosenAction === 'CUSTOMS_INFO') operation.customs_release_status_cd = row.querySelector('.ips-customs-release-status')?.value || '';
-                if (chosenAction === 'EMG') operation.physical_receipt_confirmed = receiptConfirmation?.physical ?? batchPhysicalConfirm?.checked ?? false;
+                if (chosenAction === 'EMG') operation.physical_receipt_confirmed = confirmation?.physical ?? false;
                 const upuZone = row.querySelector('.ips-upu-zone');
                 if (chosenAction === 'EMG' && upuZone) {
                     operation.zona = upuZone.value;
                     upuZone.disabled = true;
                 }
                 if (chosenAction === 'EMG') {
-                    const upuReceipt = receiptConfirmation?.upu[row.dataset.code];
-                    if (upuReceipt) operation.upu_receipt = upuReceipt;
-                    const receiptOffice = receiptConfirmation?.offices[row.dataset.code];
+                    const receiptOffice = confirmation?.offices[row.dataset.code];
                     if (receiptOffice) operation.receipt_office_cd = receiptOffice;
                     if (row.dataset.destinationMissingReceipt === '1') operation.unregistered_destination_receipt_confirmed = true;
-                    else if (row.dataset.routeMismatch === '1' || receiptOffice || window.IpsReceiptConfirmation.officeOptions(row).length) operation.route_mismatch_confirmed = receiptConfirmation?.routeMismatch ?? false;
+                    else if (row.dataset.routeMismatch === '1' || receiptOffice || window.IpsReceiptConfirmation.officeOptions(row).length) operation.route_mismatch_confirmed = confirmation?.routeMismatch ?? false;
                 }
                 if (chosenAction === 'EMI') operation.delivery_mode = row.querySelector('.ips-delivery-mode').value;
                 if (chosenAction === 'EDN') operation.next_office_cd = row.querySelector('.ips-next-office').value;
@@ -1204,6 +1253,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const result = await response.json();
                 const validationOnly = response.status === 422;
                 const editableRejection = ['needs_reason','needs_physical_confirmation'].includes(result.status) || validationOnly;
+                lastResult = result;
                 if (editableRejection && upuZone) upuZone.disabled = false;
                 row.dataset.status = editableRejection ? 'ready' : (result.status || 'rejected');
                 row.dataset.payloadAction = editableRejection ? '' : chosenAction;
@@ -1211,21 +1261,32 @@ document.addEventListener('DOMContentLoaded', () => {
                 row.querySelector('.ips-item-message').hidden = false;
                 if (!editableRejection) row.querySelectorAll('input:not(.ips-choice), select, textarea').forEach(field => field.disabled = true);
                 if (result.status === 'succeeded') successes++;
+                const nextPackage = result.reception_next?.package;
+                if (result.status === 'succeeded' && nextPackage) {
+                    row.dataset.status = 'ready';
+                    row.dataset.payloadAction = '';
+                    row.dataset.event = String(nextPackage.operational_event_cd ?? nextPackage.event_cd ?? '');
+                    row.dataset.actions = nextPackage.allowed_actions.join(',');
+                    row.dataset.receptaclePid = result.reception_next.receptacle_pid || '';
+                    row.querySelector('.ips-item-stage').textContent = 'Etapa actual · ' + (nextPackage.stage?.label || 'Paquete IPS');
+                    if (upuZone) upuZone.disabled = false;
+                }
                 if (result.status === 'succeeded' && result.selection_removed) {
                     rows = rows.filter(candidate => candidate !== row);
                     row.remove();
                     if (trayCount) trayCount.textContent = rows.length + '/50 en bandeja';
-                    window.dispatchEvent(new CustomEvent('ips:selection-removed', {detail: {...result, received: true}}));
+                    window.dispatchEvent(new CustomEvent('ips:selection-removed', {detail: {...result, received: chosenAction === 'EMG'}}));
                 }
             } catch(e) {
                 row.dataset.status = 'uncertain'; row.dataset.payloadAction = chosenAction;
                 row.querySelector('.ips-item-message').hidden = false;
                 row.querySelector('.ips-item-message').textContent = 'Sin confirmación. Actualiza y reintenta la misma acción.';
+                lastResult = {status: 'uncertain', message: row.querySelector('.ips-item-message').textContent};
             }
             row.querySelector('.ips-choice').checked = false;
         }
         running = false; action.disabled = false;
-        if (chosenAction === 'EMG' && !rows.length && !document.querySelector('.ips-tray-items .ips-empty')) {
+        if ((chosenAction === 'EMG' || inline) && !rows.length && !document.querySelector('.ips-tray-items .ips-empty')) {
             const empty = document.createElement('div');
             empty.className = 'ips-empty';
             empty.innerHTML = '<i class="fas fa-inbox"></i><p>Tu bandeja está vacía.<br>Escanea los paquetes del siguiente lote.</p>';
@@ -1233,28 +1294,54 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (fixedWorkflow && !rows.some(row => row.querySelector('.ips-choice').checked)) selectNextWorkflowBatch();
         update();
-        progress.textContent = smartReception && chosenAction === 'CUSTOMS_INFO'
-            ? (successes === selected.length
-                ? 'Resultado aduanero registrado en IPS. Escanea de nuevo el envío para verificar el siguiente paso.'
-                : successes + ' de ' + selected.length + ' resultados aduaneros registrados. Revisa el resultado del paquete antes de continuar.')
-            : (smartReception && chosenAction === 'CUSTOMS_RETURN'
-                ? (successes === selected.length
-                    ? 'Devolución física registrada en IPS. Escanea de nuevo el envío para registrar su recepción (32).'
-                    : successes + ' de ' + selected.length + ' devoluciones físicas registradas. Revisa el resultado del paquete antes de continuar.')
-                : (chosenAction === 'EMG'
-                    ? successes + ' recepciones registradas en IPS de ' + selected.length + '. Revisa el resultado de cada paquete.'
-                    : (chosenAction === 'EMI'
-                        ? successes + ' entregas registradas de ' + selected.length + '. Revisa el resultado de cada paquete.'
-                        : successes + ' confirmados de ' + selected.length + '. Revisa el resultado de cada paquete.')));
+        const summaryLabels = {EMG: 'recepciones registradas en IPS', EMI: 'entregas registradas'};
+        progress.textContent = inline ? (lastResult?.message || 'Revisa el resultado del movimiento.')
+            : successes + ' ' + (summaryLabels[chosenAction] || 'confirmados') + ' de ' + selected.length + '. Revisa el resultado de cada paquete.';
         document.getElementById('ips-refresh').hidden = false;
-        receiptSummaryOpen.hidden = !['EMG', 'EMI'].includes(chosenAction);
-        if (['EMG', 'EMI'].includes(chosenAction)) showReceiptSummary(selected, chosenAction);
+        receiptSummaryOpen.hidden = inline || !['EMG', 'EMI'].includes(chosenAction);
+        if (!inline && ['EMG', 'EMI'].includes(chosenAction)) showReceiptSummary(selected, chosenAction);
+        return lastResult;
+    }
+    if (smartReception) {
+        const receiptFields = dialog.querySelector('#ips-receipt-confirm-fields');
+        dialog.addEventListener('cancel', event => { if (running) event.preventDefault(); });
+        dialog.querySelector('form').addEventListener('submit', async event => {
+            if (running) { event.preventDefault(); return; }
+            if (!customsConfirmation || event.submitter !== confirmSubmit) return;
+            event.preventDefault();
+            const selected = confirmationRows, chosenAction = confirmationAction;
+            const confirmation = window.IpsReceiptConfirmation.read(dialog);
+            if (chosenAction !== 'EMG') {
+                confirmation.physical = customsConfirmPhysical.checked;
+                confirmation.releaseStatus = customsConfirmRelease.value;
+            }
+            confirmSubmit.disabled = receiptFields.disabled = customsConfirmFields.disabled = true;
+            confirmFeedback.hidden = false;
+            confirmFeedback.className = 'alert alert-info py-2';
+            confirmFeedback.textContent = 'Registrando el paso en IPS…';
+            const result = await executeBatch(selected, chosenAction, confirmation, true);
+            const succeeded = result?.status === 'succeeded';
+            confirmFeedback.className = 'alert py-2 ' + (succeeded ? 'alert-success' : 'alert-warning');
+            confirmFeedback.textContent = [result?.message, result?.reception_next?.message].filter(Boolean).join(' ')
+                || 'Revisa el resultado del movimiento.';
+            if (selected[0].isConnected && receptionActionForRow(selected[0])) {
+                openOperationConfirmation(selected, true);
+            } else {
+                confirmSubmit.hidden = true;
+                if (succeeded && chosenAction === 'EMG') {
+                    document.getElementById('ips-confirm-title').textContent = 'Recepción completada';
+                    document.getElementById('ips-confirm-description').textContent = 'El paquete está disponible en Almacén internacional → Por entregar.';
+                }
+            }
+            document.getElementById('ips-confirm-title').focus();
+            dialog.scrollTop = 0;
+        });
     }
     dialog.addEventListener('close', () => {
         const selected = confirmationRows, chosenAction = confirmationAction;
         confirmationRows = [];
         confirmationAction = '';
-        if (dialog.returnValue !== 'confirm') {
+        if (customsConfirmation || dialog.returnValue !== 'confirm') {
             receiptSearchQueue.complete();
             return;
         }

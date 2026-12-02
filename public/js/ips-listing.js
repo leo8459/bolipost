@@ -163,7 +163,9 @@
             window.dispatchEvent(new CustomEvent('ips:selection-added', {detail: {...result, scanned}}));
             if (scanQueue.length) processScanQueue();
             status.hidden = false;
-            status.textContent = fixedWorkflow === 'EMG'
+            status.textContent = workspace?.dataset.smartReception === '1'
+                ? 'Revisa en el modal el paso habilitado por IPS para este paquete.'
+                : fixedWorkflow === 'EMG'
                 ? 'Revisa los datos UPU y confirma la llegada f\u00edsica en el modal de recepci\u00f3n.'
                 : result.route_mismatch_receipt
                 ? 'Paquete con ruta a otra oficina agregado para revisar la recepción física. Confirma la diferencia de ruta en la bandeja antes de procesar.'
@@ -246,7 +248,7 @@
                 window.dispatchEvent(new CustomEvent('ips:selection-added', {detail: {...result, scanned: true}}));
                 status.hidden = false;
                 status.textContent = workspace?.dataset.smartReception === '1'
-                    ? 'IPS determinó el siguiente paso. Confirma la llegada física y el resultado real de Aduana cuando corresponda.'
+                    ? 'Revisa en el modal el paso habilitado por IPS para este paquete.'
                     : fixedWorkflow === 'EMG'
                     ? 'Revisa los datos UPU y confirma la llegada f\u00edsica en el modal de recepci\u00f3n.'
                     : result.package?.needs_receipt_office

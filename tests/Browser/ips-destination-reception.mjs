@@ -1,0 +1,141 @@
+// Run from the repository root with node tests/Browser/ips-destination-reception.mjs.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import puppeteer from 'puppeteer';
+
+const html = execFileSync('php', ['tests/Browser/fixtures/ips-destination-reception.php'], {encoding: 'utf8'});
+const executablePath = [
+    process.env.PUPPETEER_EXECUTABLE_PATH,
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+].find(candidate => candidate && existsSync(candidate));
+const origin = 'http://bolipost.test';
+const route = '/internacional/recepcion-oficina';
+const customsCode = 'EX000000001NL';
+const blockedCode = 'EX000000002NL';
+const normalCode = 'RX000000003NL';
+const actions = {[customsCode]: 'CUSTOMS_INFO', [blockedCode]: 'CUSTOMS_INFO', [normalCode]: 'EMG'};
+const receptacle = '0c1f439a-c4be-4a45-9d19-d3c540ae116a';
+const browser = await puppeteer.launch({headless: true, ...(executablePath ? {executablePath} : {})});
+
+try {
+    const page = await browser.newPage();
+    const errors = [];
+    const writes = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.setRequestInterception(true);
+    page.on('request', request => {
+        const pathname = new URL(request.url()).pathname;
+        if (pathname === route) return request.respond({contentType: 'text/html; charset=utf-8', body: html});
+        if (/^\/js\/ips-(listing|receipt-confirmation)\.js$/.test(pathname)) {
+            return request.respond({contentType: 'text/javascript; charset=utf-8', body: readFileSync('public' + pathname)});
+        }
+        if (pathname === route + '/seleccionados') {
+            const code = Object.keys(actions).find(code => request.postData()?.includes(code));
+            const data = {
+                code, count: 1, remove_url: origin + route + '/seleccionados/' + code,
+                receptacle_pid: receptacle,
+                package: {allowed_actions: [actions[code]], workbench_office_name: 'LA PAZ EMS', workbench_office_cd: 2, recipient: 'Prueba', weight_kg: 0.21},
+            };
+            return request.respond({contentType: 'application/json', body: JSON.stringify(data)});
+        }
+        if (pathname === route + '/operar') {
+            const payload = JSON.parse(request.postData());
+            writes.push(payload);
+            const result = {status: 'succeeded', selection_removed: true, code: payload.codigo, count: 0, message: 'Simulado'};
+            if (payload.codigo === blockedCode) {
+                result.reception_next = {message: 'El resultado aduanero no habilita la devolución local.'};
+            } else if (payload.action !== 'EMG') {
+                const action = payload.action === 'CUSTOMS_INFO' ? 'CUSTOMS_RETURN' : 'EMG';
+                result.selection_removed = false;
+                result.reception_next = {package: {allowed_actions: [action]}, receptacle_pid: action === 'CUSTOMS_RETURN' ? receptacle : null};
+            }
+            return request.respond({contentType: 'application/json', body: JSON.stringify(result)});
+        }
+        return request.respond({status: 204});
+    });
+    await page.goto(origin + route, {waitUntil: 'load'});
+
+    async function scan(code) {
+        await page.$eval('#ips-code', (input, code) => {
+            input.value = code;
+            input.form.requestSubmit();
+        }, code);
+    }
+
+    async function checkModal(code, title) {
+        await page.waitForFunction((code, title) => document.querySelector('#ips-confirm').open
+            && document.querySelector('#ips-confirm-codes').textContent === code
+            && document.querySelector('#ips-confirm-title').textContent === title, {timeout: 5000}, code, title).catch(async error => {
+            const state = await page.evaluate(() => ({
+                open: document.querySelector('#ips-confirm').open,
+                code: document.querySelector('#ips-confirm-codes').textContent,
+                status: document.querySelector('#ips-listing-status').textContent,
+                tray: Array.from(document.querySelectorAll('.ips-tray-item'), row => row.dataset.code),
+            }));
+            throw new Error(`Expected the modal for ${code}. ${JSON.stringify({state, errors})}`, {cause: error});
+        });
+    }
+
+    const submit = selector => page.$eval(selector, button => button.click());
+    const zoneField = '[data-upu-field="zona"]';
+    const zone = 'Zona Central, calle 1';
+
+    await scan(customsCode);
+    await checkModal(customsCode, 'Registrar resultado de Aduana');
+    assert.equal(await page.$eval('#ips-confirm-customs-office', node => node.textContent), 'LA PAZ EMS');
+    assert.equal(await page.$eval('#ips-confirm-customs-release', node => node.value), '');
+    assert.equal(await page.$eval('[data-upu-read-only="codigo"]', node => node.value), customsCode);
+    await page.$eval(zoneField, (field, zone) => { field.value = zone; }, zone);
+    await submit('#ips-confirm-submit');
+    assert.equal(await page.$eval('#ips-confirm', dialog => dialog.open), true);
+    await page.select('#ips-confirm-customs-release', 'R');
+    await submit('#ips-confirm-submit');
+    assert.equal(await page.$eval('#ips-confirm', dialog => dialog.open), true);
+    assert.equal(writes.length, 0);
+
+    await page.$eval('#ips-confirm', dialog => {
+        dialog.addEventListener('close', () => { dialog.dataset.closed = '1'; });
+    });
+    await scan(normalCode);
+    await scan(blockedCode);
+    await submit('#ips-confirm-customs-physical');
+    await submit('#ips-confirm-submit');
+    await checkModal(customsCode, 'Confirmar devolución física de Aduana');
+    assert.equal(await page.$eval(zoneField, node => node.value), zone);
+    assert.equal(await page.$eval('#ips-confirm-customs-release', node => node.disabled), true);
+    assert.equal(await page.$eval('#ips-confirm-customs-physical', node => node.checked), false);
+    assert.equal(writes.length, 1);
+    await submit('#ips-confirm-customs-physical');
+    await submit('#ips-confirm-submit');
+    await checkModal(customsCode, 'Confirmar recepción de paquetes');
+    assert.equal(await page.$eval('#ips-receipt-confirm-fields', node => node.disabled), false);
+    assert.equal(await page.$eval('#ips-customs-confirm-fields', node => node.disabled), true);
+    assert.equal(await page.$eval(zoneField, node => node.value), zone);
+    assert.equal(await page.$eval('#ips-confirm-physical-receipt', node => node.checked), false);
+    assert.equal(writes.length, 2);
+    await submit('#ips-confirm-physical-receipt');
+    await submit('#ips-confirm-submit');
+    await checkModal(customsCode, 'Recepción completada');
+    assert.equal(await page.$eval('#ips-confirm', dialog => dialog.dataset.closed), undefined);
+    await submit('#ips-confirm button[value="cancel"]');
+    await checkModal(normalCode, 'Confirmar recepción de paquetes');
+    await submit('#ips-confirm button[value="cancel"]');
+    await checkModal(blockedCode, 'Registrar resultado de Aduana');
+    await page.select('#ips-confirm-customs-release', 'R');
+    await submit('#ips-confirm-customs-physical');
+    await submit('#ips-confirm-submit');
+    await page.waitForFunction(() => document.querySelector('#ips-confirm').open && document.querySelector('#ips-confirm-submit').hidden);
+    assert.match(await page.$eval('#ips-confirm-feedback', node => node.textContent), /no habilita la devolución/);
+    assert.deepEqual(writes.map(payload => [payload.codigo, payload.action, payload.physical_receipt_confirmed, payload.receptacle_pid, payload.upu_receipt?.zona]), [
+        [customsCode, 'CUSTOMS_INFO', true, undefined, zone],
+        [customsCode, 'CUSTOMS_RETURN', true, receptacle, zone],
+        [customsCode, 'EMG', true, undefined, zone],
+        [blockedCode, 'CUSTOMS_INFO', true, undefined, null],
+    ]);
+    assert.deepEqual(errors, []);
+    console.log('Verified customs, return and normal reception dialogs in Chrome.');
+} finally {
+    await browser.close();
+}

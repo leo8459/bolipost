@@ -31,6 +31,61 @@ class IpsReceptionAuthorizationTest extends TestCase
         return [['succeeded'], ['processing'], ['uncertain'], ['rejected']];
     }
 
+    public function test_destination_customs_steps_keep_the_selection_and_save_upu_at_final_receipt(): void
+    {
+        $request = $this->operationRequest(18, 'CUSTOMS_INFO');
+        $key = 'ips_international_emg_workbench.7001_office_18';
+        $receptacle = '0c1f439a-c4be-4a45-9d19-d3c540ae116a';
+        $observed = array_replace($this->package('CUSTOMS_INFO'), [
+            'event_cd' => 1251, 'state_cd' => 1, 'office_cd' => 6, 'next_office_cd' => 18,
+        ]);
+        $released = array_replace($this->package('CUSTOMS_RETURN'), [
+            'event_cd' => 34, 'state_cd' => 1, 'destination_customs_route' => true,
+            'customs_release_status_cd' => 'IA9', 'receptacle_pid' => $receptacle,
+        ]);
+        $returned = array_replace($this->package('EMG'), ['event_cd' => 38]);
+        $request->session()->put($key, [
+            'PACKAGE01' => ['package' => $observed, 'office_cd' => 18, 'status' => 'ready', 'payload' => null],
+        ]);
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('user')->once()->with(73)->andReturn($this->snapshot());
+        $ips->shouldReceive('package')->with('PACKAGE01', 18)->times(5)->andReturn(
+            ['package' => $observed], ['package' => $released], ['package' => $released],
+            ['package' => $returned], ['package' => $returned],
+        );
+        foreach (['CUSTOMS_INFO' => 1251, 'CUSTOMS_RETURN' => 34, 'EMG' => 38] as $action => $event) {
+            $ips->shouldReceive('event')->once()->ordered()->with('PACKAGE01', Mockery::on(fn ($payload) =>
+                $payload['event'] === $action && $payload['expected_event_cd'] === $event
+                && $payload['physical_receipt_confirmed'] === true && ! array_key_exists('upu_receipt', $payload)
+                && ($action !== 'CUSTOMS_RETURN' || $payload['receptacle_pid'] === $receptacle)
+            ))->andReturn(['status' => 'succeeded']);
+        }
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $tracking->shouldReceive('forget')->with('PACKAGE01')->times(3);
+        $controller = app(PaquetesIpsController::class);
+        $draft = ['zona' => 'Zona corregida', 'destinatario' => null, 'peso' => null];
+        $request->merge(['customs_release_status_cd' => 'IA9', 'upu_receipt' => $draft]);
+
+        $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+        $this->assertSame(['CUSTOMS_RETURN'], $result['reception_next']['package']['allowed_actions']);
+        $this->assertSame($receptacle, $result['reception_next']['receptacle_pid']);
+        $this->assertFalse($result['selection_removed']);
+        $this->assertSame($draft, $request->session()->get($key)['PACKAGE01']['upu_draft']);
+        $this->assertDatabaseCount('paquetes_upu', 0);
+        $this->assertSame($result, $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true));
+
+        $request->merge(['action' => 'CUSTOMS_RETURN', 'receptacle_pid' => $receptacle]);
+        $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+        $this->assertSame(['EMG'], $result['reception_next']['package']['allowed_actions']);
+        $this->assertSame($draft, $request->session()->get($key)['PACKAGE01']['upu_draft']);
+        $this->assertDatabaseCount('paquetes_upu', 0);
+
+        $request->merge(['action' => 'EMG', 'upu_receipt' => array_replace($draft, ['destinatario' => 'Operador', 'peso' => '1.275'])]);
+        $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+        $this->assertTrue($result['selection_removed']);
+        $this->assertDatabaseHas('paquetes_upu', ['codigo' => 'PACKAGE01', 'zona' => 'Zona corregida', 'destinatario' => 'Operador']);
+    }
+
     #[DataProvider('receptionResults')]
     public function test_destination_receipt_clears_only_confirmed_packages(string $status): void
     {

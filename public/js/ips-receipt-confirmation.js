@@ -21,7 +21,7 @@
         return data;
     }
 
-    function prepareUpu(container, rows, destination) {
+    function prepareUpu(container, rows, destination, finalReceipt) {
         container.replaceChildren();
         rows.forEach(row => {
             const data = upuData(row);
@@ -53,7 +53,7 @@
                 const input = document.createElement(definition.type === 'textarea' ? 'textarea' : 'input');
                 input.className = 'form-control mt-1';
                 input.value = String(definition.value ?? data[definition.key] ?? '');
-                input.required = Boolean(definition.required);
+                input.required = finalReceipt && Boolean(definition.required);
                 input.readOnly = Boolean(definition.readOnly);
                 if (definition.type === 'textarea') input.rows = 2;
                 else input.type = definition.type || 'text';
@@ -84,7 +84,7 @@
         return options.length ? String(options[0].office_cd) : '';
     }
 
-    function prepare(dialog, rows, destination = '', preferredOffice = '') {
+    function prepare(dialog, rows, destination = '', preferredOffice = '', finalReceipt = true) {
         const fields = dialog.querySelector('#ips-receipt-confirm-fields');
         const offices = dialog.querySelector('#ips-confirm-receipt-offices');
         const physical = dialog.querySelector('#ips-confirm-physical-receipt');
@@ -93,11 +93,15 @@
         fields.hidden = false;
         fields.disabled = false;
         physical.checked = false;
-        physical.required = true;
+        physical.required = finalReceipt;
+        physical.disabled = !finalReceipt;
+        const physicalLabel = dialog.querySelector('#ips-confirm-physical-label');
+        if (physicalLabel) physicalLabel.hidden = !finalReceipt;
         offices.replaceChildren();
-        prepareUpu(dialog.querySelector('#ips-confirm-upu-fields'), rows, destination);
+        prepareUpu(dialog.querySelector('#ips-confirm-upu-fields'), rows, destination, finalReceipt);
         let needsRouteConfirmation = false;
         rows.forEach(row => {
+            if (!finalReceipt) return;
             const options = officeOptions(row);
             const pending = ['processing', 'uncertain'].includes(row.dataset.status);
             const destinationMissing = row.dataset.destinationMissingReceipt === '1';
@@ -145,7 +149,7 @@
             const values = {};
             section.querySelectorAll('[data-upu-field]').forEach(input => {
                 const value = input.value.trim();
-                values[input.dataset.upuField] = value === '' && ['telefono', 'zona'].includes(input.dataset.upuField) ? null : value;
+                values[input.dataset.upuField] = value === '' && (!input.required || ['telefono', 'zona'].includes(input.dataset.upuField)) ? null : value;
             });
             upu[section.dataset.code] = values;
             if (section.upuSourceRow) {
