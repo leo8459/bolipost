@@ -81,6 +81,39 @@ class IpsCombinedOfficesTest extends TestCase
         ]);
     }
 
+    public function test_same_office_sack_opens_and_confirms_reception_at_its_declared_office(): void
+    {
+        $package = array_replace($this->selfRoutedLetter(), ['codigo' => 'UU007266073DE', 'receipt_office_cds' => [17]]);
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('package')->once()->with('UU007266073DE', 18)->andReturn(['package' => $package]);
+        $ips->shouldReceive('package')->twice()->with('UU007266073DE', 17)
+            ->andReturn(['package' => array_replace($package, ['allowed_actions' => ['EMG']])]);
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $controller = app(PaquetesIpsController::class);
+        $result = $controller->addInternationalSelection($this->request(['codigo' => 'UU007266073DE']), $ips, 'recepcion-oficina')->getData(true);
+
+        $this->assertTrue($result['package']['same_office_receipt']);
+        $this->assertSame(17, $result['package']['workbench_office_cd']);
+        $this->assertArrayNotHasKey('receipt_office_options', $result['package']);
+        $this->assertDatabaseCount('paquetes_upu', 0);
+
+        $request = $this->request(['codigo' => 'UU007266073DE', 'action' => 'EMG', 'confirmed' => '1']);
+        $response = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina');
+        $this->assertSame(422, $response->getStatusCode());
+
+        $ips->shouldReceive('user')->once()->with(73)->andReturn($this->snapshot());
+        $ips->shouldReceive('event')->once()->with('UU007266073DE', Mockery::on(fn ($payload) =>
+            $payload['office_cd'] === 17 && $payload['event'] === 'EMG' && $payload['expected_event_cd'] === 13
+            && $payload['physical_receipt_confirmed'] === true && ! isset($payload['route_mismatch_confirmed'])
+        ))->andReturn(['status' => 'succeeded']);
+        $tracking->shouldReceive('forget')->once()->with('UU007266073DE');
+        $request->merge(['physical_receipt_confirmed' => '1']);
+        $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+
+        $this->assertSame('succeeded', $result['status']);
+        $this->assertDatabaseHas('paquetes_upu', ['codigo' => 'UU007266073DE']);
+    }
+
     public function test_a_self_routed_letter_is_included_in_the_table_via_the_pending_sack_queue(): void
     {
         $request = $this->request();

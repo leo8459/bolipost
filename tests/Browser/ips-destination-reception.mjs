@@ -15,7 +15,8 @@ const route = '/internacional/recepcion-oficina';
 const customsCode = 'EX000000001NL';
 const blockedCode = 'EX000000002NL';
 const normalCode = 'RX000000003NL';
-const actions = {[customsCode]: 'CUSTOMS_INFO', [blockedCode]: 'CUSTOMS_INFO', [normalCode]: 'EMG'};
+const sameOfficeCode = 'UU007266073DE';
+const actions = {[customsCode]: 'CUSTOMS_INFO', [blockedCode]: 'CUSTOMS_INFO', [normalCode]: 'EMG', [sameOfficeCode]: 'EMG'};
 const receptacle = '0c1f439a-c4be-4a45-9d19-d3c540ae116a';
 const browser = await puppeteer.launch({headless: true, ...(executablePath ? {executablePath} : {})});
 
@@ -38,6 +39,9 @@ try {
                 receptacle_pid: receptacle,
                 package: {allowed_actions: [actions[code]], workbench_office_name: 'LA PAZ EMS', workbench_office_cd: 2, recipient: 'Prueba', weight_kg: 0.21},
             };
+            if (code === sameOfficeCode) {
+                Object.assign(data.package, {event_cd: 13, same_office_receipt: true, workbench_office_name: 'LA PAZ LC/AO', workbench_office_cd: 1});
+            }
             return request.respond({contentType: 'application/json', body: JSON.stringify(data)});
         }
         if (pathname === route + '/operar') {
@@ -128,14 +132,28 @@ try {
     await submit('#ips-confirm-submit');
     await page.waitForFunction(() => document.querySelector('#ips-confirm').open && document.querySelector('#ips-confirm-submit').hidden);
     assert.match(await page.$eval('#ips-confirm-feedback', node => node.textContent), /no habilita la devolución/);
+    await submit('#ips-confirm button[value="cancel"]');
+
+    await scan(sameOfficeCode);
+    await checkModal(sameOfficeCode, 'Confirmar recepción de paquetes');
+    assert.match(await page.$eval('#ips-confirm-description', node => node.textContent), /Traslado interno en LA PAZ LC\/AO/);
+    assert.equal(await page.$eval('#ips-confirm-physical-text', node => node.textContent), 'Confirmo que recibí físicamente el paquete en mi piso o área.');
+    assert.equal(await page.$('#ips-confirm-receipt-offices select'), null);
+    await submit('#ips-confirm-submit');
+    assert.equal(writes.length, 4);
+    await submit('#ips-confirm-physical-receipt');
+    await submit('#ips-confirm-submit');
+    await page.waitForSelector('#ips-receipt-summary[open]');
+    assert.equal(writes.at(-1).route_mismatch_confirmed, undefined);
     assert.deepEqual(writes.map(payload => [payload.codigo, payload.action, payload.physical_receipt_confirmed, payload.receptacle_pid, payload.upu_receipt?.zona]), [
         [customsCode, 'CUSTOMS_INFO', true, undefined, zone],
         [customsCode, 'CUSTOMS_RETURN', true, receptacle, zone],
         [customsCode, 'EMG', true, undefined, zone],
         [blockedCode, 'CUSTOMS_INFO', true, undefined, null],
+        [sameOfficeCode, 'EMG', true, undefined, null],
     ]);
     assert.deepEqual(errors, []);
-    console.log('Verified customs, return and normal reception dialogs in Chrome.');
+    console.log('Verified customs, return, normal and same-office reception dialogs in Chrome.');
 } finally {
     await browser.close();
 }

@@ -17,8 +17,7 @@ class IpsCombinedOfficeWorkbench
         $queues = [$filters];
         $events = (array) ($filters['event_cd'] ?? [13, 35, 38, 72]);
         if (($filters['status'] ?? '') === 'reception' && in_array(13, $events, false)) {
-            // The pending sack queue also includes legacy sacks addressed to the
-            // same office. The reception queue intentionally excludes those rows.
+            // The pending queue includes same-office sacks even on older SITRA versions.
             $queues = [];
             $otherEvents = array_values(array_diff($events, [13]));
             if ($otherEvents !== []) {

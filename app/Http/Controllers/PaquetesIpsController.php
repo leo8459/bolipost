@@ -402,6 +402,9 @@ class PaquetesIpsController extends Controller
         if ($this->isUnregisteredDestinationReceiptCandidate($package)) {
             return 'IPS no tiene una oficina de destino registrada. Escanea el paquete en la oficina donde llegó físicamente y selecciona esa oficina al confirmar la recepción.';
         }
+        if ($this->isSameOfficeSackReceipt($package, $officeCd)) {
+            return 'IPS todavía no habilita la recepción interna de esta saca en la oficina indicada.';
+        }
 
         return $this->receptionBlockReason($package, $officeCd);
     }
@@ -463,6 +466,28 @@ class PaquetesIpsController extends Controller
         }
 
         return [];
+    }
+
+    private function isSameOfficeSackReceipt(array $package, int $officeCd): bool
+    {
+        return $officeCd > 0
+            && (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0) === 13
+            && (int) ($package['state_cd'] ?? -1) === 6
+            && (int) ($package['operational_office_cd'] ?? $package['office_cd'] ?? 0) === $officeCd
+            && (int) ($package['next_office_cd'] ?? 0) === $officeCd
+            && ($package['destination_country'] ?? '') === 'BO'
+            && empty($package['terminal']);
+    }
+
+    private function withDestinationReceptionActions(array $package, int $officeCd): array
+    {
+        $package['allowed_actions'] = $this->destinationReceptionActions($package, $officeCd);
+        if (in_array('EMG', $package['allowed_actions'], true) && $this->isSameOfficeSackReceipt($package, $officeCd)) {
+            $package['same_office_receipt'] = true;
+            unset($package['receipt_office_options'], $package['receipt_office_note']);
+        }
+
+        return $package;
     }
 
     private function isRouteMismatchReceiptCandidate(array $package, int $officeCd): bool
@@ -757,7 +782,7 @@ class PaquetesIpsController extends Controller
                     if ($smartReception) {
                         $package = $this->prepareUnregisteredDestinationReceipt($package, $combinedOffices);
                         $receptionOffice = (int) ($package['workbench_office_cd'] ?? $link->ips_office_cd);
-                        $package['allowed_actions'] = $this->destinationReceptionActions($package, $receptionOffice);
+                        $package = $this->withDestinationReceptionActions($package, $receptionOffice);
                     }
                     if (array_intersect($workbenchActions ?? [], $package['allowed_actions'] ?? []) !== []) {
                         $items = collect([$package]);
@@ -852,7 +877,7 @@ class PaquetesIpsController extends Controller
             $receptionOffice = (int) ($link->ips_office_cd ?? 0);
             $items = $items->map(function ($package) use ($receptionOffice) {
                 $officeCd = (int) ($package['workbench_office_cd'] ?? $receptionOffice);
-                $package['allowed_actions'] = $this->destinationReceptionActions($package, $officeCd);
+                $package = $this->withDestinationReceptionActions($package, $officeCd);
                 if ($package['allowed_actions'] === []) {
                     $package['reception_block_reason'] = $this->destinationReceptionBlockReason($package, $officeCd);
                 }
@@ -1117,7 +1142,7 @@ class PaquetesIpsController extends Controller
             }
             $office = (int) $link->ips_office_cd;
             if ($smartReception) {
-                $package['allowed_actions'] = $this->destinationReceptionActions($package, $office);
+                $package = $this->withDestinationReceptionActions($package, $office);
             }
             $package = IpsDeliveryReceipt::restrict($package, $office);
             $needsReceiptOffice = $requiredAction === 'EMG' && ! $smartReception && ! empty($package['receipt_office_options']) && $receiptOffice === null;
@@ -1821,7 +1846,8 @@ class PaquetesIpsController extends Controller
             return ['message' => 'No se pudo consultar el siguiente paso en IPS. Puedes buscar el paquete de nuevo para continuar.'];
         }
 
-        $actions = $this->destinationReceptionActions($package, $office);
+        $package = $this->withDestinationReceptionActions($package, $office);
+        $actions = $package['allowed_actions'];
         if (in_array('CUSTOMS_INFO', $actions, true) || ($completedAction === 'CUSTOMS_RETURN' && in_array('CUSTOMS_RETURN', $actions, true))) {
             return ['message' => 'IPS todavía muestra el paso anterior. Vuelve a consultar el paquete cuando se actualice el historial.'];
         }
@@ -1835,8 +1861,6 @@ class PaquetesIpsController extends Controller
                 return ['message' => 'IPS no conserva la saca de origen necesaria para registrar la devolución aduanera.'];
             }
         }
-        $package['allowed_actions'] = $actions;
-
         return ['package' => $package, 'receptacle_pid' => $receptaclePid];
     }
 
