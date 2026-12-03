@@ -44,6 +44,7 @@
                 {key: 'zona', label: 'Zona / dirección', type: 'textarea', maxLength: 1000},
                 {key: 'peso', label: 'Peso (kg)', type: 'number', required: true},
             ];
+            if (finalReceipt) definitions.push({key: 'bandeja', label: 'Bandeja (opcional)', maxLength: 100});
             definitions.forEach(definition => {
                 const column = document.createElement('div');
                 column.className = definition.key === 'zona' ? 'col-12' : 'col-md-6';

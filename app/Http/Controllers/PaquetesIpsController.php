@@ -21,7 +21,6 @@ use Symfony\Component\HttpKernel\Exception\HttpException;
 
 class PaquetesIpsController extends Controller
 {
-    private const DESTINATION_CUSTOMS_RELEASE_STATUSES = ['IA0', 'IA1', 'IA9'];
 
     public const ACTIONS = [
         'EMR' => 'Registrar paquete de saca abierta',
@@ -393,10 +392,10 @@ class PaquetesIpsController extends Controller
         if ($event === 34 && $state === 1 && ! empty($package['destination_customs_route'])) {
             $status = strtoupper(trim((string) ($package['customs_release_status_cd'] ?? '')));
             if ($status === '') {
-                return 'El envío llegó desde Aduana, pero falta registrar su resultado aduanero en esta oficina.';
+                return 'IPS registra el paso aduanero (evento 34), pero aún no habilita la devolución física en esta oficina.';
             }
 
-            return 'El resultado aduanero '.$status.' no habilita la devolución local (evento 38) ni la recepción para entrega. Requiere la gestión que indica ese resultado.';
+            return 'IPS no habilita la devolución física (evento 38) en esta oficina para el resultado aduanero '.$status.'.';
         }
 
         if ($this->isUnregisteredDestinationReceiptCandidate($package)) {
@@ -457,7 +456,6 @@ class PaquetesIpsController extends Controller
             return ['CUSTOMS_INFO'];
         }
         if ($event === 34 && $state === 1 && ! empty($package['destination_customs_route'])
-            && in_array(strtoupper(trim((string) ($package['customs_release_status_cd'] ?? ''))), self::DESTINATION_CUSTOMS_RELEASE_STATUSES, true)
             && in_array('CUSTOMS_RETURN', $allowed, true)) {
             return ['CUSTOMS_RETURN'];
         }
@@ -636,6 +634,7 @@ class PaquetesIpsController extends Controller
         $filters = $request->validate([
             'q' => ['nullable', 'string', 'max:35', 'regex:/^[A-Za-z0-9-]+$/'],
             'recipient_address_q' => ['nullable', 'string', 'min:2', 'max:100'],
+            'bandeja' => ['nullable', 'string', 'max:100'],
             'stage' => ['nullable', 'in:all,reception,pending,returns,delivered,warehouse'],
             'page' => ['nullable', 'integer', 'min:1', 'max:100000'],
             'receptacle_pid' => ['nullable', 'uuid'],
@@ -668,7 +667,9 @@ class PaquetesIpsController extends Controller
         $stage = $warehousePage['stage'] ?? $internationalWorkflow['stage'] ?? $internationalPage['stage'] ?? ($filters['stage'] ?? 'all');
         $search = strtoupper(trim($filters['q'] ?? ''));
         $recipientSearch = trim((string) ($filters['recipient_address_q'] ?? ''));
-        abort_unless($recipientSearch === '' || ($section === 'almacen' && $warehouseView === 'por-entregar'), 404);
+        $bandejaSearch = trim((string) ($filters['bandeja'] ?? ''));
+        $pendingDelivery = $section === 'almacen' && $warehouseView === 'por-entregar';
+        abort_unless($pendingDelivery || ($recipientSearch === '' && $bandejaSearch === ''), 404);
         $page = (int) ($filters['page'] ?? 1);
         if ($section === 'recepcion-oficina' && $search !== '') {
             $page = 1;
@@ -701,13 +702,9 @@ class PaquetesIpsController extends Controller
         $isInternationalPage = $internationalPage !== null || $internationalWorkflow !== null;
         $courierOnly = $section === 'almacen' && $warehouseView === 'asignados-a-mi';
         $deliveryOnly = $section === 'almacen' && in_array($warehouseView, ['por-entregar', 'asignados-a-mi'], true);
-        $deliveryCodeSearch = $section === 'almacen'
-            && $warehouseView === 'por-entregar'
+        $deliveryCodeSearch = $pendingDelivery
             && preg_match('/^[A-Z]{2}\d/i', $recipientSearch) === 1;
-        $localRecipientSearch = $section === 'almacen'
-            && $warehouseView === 'por-entregar'
-            && $recipientSearch !== ''
-            && ! $deliveryCodeSearch;
+        $localPackageSearch = $pendingDelivery && ($bandejaSearch !== '' || ($recipientSearch !== '' && ! $deliveryCodeSearch));
         $smartReception = $section === 'recepcion-oficina';
         $workbenchActions = $workflowAction ? ($smartReception ? ['EMG', 'CUSTOMS_INFO', 'CUSTOMS_RETURN'] : [$workflowAction])
             : ($courierOnly ? ['EDG', 'EMH', 'EMI'] : ($deliveryOnly ? ['EMI'] : null));
@@ -817,24 +814,34 @@ class PaquetesIpsController extends Controller
                         }
                     }
                 }
-            } elseif ($localRecipientSearch) {
+            } elseif ($localPackageSearch) {
                 $destination = Str::upper(trim((string) $request->user()->ciudad));
                 if ($destination === '') {
                     $emptyMessage = 'Configura la ciudad de tu perfil para buscar los datos locales de paquetes.';
                 } else {
-                    $like = '%'.Str::lower(trim($recipientSearch)).'%';
                     $localQuery = PaqueteUpu::query()
-                        ->whereRaw('UPPER(TRIM(destino)) = ?', [$destination])
-                        ->where(fn ($query) => $query
+                        ->whereRaw('UPPER(TRIM(destino)) = ?', [$destination]);
+                    if ($deliveryCodeSearch) {
+                        $localQuery->where('codigo', Str::upper($recipientSearch));
+                    } elseif ($recipientSearch !== '') {
+                        $like = '%'.Str::lower($recipientSearch).'%';
+                        $localQuery->where(fn ($query) => $query
                             ->whereRaw('LOWER(COALESCE(destinatario, ?)) LIKE ?', ['', $like])
                             ->orWhereRaw('LOWER(COALESCE(zona, ?)) LIKE ?', ['', $like]));
+                    } elseif ($search !== '') {
+                        $localQuery->where('codigo', $search);
+                    }
+                    if ($bandejaSearch !== '') {
+                        $bandejaTerm = strtr(Str::lower($bandejaSearch), ['!' => '!!', '%' => '!%', '_' => '!_']);
+                        $localQuery->whereRaw("LOWER(bandeja) LIKE ? ESCAPE '!'", ['%'.$bandejaTerm.'%']);
+                    }
                     $total = (clone $localQuery)->count();
                     $items = $localQuery
                         ->orderBy('destinatario')
                         ->orderBy('codigo')
                         ->offset(($page - 1) * 25)
                         ->limit(25)
-                        ->get(['codigo', 'destinatario', 'telefono', 'destino', 'zona', 'peso'])
+                        ->get(['codigo', 'destinatario', 'telefono', 'destino', 'zona', 'bandeja', 'peso'])
                         ->map(fn (PaqueteUpu $localPackage) => $this->localRecipientSearchPackage($localPackage))
                         ->values();
                 }
@@ -870,7 +877,7 @@ class PaquetesIpsController extends Controller
             report($e);
             $error = 'No se pudo consultar IPS. Intente actualizar; no se modificó ningún paquete.';
         }
-        if ($section === 'almacen' && $warehouseView === 'por-entregar' && ! $localRecipientSearch) {
+        if ($pendingDelivery && ! $localPackageSearch) {
             $items = collect($this->withUpuRecipientData($items->all()));
         }
         if ($smartReception) {
@@ -959,6 +966,9 @@ class PaquetesIpsController extends Controller
         if ($recipientSearch !== '') {
             $paginationQuery['recipient_address_q'] = $recipientSearch;
         }
+        if ($bandejaSearch !== '') {
+            $paginationQuery['bandeja'] = $bandejaSearch;
+        }
         if ($preferredReceptaclePid) {
             $paginationQuery['receptacle_pid'] = $preferredReceptaclePid;
         }
@@ -1003,7 +1013,7 @@ class PaquetesIpsController extends Controller
             default => null,
         };
         $viewData = compact(
-            'packages', 'search', 'recipientSearch', 'stage', 'selection', 'error', 'link', 'actions',
+            'packages', 'search', 'recipientSearch', 'bandejaSearch', 'stage', 'selection', 'error', 'link', 'actions',
             'section', 'pageTitle', 'pageDescription',
             'warehouseView',
             'operationGroups', 'operationGroup', 'activeOperationTab', 'warehouseTabs',
@@ -1038,7 +1048,7 @@ class PaquetesIpsController extends Controller
             return $packages;
         }
         $localPackages = PaqueteUpu::query()->whereIn('codigo', $codes)
-            ->get(['codigo', 'destinatario', 'telefono', 'zona'])->keyBy('codigo');
+            ->get(['codigo', 'destinatario', 'telefono', 'zona', 'bandeja'])->keyBy('codigo');
 
         return array_map(function (array $package) use ($localPackages): array {
             $local = $localPackages->get($package['codigo']);
@@ -1055,6 +1065,9 @@ class PaquetesIpsController extends Controller
             if (filled($local->zona)) {
                 $package['address'] = $local->zona;
             }
+            if (filled($local->bandeja)) {
+                $package['bandeja'] = $local->bandeja;
+            }
 
             return $package;
         }, $packages);
@@ -1069,6 +1082,7 @@ class PaquetesIpsController extends Controller
             'phone' => $localPackage->telefono,
             'city' => $localPackage->destino,
             'address' => $localPackage->zona,
+            'bandeja' => $localPackage->bandeja,
             'office_name' => 'Guardado en SIOP',
             'next_office_name' => $localPackage->destino,
             'weight_kg' => $localPackage->peso !== null ? (float) $localPackage->peso : null,
@@ -1493,10 +1507,11 @@ class PaquetesIpsController extends Controller
             'receptacle_pid' => ['sometimes', 'uuid'],
             'signatory' => ['nullable', 'string', 'max:64'],
             'zona' => ['sometimes', 'nullable', 'string', 'max:1000'],
-            'upu_receipt' => [($requiredAction === 'EMG' || $smartReception) ? 'sometimes' : 'prohibited', 'array:destinatario,telefono,zona,peso'],
+            'upu_receipt' => [($requiredAction === 'EMG' || $smartReception) ? 'sometimes' : 'prohibited', 'array:destinatario,telefono,zona,bandeja,peso'],
             'upu_receipt.destinatario' => [$destinationCustomsStep ? 'nullable' : 'required_with:upu_receipt', 'string', 'max:255'],
             'upu_receipt.telefono' => ['nullable', 'string', 'max:64'],
             'upu_receipt.zona' => ['nullable', 'string', 'max:1000'],
+            'upu_receipt.bandeja' => ['nullable', 'string', 'max:100'],
             'upu_receipt.peso' => [$destinationCustomsStep ? 'nullable' : 'required_with:upu_receipt', 'numeric', 'gt:0', 'max:999.999', 'decimal:0,3'],
             'delivery_mode' => ['required_if:action,EMI', 'nullable', 'in:DOMICILIARIA,NO_DOMICILIARIA'],
             'non_delivery_reason' => ['required_if:action,EMH', 'nullable', 'integer', 'min:1'],
@@ -1609,7 +1624,7 @@ class PaquetesIpsController extends Controller
         }
         if ($entry['status'] === 'succeeded') {
             if ($requiredAction === 'EMG' || $destinationReceiveAction) {
-                PaqueteUpu::firstOrCreate(['codigo' => $code], $entry['upu_receipt']);
+                $this->recordUpuReceipt($code, $entry['upu_receipt']);
                 unset($selection[$code]);
                 $request->session()->put($key, $selection);
 
@@ -1742,7 +1757,7 @@ class PaquetesIpsController extends Controller
                         $selection[$code]['upu_receipt']['zona'] = $data['zona'];
                     }
                     $selection[$code]['upu_receipt'] = array_replace($selection[$code]['upu_receipt'],
-                        array_intersect_key($data['upu_receipt'] ?? [], array_flip(['destinatario', 'telefono', 'zona', 'peso'])));
+                        array_intersect_key($data['upu_receipt'] ?? [], array_flip(['destinatario', 'telefono', 'zona', 'bandeja', 'peso'])));
                 }
                 if ($destinationCustomsStep && isset($data['upu_receipt'])) {
                     $selection[$code]['upu_draft'] = $data['upu_receipt'];
@@ -1780,7 +1795,7 @@ class PaquetesIpsController extends Controller
         }
         if (($requiredAction === 'EMG' || $destinationReceiveAction) && ($result['status'] ?? null) === 'succeeded') {
             try {
-                PaqueteUpu::firstOrCreate(['codigo' => $code], $selection[$code]['upu_receipt']);
+                $this->recordUpuReceipt($code, $selection[$code]['upu_receipt']);
                 $result['upu_saved'] = true;
             } catch (\Throwable $e) {
                 report($e);
@@ -1874,6 +1889,16 @@ class PaquetesIpsController extends Controller
             'zona' => $package['address'] ?? null,
             'peso' => $package['weight_kg'] ?? null,
         ];
+    }
+
+    private function recordUpuReceipt(string $code, array $receipt): void
+    {
+        $package = PaqueteUpu::firstOrCreate(['codigo' => $code], $receipt);
+        if ($package->bandeja === null && filled($receipt['bandeja'] ?? null)) {
+            PaqueteUpu::query()->whereKey($package->getKey())->whereNull('bandeja')->update([
+                'bandeja' => $receipt['bandeja'],
+            ]);
+        }
     }
 
     // Legacy links now prepare the unified workbench; no unconfirmed write.

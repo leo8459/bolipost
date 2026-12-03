@@ -100,12 +100,17 @@
                                             <a class="btn btn-sm btn-outline-danger" href="{{ route('alertas-empresa.pdf', $alerta, false) }}" target="_blank" title="Ver PDF"><i class="fas fa-file-pdf"></i></a>
                                         @endif
                                     @endaclcan
-                                    @aclcan('delete', null, 'alertas-empresa')
+                                    @can('update', $alerta)
+                                        <a class="btn btn-sm btn-outline-primary" href="{{ route('alertas-empresa.edit', $alerta, false) }}">
+                                            <i class="fas fa-edit mr-1" aria-hidden="true"></i>Editar
+                                        </a>
+                                    @endcan
+                                    @can('delete', $alerta)
                                         <form class="d-inline" method="POST" action="{{ route('alertas-empresa.destroy', $alerta, false) }}" onsubmit="return confirm('¿Eliminar esta alerta definitivamente?')">
                                             @csrf @method('DELETE')
                                             <button class="btn btn-sm btn-outline-secondary" type="submit" title="Eliminar"><i class="fas fa-trash"></i></button>
                                         </form>
-                                    @endaclcan
+                                    @endcan
                                 </td>
                             </tr>
                         @empty
@@ -229,74 +234,7 @@
                         <button type="button" class="close text-white" data-dismiss="modal"><span>&times;</span></button>
                     </div>
                     <div class="modal-body">
-                        @if($errors->createAlert->any())
-                            <div class="alert alert-danger"><strong>Revisa los datos:</strong><ul class="mb-0 mt-1">@foreach($errors->createAlert->all() as $error)<li>{{ $error }}</li>@endforeach</ul></div>
-                        @endif
-                        <div class="row">
-                            <div class="col-lg-7">
-                                <div class="form-group">
-                                    <label for="alertTitle">Título <span class="text-danger">*</span></label>
-                                    <input class="form-control" id="alertTitle" name="titulo" maxlength="150" required value="{{ old('titulo') }}" placeholder="Ej.: Actualización importante del servicio">
-                                </div>
-                                <div class="form-group">
-                                    <label for="alertMessage">Texto del comunicado <span class="text-muted font-weight-normal">(opcional)</span></label>
-                                    <textarea class="form-control" id="alertMessage" name="mensaje" rows="6" maxlength="10000" placeholder="Escribe aquí el mensaje para los destinatarios...">{{ old('mensaje') }}</textarea>
-                                </div>
-                                <div class="row">
-                                    <div class="col-md-6 form-group">
-                                        <label for="alertCover">Imagen de portada <span class="text-danger">*</span></label>
-                                        <input class="form-control-file" id="alertCover" name="portada" type="file" accept="image/jpeg,image/png,image/webp" required>
-                                        <small class="text-muted">JPG, PNG o WEBP. Máximo 10 MB.</small>
-                                    </div>
-                                    <div class="col-md-6 form-group">
-                                        <label for="alertPdf">Documento PDF <span class="text-muted font-weight-normal">(opcional)</span></label>
-                                        <input class="form-control-file" id="alertPdf" name="pdf" type="file" accept="application/pdf">
-                                        <small class="text-muted">Máximo 50 MB.</small>
-                                    </div>
-                                </div>
-                                <div class="form-group">
-                                    <label for="alertExpires">Mostrar hasta <span class="text-muted font-weight-normal">(opcional)</span></label>
-                                    <input class="form-control" id="alertExpires" name="vence_at" type="datetime-local" value="{{ old('vence_at') }}">
-                                </div>
-                            </div>
-                            <div class="col-lg-5">
-                                <div class="border rounded p-3 mb-3 bg-light">
-                                    <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <label class="mb-0">Perfiles de empresa</label>
-                                        <button class="btn btn-link btn-sm p-0" type="button" id="toggleAllCompanies">Seleccionar todas</button>
-                                    </div>
-                                    <input class="form-control form-control-sm mb-2" id="companyAlertSearch" type="search" placeholder="Buscar empresa...">
-                                    <div style="max-height:190px;overflow-y:auto">
-                                        @foreach($empresas as $empresa)
-                                            <label class="d-flex align-items-start bg-white border rounded p-2 mb-2 company-alert-option" data-search="{{ mb_strtolower($empresa->nombre.' '.$empresa->sigla.' '.$empresa->codigo_cliente) }}">
-                                                <input class="mt-1 mr-2 company-alert-checkbox" type="checkbox" name="empresa_ids[]" value="{{ $empresa->id }}" {{ in_array((string) $empresa->id, array_map('strval', old('empresa_ids', [])), true) ? 'checked' : '' }}>
-                                                <span><strong class="d-block">{{ $empresa->nombre }}</strong><small class="text-muted">{{ $empresa->sigla }} · {{ $empresa->codigo_cliente }}</small></span>
-                                            </label>
-                                        @endforeach
-                                    </div>
-                                    <small class="text-muted"><span id="selectedCompanyCount">0</span> empresa(s) seleccionada(s).</small>
-                                </div>
-                                <div class="border rounded p-3 bg-light">
-                                    <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <label class="mb-0">Usuarios sin empresa (correo)</label>
-                                        <button class="btn btn-link btn-sm p-0" type="button" id="toggleAllUsers">Seleccionar todos</button>
-                                    </div>
-                                    <input class="form-control form-control-sm mb-2" id="userAlertSearch" type="search" placeholder="Buscar nombre o correo...">
-                                    <div style="max-height:190px;overflow-y:auto">
-                                        @forelse($usuariosSinEmpresa as $destinatario)
-                                            <label class="d-flex align-items-start bg-white border rounded p-2 mb-2 user-alert-option" data-search="{{ mb_strtolower($destinatario->name.' '.$destinatario->email) }}">
-                                                <input class="mt-1 mr-2 user-alert-checkbox" type="checkbox" name="user_ids[]" value="{{ $destinatario->id }}" {{ in_array((string) $destinatario->id, array_map('strval', old('user_ids', [])), true) ? 'checked' : '' }}>
-                                                <span><strong class="d-block">{{ $destinatario->name }}</strong><small class="text-muted">{{ $destinatario->email }}</small></span>
-                                            </label>
-                                        @empty
-                                            <div class="text-muted small py-3 text-center">No hay usuarios sin empresa.</div>
-                                        @endforelse
-                                    </div>
-                                    <small class="text-muted"><span id="selectedUserCount">0</span> usuario(s) seleccionado(s).</small>
-                                </div>
-                                <small class="text-muted d-block mt-2">Selecciona al menos una empresa o un usuario.</small>
-                            </div>
-                        </div>
+                        @include('alertas_empresa.partials.form-fields', ['alerta' => null])
                     </div>
                     <div class="modal-footer">
                         <button type="button" class="btn btn-secondary" data-dismiss="modal">Cancelar</button>
@@ -312,31 +250,6 @@
 @push('js')
     <script>
         document.addEventListener('DOMContentLoaded', function () {
-            const configureRecipientSelector = (searchId, optionClass, checkboxClass, counterId, toggleId, selectAllText) => {
-                const search = document.getElementById(searchId);
-                const options = Array.from(document.querySelectorAll('.' + optionClass));
-                const checks = Array.from(document.querySelectorAll('.' + checkboxClass));
-                const counter = document.getElementById(counterId);
-                const toggle = document.getElementById(toggleId);
-                const updateCount = () => { if (counter) counter.textContent = checks.filter(item => item.checked).length; };
-
-                checks.forEach(item => item.addEventListener('change', updateCount));
-                updateCount();
-                search?.addEventListener('input', function () {
-                    const term = this.value.trim().toLocaleLowerCase('es');
-                    options.forEach(option => { option.style.display = option.dataset.search.includes(term) ? '' : 'none'; });
-                });
-                toggle?.addEventListener('click', function () {
-                    const visible = checks.filter(item => item.closest('.' + optionClass).style.display !== 'none');
-                    const select = visible.some(item => !item.checked);
-                    visible.forEach(item => { item.checked = select; });
-                    this.textContent = select ? 'Quitar selección' : selectAllText;
-                    updateCount();
-                });
-            };
-
-            configureRecipientSelector('companyAlertSearch', 'company-alert-option', 'company-alert-checkbox', 'selectedCompanyCount', 'toggleAllCompanies', 'Seleccionar todas');
-            configureRecipientSelector('userAlertSearch', 'user-alert-option', 'user-alert-checkbox', 'selectedUserCount', 'toggleAllUsers', 'Seleccionar todos');
             @if($errors->createAlert->any()) $('#createCompanyAlertModal').modal('show'); @endif
             @if($errors->approveAlert->any() && old('_approval_alert_id'))
                 const approvalAlertId = @json((string) old('_approval_alert_id'));

@@ -43,10 +43,11 @@
         listing.querySelectorAll('.ips-selection-add button').forEach(button => { button.disabled = true; });
         status.hidden = false;
         const recipientQuery = url.searchParams.get('recipient_address_q')?.trim() || '';
+        const bandejaQuery = url.searchParams.get('bandeja')?.trim() || '';
         const codeLookup = /^[A-Z]{2}\d/i.test(recipientQuery);
-        status.textContent = recipientQuery
-            ? (codeLookup ? 'Buscando código en IPS…' : 'Buscando en SIOP por destinatario o dirección…')
-            : 'Actualizando paquetes…';
+        const localLookup = bandejaQuery !== '' || (recipientQuery !== '' && !codeLookup);
+        status.textContent = localLookup ? 'Buscando paquetes en BoliPost…'
+            : (codeLookup ? 'Buscando código en IPS…' : 'Actualizando paquetes…');
         try {
             const response = await fetch(url.href, {
                 signal: request.signal,
@@ -61,8 +62,8 @@
                 throw new Error(result.message || 'No se pudo consultar IPS.');
             }
             if (request !== activeRequest) return;
-            const previousSearchInput = listing.querySelector('#ips-code');
-            const restoreSearchFocus = document.activeElement === previousSearchInput;
+            const previousSearchInput = document.activeElement;
+            const restoreSearchFocus = previousSearchInput?.matches('#ips-code, #ips-bandeja') && listing.contains(previousSearchInput);
             const selectionStart = restoreSearchFocus ? previousSearchInput.selectionStart : null;
             const selectionEnd = restoreSearchFocus ? previousSearchInput.selectionEnd : null;
             const selectionDirection = restoreSearchFocus ? previousSearchInput.selectionDirection : null;
@@ -71,7 +72,7 @@
             listing.innerHTML = result.html;
             setScanPlaceholder();
             if (restoreSearchFocus) {
-                const nextSearchInput = listing.querySelector('#ips-code');
+                const nextSearchInput = listing.querySelector('#' + previousSearchInput.id);
                 nextSearchInput?.focus({preventScroll: true});
                 if (nextSearchInput && selectionStart !== null && selectionEnd !== null) {
                     const max = nextSearchInput.value.length;
@@ -90,8 +91,8 @@
             listing.classList.add('is-stale');
             listing.querySelectorAll('.ips-selection-add button').forEach(button => { button.disabled = true; });
             status.hidden = false;
-            status.textContent = recipientQuery && !codeLookup
-                ? 'No se pudo buscar en SIOP. Se mantienen resultados anteriores, que pueden no corresponder a esta búsqueda. Vuelve a intentar antes de agregar paquetes.'
+            status.textContent = localLookup
+                ? 'No se pudo buscar en BoliPost. Se mantienen resultados anteriores, que pueden no corresponder a esta búsqueda. Vuelve a intentar antes de agregar paquetes.'
                 : 'No se pudo consultar IPS. Se mantienen resultados anteriores, que pueden no corresponder a esta búsqueda. Vuelve a intentar antes de agregar paquetes.';
             return false;
         } finally {

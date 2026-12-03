@@ -10,16 +10,18 @@
                     @if($pendingDelivery)
                         <label for="ips-code" class="ips-search-label">Escanea un código o busca por destinatario o dirección</label>
                         <input id="ips-code" type="search" name="recipient_address_q" minlength="2" maxlength="100" value="{{ $recipientSearch ?? '' }}" placeholder="Código, destinatario o dirección…" class="form-control" autocomplete="off" data-search-on-paste>
+                        <label for="ips-bandeja" class="sr-only">Bandeja</label>
+                        <input id="ips-bandeja" type="search" name="bandeja" maxlength="100" value="{{ $bandejaSearch ?? '' }}" placeholder="Bandeja…" class="form-control" autocomplete="off">
                     @else
                         <label for="ips-code" class="{{ $searchPurpose ? 'ips-search-label' : 'sr-only' }}">{{ $searchPurpose ? 'Escanea o escribe el código del paquete para '.$searchPurpose : 'Código de seguimiento o identificador local exacto' }}</label>
                         <input id="ips-code" type="search" name="q" maxlength="35" value="{{ $search }}" placeholder="Escanea o escribe un código…" class="form-control" autocomplete="off">
                     @endif
                     @if($preferredReceptaclePid ?? null)<input type="hidden" name="receptacle_pid" value="{{ $preferredReceptaclePid }}">@endif
                     <button type="submit" class="btn btn-primary ips-search-submit"><i class="fas fa-search mr-2" aria-hidden="true"></i><span>{{ $pendingDelivery ? 'Buscar' : ($searchPurpose ? 'Buscar para '.$searchPurpose : 'Buscar') }}</span></button>
-                    @if($pendingDelivery ? ($recipientSearch ?? false) : $search)<a href="{{ $listingClearUrl ?? $listingUrl ?? route('ips.index', \App\Support\IpsOfficeContext::parameters(request(), [])) }}" class="btn btn-light">Limpiar</a>@endif
+                    @if($pendingDelivery ? (filled($recipientSearch ?? null) || filled($bandejaSearch ?? null)) : $search)<a href="{{ $listingClearUrl ?? $listingUrl ?? route('ips.index', \App\Support\IpsOfficeContext::parameters(request(), [])) }}" class="btn btn-light">Limpiar</a>@endif
                 </form>
                 @if($pendingDelivery)
-                    <p class="ips-footnote px-3 pt-0" role="note">Buscar solo consulta: destinatario o dirección en SIOP y código en IPS. Para agregar un resultado, usa la acción de su fila; el escaneo rápido con lector y Enter lo agrega directamente.</p>
+                    <p class="ips-footnote px-3 pt-0" role="note">Puedes buscar por destinatario, dirección o bandeja en BoliPost. Para agregar un resultado, usa la acción de su fila. El escaneo rápido con lector y Enter agrega el paquete directamente.</p>
                 @endif
                 @if($workflowHint ?? null)<p class="ips-footnote px-3 pt-0" role="note">{{ $workflowHint }}</p>@endif
                 @unless($isInternationalPage ?? false)
@@ -39,6 +41,7 @@
                                 @if($pendingDelivery)
                                     <th scope="col">Ciudad</th>
                                     <th scope="col" class="ips-address-column">Dirección</th>
+                                    <th scope="col">Bandeja</th>
                                 @else
                                     <th scope="col">Ciudad / dirección</th>
                                 @endif
@@ -78,6 +81,7 @@
                                             <span class="text-muted">Sin dirección registrada</span>
                                         @endif
                                     </td>
+                                    <td>{{ $package['bandeja'] ?? '—' }}</td>
                                 @else
                                     <td>{{ $package['city'] ?: 'No registrada' }}<small>{{ filled($address) ? $address : 'Sin dirección registrada' }}</small></td>
                                 @endif
@@ -104,7 +108,7 @@
                                     @else<form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl ?? route('ips.selection.add', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">@csrf<input type="hidden" name="codigo" value="{{ $package['codigo'] }}">@if(($workflowAction ?? '') === 'CUSTOMS_RETURN' && $preferredReceptaclePid)<input type="hidden" name="receptacle_pid" value="{{ $preferredReceptaclePid }}">@endif @if($deliveryOnly ?? false)<input type="hidden" name="workflow" value="delivery">@endif<button class="btn btn-sm btn-outline-primary"><i class="fas fa-plus"></i> {{ ($workflowAction ?? null) ? 'Agregar al paso' : (($deliveryOnly ?? false) ? 'Agregar a entrega' : (empty($package['allowed_actions']) ? 'Agregar consulta' : 'Agregar')) }}</button></form>@endif
                                 </td>
                             </tr>
-                        @empty<tr><td colspan="{{ $pendingDelivery ? 10 : 9 }}" class="ips-empty"><i class="fas fa-search"></i><p>{{ $error ? 'Listado no disponible.' : ($emptyMessage ?? 'No hay paquetes que coincidan con esta búsqueda y oficina.') }}</p></td></tr>@endforelse
+                        @empty<tr><td colspan="{{ $pendingDelivery ? 11 : 9 }}" class="ips-empty"><i class="fas fa-search"></i><p>{{ $error ? 'Listado no disponible.' : ($emptyMessage ?? 'No hay paquetes que coincidan con esta búsqueda y oficina.') }}</p></td></tr>@endforelse
                         </tbody>
                     </table>
                 </div>

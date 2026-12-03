@@ -33,6 +33,7 @@ class IpsAclAccessTest extends TestCase
 
         (require database_path('migrations/2025_06_11_195557_create_permission_tables.php'))->up();
         (require database_path('migrations/2026_11_12_000000_create_paquetes_upu_table.php'))->up();
+        (require database_path('migrations/2026_12_03_120000_add_bandeja_to_paquetes_upu_table.php'))->up();
         AclPermissionRegistry::syncPermissions();
     }
 

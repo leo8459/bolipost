@@ -819,6 +819,8 @@ Route::middleware(['auth', 'internal.only', 'route.permission'])->group(function
     Route::get('/empresas/pdf', [EmpresaController::class, 'downloadPdf'])->name('empresas.pdf');
     Route::get('/alertas-empresa', [AlertaEmpresaController::class, 'index'])->name('alertas-empresa.index');
     Route::post('/alertas-empresa', [AlertaEmpresaController::class, 'store'])->name('alertas-empresa.store');
+    Route::get('/alertas-empresa/{alertaEmpresa}/editar', [AlertaEmpresaController::class, 'edit'])->name('alertas-empresa.edit');
+    Route::patch('/alertas-empresa/{alertaEmpresa}', [AlertaEmpresaController::class, 'update'])->name('alertas-empresa.update');
     Route::patch('/alertas-empresa/{alertaEmpresa}/aprobar', [AlertaEmpresaController::class, 'approve'])->name('alertas-empresa.approve');
     Route::delete('/alertas-empresa/{alertaEmpresa}', [AlertaEmpresaController::class, 'destroy'])->name('alertas-empresa.destroy');
     Route::get('/codigo-empresa', [CodigoEmpresaController::class, 'index'])->name('codigo-empresa.index');

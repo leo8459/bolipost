@@ -350,6 +350,182 @@ class AlertaEmpresaTest extends TestCase
         $this->assertContains('alertas-empresa.approve', $permissions);
     }
 
+    public function test_alert_deletion_uses_the_selected_role_permission_and_current_approval_status(): void
+    {
+        $this->withMiddleware(EnsureRoutePermission::class);
+        $disk = Storage::fake('public');
+        $admin = User::factory()->create();
+        $admin->assignRole(Role::findOrCreate(config('acl.super_admin_role'), 'web'));
+        $editor = User::factory()->create();
+        $role = Role::findOrCreate('Responsable de alertas', 'web');
+        $editor->assignRole($role);
+
+        $published = $this->createPublishedAlert();
+        $pending = $published->replicate()->fill([
+            'titulo' => 'Comunicado pendiente',
+            'aprobada_at' => null,
+            'portada_path' => 'alertas-empresa/portadas/pendiente.png',
+            'pdf_path' => 'alertas-empresa/documentos/pendiente.pdf',
+        ]);
+        $pending->save();
+        $disk->put($published->portada_path, 'portada publicada');
+        $disk->put($pending->portada_path, 'portada pendiente');
+        $disk->put($pending->pdf_path, 'documento pendiente');
+
+        $publishedUrl = route('alertas-empresa.destroy', $published, false);
+        $pendingUrl = route('alertas-empresa.destroy', $pending, false);
+
+        $this->actingAs($admin)->put(route('roles.update', $role), [
+            'name' => $role->name,
+            'permissions' => ['alertas-empresa.index', 'feature.alertas-empresa.delete-pending'],
+        ])->assertRedirect(route('roles.index'));
+
+        $this->actingAs($editor->fresh())->get(route('alertas-empresa.index'))
+            ->assertOk()
+            ->assertSee('action="'.$pendingUrl.'"', false)
+            ->assertDontSee('action="'.$publishedUrl.'"', false);
+        $this->delete($publishedUrl)->assertForbidden();
+        $disk->assertExists($published->portada_path);
+        $this->assertModelExists($published);
+
+        $this->delete($pendingUrl)->assertRedirect(route('alertas-empresa.index'));
+        $this->assertModelMissing($pending);
+        $disk->assertMissing([$pending->portada_path, $pending->pdf_path]);
+
+        $this->actingAs($admin)->put(route('roles.update', $role), [
+            'name' => $role->name,
+            'permissions' => ['alertas-empresa.index', 'alertas-empresa.destroy'],
+        ])->assertRedirect(route('roles.index'));
+
+        $this->actingAs($editor->fresh())->get(route('alertas-empresa.index'))
+            ->assertOk()
+            ->assertDontSee('action="'.$publishedUrl.'"', false);
+        $this->delete($publishedUrl)->assertForbidden();
+
+        $this->actingAs($admin)->put(route('roles.update', $role), [
+            'name' => $role->name,
+            'permissions' => ['alertas-empresa.index', 'feature.alertas-empresa.delete'],
+        ])->assertRedirect(route('roles.index'));
+
+        $this->actingAs($editor->fresh())->get(route('alertas-empresa.index'))
+            ->assertOk()
+            ->assertSee('action="'.$publishedUrl.'"', false);
+        $this->delete($publishedUrl)->assertRedirect(route('alertas-empresa.index'));
+        $this->assertModelMissing($published);
+        $disk->assertMissing($published->portada_path);
+    }
+
+    public function test_edit_permission_controls_the_button_form_and_update(): void
+    {
+        $this->withMiddleware(EnsureRoutePermission::class);
+        $admin = User::factory()->create();
+        $admin->assignRole(Role::findOrCreate(config('acl.super_admin_role'), 'web'));
+        $editor = User::factory()->create();
+        $role = Role::findOrCreate('Editor de alertas', 'web');
+        $editor->assignRole($role);
+        $role->givePermissionTo(Permission::findOrCreate('alertas-empresa.index', 'web'));
+        $published = $this->createPublishedAlert();
+        $pending = $published->replicate()->fill(['aprobada_at' => null, 'vence_at' => now()->subDay()]);
+        $pending->save();
+        $company = $this->createEmpresa();
+        $pending->empresas()->attach($company);
+        $publishedEditUrl = route('alertas-empresa.edit', $published, false);
+        $pendingEditUrl = route('alertas-empresa.edit', $pending, false);
+        $pendingUpdateUrl = route('alertas-empresa.update', $pending, false);
+        $changes = ['titulo' => 'Pendiente actualizado', 'empresa_ids' => [$company->id], 'vence_at' => $pending->vence_at->format('Y-m-d\TH:i:s')];
+
+        $this->actingAs($editor)->get(route('alertas-empresa.index'))
+            ->assertOk()
+            ->assertDontSee('href="'.$pendingEditUrl.'"', false);
+        $this->getJson($pendingEditUrl)->assertForbidden();
+        $this->patch($pendingUpdateUrl, $changes)->assertForbidden();
+
+        $this->actingAs($admin)->put(route('roles.update', $role), [
+            'name' => $role->name,
+            'permissions' => ['alertas-empresa.index', 'feature.alertas-empresa.edit'],
+        ])->assertRedirect(route('roles.index'));
+
+        $this->actingAs($editor->fresh())->get(route('alertas-empresa.index'))
+            ->assertOk()
+            ->assertSee('href="'.$publishedEditUrl.'"', false)
+            ->assertSee('href="'.$pendingEditUrl.'"', false);
+        $this->get($pendingEditUrl)->assertOk()
+            ->assertSee('action="'.$pendingUpdateUrl.'"', false)
+            ->assertSee('name="empresa_ids[]" value="'.$company->id.'" checked', false);
+
+        $this->patch($pendingUpdateUrl, $changes)->assertRedirect(route('alertas-empresa.index'));
+        $updated = $pending->fresh();
+        $this->assertSame('Pendiente actualizado', $updated->titulo);
+        $this->assertNull($updated->aprobada_at);
+        $this->assertTrue($pending->vence_at->equalTo($updated->vence_at));
+        $this->assertSame($pending->portada_path, $updated->portada_path);
+    }
+
+    public function test_editing_a_published_alert_replaces_attachments_and_recipient_selections(): void
+    {
+        $disk = Storage::fake('public');
+        $editor = User::factory()->create();
+        $editor->givePermissionTo(Permission::findOrCreate('feature.alertas-empresa.edit', 'web'));
+        $alert = $this->createPublishedAlert();
+        $alert->update(['aprobada_por' => $editor->id, 'pdf_path' => 'alertas-empresa/documentos/anterior.pdf']);
+        $oldCompany = $this->createEmpresa();
+        $newCompany = Empresa::query()->create(['nombre' => 'Otra empresa', 'sigla' => 'OE', 'codigo_cliente' => 'OE001']);
+        $previousRecipient = User::factory()->create();
+        $recipient = User::factory()->create();
+        $alert->empresas()->attach($oldCompany);
+        $alert->usuariosDestinatarios()->attach($previousRecipient);
+        $alert->lectores()->attach($previousRecipient, ['leida_at' => now()]);
+        $disk->put($alert->portada_path, 'portada anterior');
+        $disk->put($alert->pdf_path, 'documento anterior');
+
+        $editUrl = route('alertas-empresa.edit', $alert);
+        $updateUrl = route('alertas-empresa.update', $alert);
+        $expiresAt = now()->addDays(2)->format('Y-m-d\TH:i:s');
+
+        $this->actingAs($editor)->get($editUrl)->assertOk()->assertSee('Ver PDF actual');
+        $this->from($editUrl)->patch($updateUrl, ['titulo' => 'Sin destinatarios'])
+            ->assertRedirect($editUrl)
+            ->assertSessionHasErrors(['empresa_ids', 'user_ids'], null, 'editAlert');
+
+        $this->post($updateUrl, [
+            '_method' => 'PATCH',
+            'titulo' => 'Comunicado corregido',
+            'mensaje' => 'Mensaje actualizado',
+            'empresa_ids' => [$newCompany->id],
+            'user_ids' => [$recipient->id],
+            'portada' => $this->fakePng(),
+            'pdf' => UploadedFile::fake()->create('actualizado.pdf', 1, 'application/pdf'),
+            'vence_at' => $expiresAt,
+        ])->assertRedirect(route('alertas-empresa.index'));
+
+        $updated = $alert->fresh();
+        $this->assertSame('Comunicado corregido', $updated->titulo);
+        $this->assertSame('Mensaje actualizado', $updated->mensaje);
+        $this->assertSame($expiresAt, $updated->vence_at->format('Y-m-d\TH:i:s'));
+        $this->assertSame([$newCompany->id], $updated->empresas->modelKeys());
+        $this->assertSame([$recipient->id], $updated->usuariosDestinatarios->modelKeys());
+        $this->assertSame([$previousRecipient->id], $updated->lectores->modelKeys());
+        $this->assertTrue($alert->aprobada_at->equalTo($updated->aprobada_at));
+        $this->assertTrue($alert->publicada_at->equalTo($updated->publicada_at));
+        $this->assertSame($editor->id, $updated->aprobada_por);
+        $disk->assertExists([$updated->portada_path, $updated->pdf_path]);
+        $disk->assertMissing([$alert->portada_path, $alert->pdf_path]);
+
+        $this->patch($updateUrl, [
+            'titulo' => $updated->titulo,
+            'mensaje' => $updated->mensaje,
+            'empresa_ids' => [$newCompany->id],
+            'user_ids' => [$recipient->id],
+            'quitar_pdf' => '1',
+            'vence_at' => '',
+        ])->assertRedirect(route('alertas-empresa.index'));
+
+        $this->assertNull($updated->fresh()->pdf_path);
+        $this->assertNull($updated->fresh()->vence_at);
+        $disk->assertExists($updated->portada_path);
+        $disk->assertMissing($updated->pdf_path);
+    }
+
     public function test_views_report_downloads_pdf_grouped_by_company_and_sorted_by_user(): void
     {
         $admin = $this->createReportUser();
@@ -410,7 +586,7 @@ class AlertaEmpresaTest extends TestCase
             ->assertForbidden();
     }
 
-    public function test_report_permission_appears_in_roles_under_the_alerts_window(): void
+    public function test_report_edit_and_deletion_permissions_appear_in_roles_under_the_alerts_window(): void
     {
         AclPermissionRegistry::syncPermissions();
         $groups = AclPermissionRegistry::groupedPermissionsForMatrix();
@@ -433,7 +609,14 @@ class AlertaEmpresaTest extends TestCase
         };
         $window = $findWindow(AclPermissionRegistry::menuPermissionSummary($groups));
         $this->assertNotNull($window);
-        $this->assertContains('feature.alertas-empresa.print-readers', array_column($window['actions'], 'name'));
+        $actions = array_column($window['actions'], 'name');
+        $this->assertContains('feature.alertas-empresa.print-readers', $actions);
+        $this->assertContains('feature.alertas-empresa.edit', $actions);
+        $this->assertContains('feature.alertas-empresa.delete', $actions);
+        $this->assertContains('feature.alertas-empresa.delete-pending', $actions);
+        $this->assertNotContains('alertas-empresa.destroy', $actions);
+        $this->assertNotContains('alertas-empresa.edit', $actions);
+        $this->assertNotContains('alertas-empresa.update', $actions);
     }
 
     public function test_report_permission_can_be_granted_and_revoked_through_roles(): void

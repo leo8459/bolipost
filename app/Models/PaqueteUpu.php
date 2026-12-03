@@ -14,6 +14,7 @@ class PaqueteUpu extends Model
         'telefono',
         'destino',
         'zona',
+        'bandeja',
         'peso',
     ];
 

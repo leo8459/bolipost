@@ -134,6 +134,9 @@ test('the receipt modal prefills UPU fields and keeps identity and department re
     assert.equal(inputs.peso.value, '0.14');
     assert.equal(inputs.destinatario.required, true);
     assert.equal(inputs.peso.required, true);
+    assert.equal(inputs.bandeja.required, false);
+    assert.equal(inputs.bandeja.maxLength, 100);
+    assert.equal(app.api.read(app.dialog).upu.LW545318163DE.bandeja, null);
     assert.equal(fixed.codigo.value, 'LW545318163DE');
     assert.equal(fixed.destino.value, 'LA PAZ');
     assert.equal(fixed.codigo.readOnly, true);
@@ -145,7 +148,7 @@ test('UPU edits are submitted per parcel and synchronized with the tray draft', 
     const parcel = row();
     app.api.prepare(app.dialog, [parcel], 'LA PAZ');
     const section = app.upuSections()[0];
-    const values = {destinatario: 'Destinatario corregido', telefono: '70011122', zona: 'Zona Sur', peso: '0.140'};
+    const values = {destinatario: 'Destinatario corregido', telefono: '70011122', zona: 'Zona Sur', peso: '0.140', bandeja: 'LP-03'};
     section.querySelectorAll('[data-upu-field]').forEach(input => { input.value = values[input.dataset.upuField]; });
     const confirmation = app.api.read(app.dialog);
     assert.deepEqual(JSON.parse(JSON.stringify(confirmation.upu.LW545318163DE)), values);

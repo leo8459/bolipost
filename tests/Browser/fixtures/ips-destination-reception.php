@@ -4,7 +4,11 @@ require __DIR__.'/../../../vendor/autoload.php';
 $app = require __DIR__.'/../../../bootstrap/app.php';
 $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
 
-config(['cache.default' => 'array', 'session.driver' => 'array']);
+config([
+    'cache.default' => 'array', 'session.driver' => 'array',
+    'database.default' => 'sqlite', 'database.connections.sqlite.database' => ':memory:',
+]);
+(require database_path('migrations/2025_06_11_195557_create_permission_tables.php'))->up();
 Illuminate\Support\Facades\URL::forceRootUrl('http://bolipost.test');
 Illuminate\Support\Facades\Gate::before(fn () => true);
 

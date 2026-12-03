@@ -139,12 +139,16 @@ try {
     assert.match(await page.$eval('#ips-confirm-description', node => node.textContent), /Traslado interno en LA PAZ LC\/AO/);
     assert.equal(await page.$eval('#ips-confirm-physical-text', node => node.textContent), 'Confirmo que recibí físicamente el paquete en mi piso o área.');
     assert.equal(await page.$('#ips-confirm-receipt-offices select'), null);
+    const bandejaField = '[data-upu-field="bandeja"]';
+    assert.equal(await page.$eval(bandejaField, field => field.required), false);
+    await page.type(bandejaField, 'LP-03');
     await submit('#ips-confirm-submit');
     assert.equal(writes.length, 4);
     await submit('#ips-confirm-physical-receipt');
     await submit('#ips-confirm-submit');
     await page.waitForSelector('#ips-receipt-summary[open]');
     assert.equal(writes.at(-1).route_mismatch_confirmed, undefined);
+    assert.equal(writes.at(-1).upu_receipt.bandeja, 'LP-03');
     assert.deepEqual(writes.map(payload => [payload.codigo, payload.action, payload.physical_receipt_confirmed, payload.receptacle_pid, payload.upu_receipt?.zona]), [
         [customsCode, 'CUSTOMS_INFO', true, undefined, zone],
         [customsCode, 'CUSTOMS_RETURN', true, receptacle, zone],

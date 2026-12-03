@@ -11,9 +11,11 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\File;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AlertaEmpresaController extends Controller
@@ -24,14 +26,9 @@ class AlertaEmpresaController extends Controller
         $isEmpresaUser = $user?->hasRole('empresa') ?? false;
         $empresaId = $isEmpresaUser ? (int) ($user->empresa_id ?? 0) : null;
 
-        $empresasQuery = Empresa::query()->orderBy('nombre');
-        $usuariosQuery = User::query()
-            ->whereNull('empresa_id')
-            ->orderBy('name');
         $alertasQuery = AlertaEmpresa::query();
 
         if ($isEmpresaUser) {
-            $empresasQuery->whereKey($empresaId);
             $alertasQuery
                 ->whereNotNull('aprobada_at')
                 ->whereHas('empresas', fn ($query) => $query->whereKey($empresaId))
@@ -57,10 +54,7 @@ class AlertaEmpresaController extends Controller
         }
 
         return view('alertas_empresa.index', [
-            'empresas' => $empresasQuery->get(['id', 'nombre', 'sigla', 'codigo_cliente']),
-            'usuariosSinEmpresa' => $isEmpresaUser
-                ? collect()
-                : $usuariosQuery->get(['id', 'name', 'email', 'empresa_id']),
+            ...$this->recipientOptions($empresaId),
             'alertas' => $alertasQuery
                 ->latest('created_at')
                 ->paginate(15),
@@ -70,7 +64,51 @@ class AlertaEmpresaController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $validated = $request->validateWithBag('createAlert', [
+        $this->saveAlert($request);
+
+        return redirect()->route('alertas-empresa.index')->with('success', 'La noticia fue guardada como pendiente. Revísala y apruébala para publicarla.');
+    }
+
+    public function edit(AlertaEmpresa $alertaEmpresa)
+    {
+        Gate::authorize('update', $alertaEmpresa);
+
+        return view('alertas_empresa.edit', [
+            ...$this->recipientOptions(),
+            'alerta' => $alertaEmpresa->load(['empresas:id', 'usuariosDestinatarios:id']),
+        ]);
+    }
+
+    public function update(Request $request, AlertaEmpresa $alertaEmpresa): RedirectResponse
+    {
+        Gate::authorize('update', $alertaEmpresa);
+
+        $this->saveAlert($request, $alertaEmpresa);
+
+        return redirect()->route('alertas-empresa.index')->with('success', 'La alerta fue actualizada.');
+    }
+
+    private function recipientOptions(?int $empresaId = null): array
+    {
+        $empresas = Empresa::query()->orderBy('nombre');
+        if ($empresaId !== null) {
+            $empresas->whereKey($empresaId);
+        }
+
+        return [
+            'empresas' => $empresas->get(['id', 'nombre', 'sigla', 'codigo_cliente']),
+            'usuariosSinEmpresa' => $empresaId !== null ? collect() : User::query()
+                ->whereNull('empresa_id')
+                ->orderBy('name')
+                ->get(['id', 'name', 'email', 'empresa_id']),
+        ];
+    }
+
+    private function saveAlert(Request $request, ?AlertaEmpresa $alertaEmpresa = null): void
+    {
+        $editing = $alertaEmpresa !== null;
+        $errorBag = $editing ? 'editAlert' : 'createAlert';
+        $validated = $request->validateWithBag($errorBag, [
             'titulo' => ['required', 'string', 'max:150'],
             'mensaje' => ['nullable', 'string', 'max:10000'],
             'empresa_ids' => ['nullable', 'array', 'required_without:user_ids'],
@@ -83,9 +121,10 @@ class AlertaEmpresaController extends Controller
                     ->whereNull('empresa_id')
                     ->whereNull('deleted_at')),
             ],
-            'portada' => ['required', File::image()->types(['jpg', 'jpeg', 'png', 'webp'])->max(10 * 1024)],
+            'portada' => [$editing ? 'nullable' : 'required', File::image()->types(['jpg', 'jpeg', 'png', 'webp'])->max(10 * 1024)],
             'pdf' => ['nullable', File::types(['pdf'])->max(50 * 1024)],
-            'vence_at' => ['nullable', 'date', 'after:now'],
+            'vence_at' => $editing ? ['nullable', 'date'] : ['nullable', 'date', 'after:now'],
+            ...($editing ? ['quitar_pdf' => ['sometimes', 'accepted', 'prohibits:pdf']] : []),
         ], [
             'empresa_ids.required_without' => 'Selecciona al menos una empresa o un usuario destinatario.',
             'user_ids.required_without' => 'Selecciona al menos una empresa o un usuario destinatario.',
@@ -94,60 +133,88 @@ class AlertaEmpresaController extends Controller
             'portada.image' => 'La portada debe ser una imagen valida.',
             'pdf.mimes' => 'El documento adjunto debe ser PDF.',
             'vence_at.after' => 'La fecha de vencimiento debe ser posterior a la fecha actual.',
+            'quitar_pdf.prohibits' => 'Puedes quitar el PDF o subir un archivo para reemplazarlo.',
         ]);
 
-        $portadaPath = $request->file('portada')->store('alertas-empresa/portadas', 'public');
-        $pdfPath = $request->file('pdf')?->store('alertas-empresa/documentos', 'public');
-
+        $disk = Storage::disk('public');
+        $portadaPath = $pdfPath = null;
         try {
-            DB::transaction(function () use ($validated, $portadaPath, $pdfPath, $request): void {
-                $alerta = AlertaEmpresa::query()->create([
+            $portadaPath = $request->file('portada')?->store('alertas-empresa/portadas', 'public');
+            $pdfPath = $request->file('pdf')?->store('alertas-empresa/documentos', 'public');
+
+            if ($portadaPath === false || $pdfPath === false) {
+                $failedFile = $portadaPath === false ? 'portada' : 'pdf';
+                throw ValidationException::withMessages([
+                    $failedFile => 'No se pudo guardar el archivo. Intenta subirlo de nuevo.',
+                ])->errorBag($errorBag);
+            }
+
+            $replacedPaths = DB::transaction(function () use ($alertaEmpresa, $validated, $portadaPath, $pdfPath, $request): array {
+                $alerta = $alertaEmpresa === null
+                    ? new AlertaEmpresa(['creado_por' => $request->user()->id, 'publicada_at' => now()])
+                    : AlertaEmpresa::query()->lockForUpdate()->findOrFail($alertaEmpresa->getKey());
+                $previousPaths = array_filter([$alerta->portada_path, $alerta->pdf_path]);
+
+                $alerta->fill([
                     'titulo' => trim($validated['titulo']),
                     'mensaje' => filled($validated['mensaje'] ?? null) ? trim($validated['mensaje']) : null,
-                    'portada_path' => $portadaPath,
-                    'pdf_path' => $pdfPath,
-                    'creado_por' => $request->user()->id,
-                    'publicada_at' => now(),
+                    'portada_path' => $portadaPath ?? $alerta->portada_path,
+                    'pdf_path' => isset($validated['quitar_pdf']) ? null : ($pdfPath ?? $alerta->pdf_path),
                     'vence_at' => $validated['vence_at'] ?? null,
                 ]);
+                $alerta->save();
 
                 $alerta->empresas()->sync($validated['empresa_ids'] ?? []);
                 $alerta->usuariosDestinatarios()->sync($validated['user_ids'] ?? []);
+
+                return array_diff($previousPaths, [$alerta->portada_path, $alerta->pdf_path]);
             });
         } catch (\Throwable $exception) {
-            Storage::disk('public')->delete(array_filter([$portadaPath, $pdfPath]));
+            $disk->delete(array_filter([$portadaPath, $pdfPath]));
             throw $exception;
         }
 
-        return redirect()->route('alertas-empresa.index')->with('success', 'La noticia fue guardada como pendiente. Revísala y apruébala para publicarla.');
+        $disk->delete($replacedPaths);
     }
 
     public function approve(Request $request, AlertaEmpresa $alertaEmpresa): RedirectResponse
     {
-        if ($alertaEmpresa->aprobada_at) {
-            return redirect()->route('alertas-empresa.index')->with('success', 'La noticia ya estaba publicada.');
-        }
+        return DB::transaction(function () use ($request, $alertaEmpresa): RedirectResponse {
+            $alerta = AlertaEmpresa::query()->lockForUpdate()->findOrFail($alertaEmpresa->getKey());
 
-        $validated = $request->validateWithBag('approveAlert', [
-            'titulo' => ['required', 'string', 'max:150'],
-            'mensaje' => ['nullable', 'string', 'max:10000'],
-        ]);
+            if ($alerta->aprobada_at) {
+                return redirect()->route('alertas-empresa.index')->with('success', 'La noticia ya estaba publicada.');
+            }
 
-        $alertaEmpresa->update([
-            'titulo' => trim($validated['titulo']),
-            'mensaje' => filled($validated['mensaje'] ?? null) ? trim($validated['mensaje']) : null,
-            'publicada_at' => now(),
-            'aprobada_at' => now(),
-            'aprobada_por' => $request->user()->id,
-        ]);
+            $validated = $request->validateWithBag('approveAlert', [
+                'titulo' => ['required', 'string', 'max:150'],
+                'mensaje' => ['nullable', 'string', 'max:10000'],
+            ]);
 
-        return redirect()->route('alertas-empresa.index')->with('success', 'La noticia fue corregida, aprobada y publicada para sus destinatarios.');
+            $alerta->update([
+                'titulo' => trim($validated['titulo']),
+                'mensaje' => filled($validated['mensaje'] ?? null) ? trim($validated['mensaje']) : null,
+                'publicada_at' => now(),
+                'aprobada_at' => now(),
+                'aprobada_por' => $request->user()->id,
+            ]);
+
+            return redirect()->route('alertas-empresa.index')->with('success', 'La noticia fue corregida, aprobada y publicada para sus destinatarios.');
+        });
     }
 
     public function destroy(AlertaEmpresa $alertaEmpresa): RedirectResponse
     {
-        $paths = array_filter([$alertaEmpresa->portada_path, $alertaEmpresa->pdf_path]);
-        $alertaEmpresa->delete();
+        $paths = DB::transaction(function () use ($alertaEmpresa): array {
+            $alerta = AlertaEmpresa::query()->lockForUpdate()->findOrFail($alertaEmpresa->getKey());
+            Gate::authorize('delete', $alerta);
+
+            $paths = array_filter([$alerta->portada_path, $alerta->pdf_path]);
+            $alerta->delete();
+
+            return $paths;
+        });
+
         Storage::disk('public')->delete($paths);
 
         return redirect()->route('alertas-empresa.index')->with('success', 'La alerta fue eliminada.');
@@ -155,7 +222,9 @@ class AlertaEmpresaController extends Controller
 
     public function portada(Request $request, AlertaEmpresa $alertaEmpresa): StreamedResponse
     {
-        $this->authorizeRecipient($request, $alertaEmpresa, allowIndexAccess: true);
+        if (Gate::denies('update', $alertaEmpresa)) {
+            $this->authorizeRecipient($request, $alertaEmpresa, allowIndexAccess: true);
+        }
 
         $disk = Storage::disk('public');
         $path = $alertaEmpresa->portada_path;
@@ -176,7 +245,9 @@ class AlertaEmpresaController extends Controller
 
     public function pdf(Request $request, AlertaEmpresa $alertaEmpresa): StreamedResponse
     {
-        $this->authorizeRecipient($request, $alertaEmpresa);
+        if (Gate::denies('update', $alertaEmpresa)) {
+            $this->authorizeRecipient($request, $alertaEmpresa);
+        }
         abort_if(blank($alertaEmpresa->pdf_path) || ! Storage::disk('public')->exists($alertaEmpresa->pdf_path), 404);
 
         return Storage::disk('public')->response($alertaEmpresa->pdf_path, 'alerta-'.$alertaEmpresa->id.'.pdf', [

@@ -24,6 +24,7 @@ class IpsReceptionAuthorizationTest extends TestCase
         parent::setUp();
 
         (require database_path('migrations/2026_11_12_000000_create_paquetes_upu_table.php'))->up();
+        (require database_path('migrations/2026_12_03_120000_add_bandeja_to_paquetes_upu_table.php'))->up();
     }
 
     public static function receptionResults(): array
@@ -84,6 +85,43 @@ class IpsReceptionAuthorizationTest extends TestCase
         $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
         $this->assertTrue($result['selection_removed']);
         $this->assertDatabaseHas('paquetes_upu', ['codigo' => 'PACKAGE01', 'zona' => 'Zona corregida', 'destinatario' => 'Operador']);
+    }
+
+    public function test_legacy_customs_record_skips_the_result_and_requires_physical_return(): void
+    {
+        $request = $this->operationRequest(18, 'CUSTOMS_RETURN');
+        $receptacle = '0c1f439a-c4be-4a45-9d19-d3c540ae116a';
+        $legacy = array_replace($this->package('CUSTOMS_RETURN'), [
+            'event_cd' => 34, 'state_cd' => 1, 'destination_customs_route' => true,
+            'customs_release_status_cd' => null, 'receptacle_pid' => $receptacle,
+        ]);
+        $returned = array_replace($this->package('EMG'), ['event_cd' => 38]);
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('package')->with('PACKAGE01', 18)->times(3)->andReturn(
+            ['package' => $legacy], ['package' => $legacy], ['package' => $returned],
+        );
+        $ips->shouldReceive('event')->once()->with('PACKAGE01', Mockery::on(fn ($payload) =>
+            $payload['event'] === 'CUSTOMS_RETURN' && $payload['expected_event_cd'] === 34
+            && $payload['physical_receipt_confirmed'] === true && $payload['receptacle_pid'] === $receptacle
+            && ! array_key_exists('customs_release_status_cd', $payload)
+        ))->andReturn(['status' => 'succeeded']);
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $tracking->shouldReceive('forget')->once()->with('PACKAGE01');
+        $controller = app(PaquetesIpsController::class);
+
+        $selection = $controller->addInternationalSelection($request, $ips, 'recepcion-oficina')->getData(true);
+        $this->assertSame(['CUSTOMS_RETURN'], $selection['package']['allowed_actions']);
+
+        $request->request->remove('physical_receipt_confirmed');
+        $response = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina');
+        $this->assertSame(422, $response->getStatusCode());
+        $this->assertSame('needs_physical_confirmation', $response->getData(true)['status']);
+
+        $request->merge(['physical_receipt_confirmed' => '1']);
+        $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+        $this->assertSame('succeeded', $result['status']);
+        $this->assertSame(['EMG'], $result['reception_next']['package']['allowed_actions']);
+        $this->assertDatabaseCount('paquetes_upu', 0);
     }
 
     #[DataProvider('receptionResults')]
@@ -179,7 +217,8 @@ class IpsReceptionAuthorizationTest extends TestCase
         $request = $this->operationRequest(18, 'EMG');
         $request->session()->put('ips_international_emg_workbench.7001_office_18', $request->session()->get('ips_workbench.7001_office_18'));
         $request->merge(['upu_receipt' => [
-            'destinatario' => 'Destinatario del modal', 'telefono' => '70011122', 'zona' => 'Zona registrada', 'peso' => '0.140',
+            'destinatario' => 'Destinatario del modal', 'telefono' => '70011122', 'zona' => 'Zona registrada',
+            'bandeja' => 'LP-03', 'peso' => '0.140',
         ]]);
         $ips = Mockery::mock(SitraIpsClient::class);
         $ips->shouldReceive('user')->once()->andReturn($this->snapshot());
@@ -187,6 +226,7 @@ class IpsReceptionAuthorizationTest extends TestCase
         $ips->shouldReceive('event')->once()->with('PACKAGE01', Mockery::on(fn ($payload) =>
             ! array_key_exists('upu_receipt', $payload) && ! array_key_exists('destinatario', $payload)
             && ! array_key_exists('peso', $payload) && ! array_key_exists('zona', $payload)
+            && ! array_key_exists('bandeja', $payload)
         ))->andReturn(['status' => $status]);
         $tracking = Mockery::mock(SitraTrackingEventsClient::class);
         if ($status === 'succeeded') $tracking->shouldReceive('forget')->once();
@@ -197,7 +237,7 @@ class IpsReceptionAuthorizationTest extends TestCase
         if ($status === 'succeeded') {
             $this->assertDatabaseHas('paquetes_upu', [
                 'codigo' => 'PACKAGE01', 'destinatario' => 'Destinatario del modal', 'telefono' => '70011122',
-                'zona' => 'Zona registrada', 'peso' => 0.140, 'destino' => 'LA PAZ',
+                'zona' => 'Zona registrada', 'bandeja' => 'LP-03', 'peso' => 0.140, 'destino' => 'LA PAZ',
             ]);
         }
     }
@@ -207,7 +247,7 @@ class IpsReceptionAuthorizationTest extends TestCase
         $request = $this->operationRequest(18, 'EMG');
         $key = 'ips_international_emg_workbench.7001_office_18';
         $request->session()->put($key, $request->session()->get('ips_workbench.7001_office_18'));
-        $request->merge(['upu_receipt' => ['destinatario' => 'Registro original', 'telefono' => '70011122', 'zona' => 'Zona original', 'peso' => '0.140']]);
+        $request->merge(['upu_receipt' => ['destinatario' => 'Registro original', 'telefono' => '70011122', 'zona' => 'Zona original', 'bandeja' => 'LP-03', 'peso' => '0.140']]);
         $ips = Mockery::mock(SitraIpsClient::class);
         $ips->shouldReceive('user')->once()->andReturn($this->snapshot());
         $ips->shouldReceive('package')->once()->andReturn(['package' => $this->package('EMG')]);
@@ -220,12 +260,12 @@ class IpsReceptionAuthorizationTest extends TestCase
         $this->assertSame('Registro original', $pending['upu_receipt']['destinatario']);
         $this->assertDatabaseCount('paquetes_upu', 0);
         $request->user()->ciudad = 'COCHABAMBA';
-        $request->merge(['upu_receipt' => ['destinatario' => 'Registro cambiado', 'peso' => '9.999']]);
+        $request->merge(['upu_receipt' => ['destinatario' => 'Registro cambiado', 'bandeja' => 'LP-04', 'peso' => '9.999']]);
         $ips->shouldReceive('event')->once()->ordered()->with('PACKAGE01', $pending['payload'])->andReturn(['status' => 'succeeded']);
         $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina');
         $this->assertDatabaseHas('paquetes_upu', [
             'codigo' => 'PACKAGE01', 'destinatario' => 'Registro original', 'telefono' => '70011122',
-            'zona' => 'Zona original', 'peso' => 0.140, 'destino' => 'LA PAZ',
+            'zona' => 'Zona original', 'bandeja' => 'LP-03', 'peso' => 0.140, 'destino' => 'LA PAZ',
         ]);
         $this->assertDatabaseCount('paquetes_upu', 1);
     }
@@ -233,6 +273,7 @@ class IpsReceptionAuthorizationTest extends TestCase
     public static function invalidUpuModalData(): array
     {
         return [[['destinatario' => ''], 'upu_receipt.destinatario'], [['telefono' => str_repeat('1', 65)], 'upu_receipt.telefono'],
+            [['bandeja' => str_repeat('x', 101)], 'upu_receipt.bandeja'],
             [['peso' => '-1'], 'upu_receipt.peso'], [['peso' => '0.1234'], 'upu_receipt.peso'],
             [['codigo' => 'OTHERPACKAGE'], 'upu_receipt'], [['destino' => 'PANDO'], 'upu_receipt']];
     }
@@ -315,6 +356,7 @@ class IpsReceptionAuthorizationTest extends TestCase
         $this->assertSame('uncertain', $pending['status']);
         $this->assertNotEmpty($pending['payload']['idempotency_key']);
         (require database_path('migrations/2026_11_12_000000_create_paquetes_upu_table.php'))->up();
+        (require database_path('migrations/2026_12_03_120000_add_bandeja_to_paquetes_upu_table.php'))->up();
         $ips->shouldReceive('event')->once()->ordered()->with('PACKAGE01', $pending['payload'])->andReturn(['status' => 'succeeded']);
 
         $retry = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
@@ -625,7 +667,7 @@ class IpsReceptionAuthorizationTest extends TestCase
         $request->setLaravelSession(app('session')->driver());
         $request->headers->set('Accept', 'application/json');
         $request->session()->put('ips_workbench.7001'.($office === 17 ? '' : '_office_'.$office), [
-            'PACKAGE01' => ['package' => $this->package($action, $office), 'status' => 'ready', 'payload' => null],
+            'PACKAGE01' => ['package' => $this->package($action, $office), 'office_cd' => $office, 'status' => 'ready', 'payload' => null],
         ]);
 
         return $request;
