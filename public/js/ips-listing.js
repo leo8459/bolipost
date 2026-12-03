@@ -5,6 +5,7 @@
     if (!listing || !status) return;
     let activeRequest;
     const workspace = document.querySelector('.ips-workspace');
+    const officeTray = document.getElementById('ips-office-tray');
     const fixedWorkflow = workspace?.dataset.workflowAction || '';
     const scanEnabled = workspace?.dataset.scanEnabled === '1';
     let deliveryScanTyping = {input: null, startedAt: 0, lastAt: 0, characters: 0};
@@ -31,7 +32,18 @@
         return url;
     }
 
-    async function load(url, push = true) {
+    function packageActionCell(code) {
+        const codeCell = [...listing.querySelectorAll('.ips-code')]
+            .find(node => node.textContent.trim().toUpperCase() === code.toUpperCase());
+        return codeCell?.closest('tr')?.querySelector('td:last-child');
+    }
+
+    function showDeliveryRegistered(code) {
+        const cell = packageActionCell(code);
+        if (cell) cell.innerHTML = '<span class="text-success"><i class="fas fa-check" aria-hidden="true"></i> Entrega registrada</span>';
+    }
+
+    async function load(url, push = true, selectionMessage = '') {
         if (url.origin !== location.origin || url.pathname !== location.pathname) {
             location.assign(url.href);
             return;
@@ -46,8 +58,9 @@
         const bandejaQuery = url.searchParams.get('bandeja')?.trim() || '';
         const codeLookup = /^[A-Z]{2}\d/i.test(recipientQuery);
         const localLookup = bandejaQuery !== '' || (recipientQuery !== '' && !codeLookup);
-        status.textContent = localLookup ? 'Buscando paquetes en BoliPost…'
-            : (codeLookup ? 'Buscando código en IPS…' : 'Actualizando paquetes…');
+        status.textContent = selectionMessage ? 'Volviendo al listado de pendientes…'
+            : (localLookup ? 'Buscando paquetes en BoliPost…'
+                : (codeLookup ? 'Buscando código en IPS…' : 'Actualizando paquetes…'));
         try {
             const response = await fetch(url.href, {
                 signal: request.signal,
@@ -84,20 +97,38 @@
                 }
             }
             if (push) history.pushState(null, '', url.href);
-            status.hidden = true;
+            status.hidden = !selectionMessage;
+            if (selectionMessage) status.textContent = selectionMessage;
             return true;
         } catch (error) {
             if (request !== activeRequest || error.name === 'AbortError') return;
             listing.classList.add('is-stale');
             listing.querySelectorAll('.ips-selection-add button').forEach(button => { button.disabled = true; });
             status.hidden = false;
-            status.textContent = localLookup
-                ? 'No se pudo buscar en BoliPost. Se mantienen resultados anteriores, que pueden no corresponder a esta búsqueda. Vuelve a intentar antes de agregar paquetes.'
-                : 'No se pudo consultar IPS. Se mantienen resultados anteriores, que pueden no corresponder a esta búsqueda. Vuelve a intentar antes de agregar paquetes.';
+            status.textContent = selectionMessage
+                ? 'La bandeja se actualizó. No se pudo volver al listado de pendientes. Pulsa «Limpiar» para reintentar.'
+                : (localLookup
+                    ? 'No se pudo buscar en BoliPost. Se mantienen resultados anteriores, que pueden no corresponder a esta búsqueda. Vuelve a intentar antes de agregar paquetes.'
+                    : 'No se pudo consultar IPS. Se mantienen resultados anteriores, que pueden no corresponder a esta búsqueda. Vuelve a intentar antes de agregar paquetes.');
             return false;
         } finally {
             if (request === activeRequest) listing.removeAttribute('aria-busy');
         }
+    }
+
+    function deliverySearchToClear() {
+        const clear = listing.querySelector('[data-clear-after-selection]');
+        if (clear) return {clear, request: activeRequest};
+    }
+
+    function restorePendingListing(search, message) {
+        if (!search?.clear.isConnected || search.request !== activeRequest) return false;
+        load(new URL(search.clear.href, location.href), true, message).then(loaded => {
+            if (loaded && document.activeElement === document.body) {
+                listing.querySelector('#ips-code')?.focus({preventScroll: true});
+            }
+        });
+        return true;
     }
 
     const scanQueue = [];
@@ -128,7 +159,8 @@
     });
 
     listing.addEventListener('click', event => {
-        if (!event.target.closest('.ips-search-submit')) return;
+        const button = event.target.closest('.ips-search-submit');
+        if (!button || (event.detail === 0 && document.activeElement !== button)) return;
         searchButtonClicked = true;
         window.setTimeout(() => { searchButtonClicked = false; }, 0);
     });
@@ -144,6 +176,7 @@
     }
 
     async function addSelectionForm(addForm, scanned = false) {
+        const deliverySearch = deliverySearchToClear();
         const button = addForm.querySelector('button');
         button.disabled = true;
         button.textContent = 'Guardando...';
@@ -157,11 +190,12 @@
             const result = await response.json().catch(() => ({}));
             if (result.error_code === 'already_received') showAlreadyReceived(result.code);
             if (!response.ok || !result.code) throw new Error(result.message || 'No se pudo guardar el paquete.');
-            const row = addForm.closest('tr');
-            row.querySelector('td:last-child').innerHTML = '<span class="text-success"><i class="fas fa-check"></i> En bandeja</span>';
+            const actionCell = packageActionCell(result.code);
+            if (actionCell) actionCell.innerHTML = '<span class="text-success"><i class="fas fa-check"></i> En bandeja</span>';
             const trayCount = document.getElementById('ips-tray-count');
             if (trayCount) trayCount.textContent = result.count + '/50 paquetes';
             window.dispatchEvent(new CustomEvent('ips:selection-added', {detail: {...result, scanned}}));
+            if (restorePendingListing(deliverySearch, 'Paquete agregado a la bandeja. Puedes buscar o seleccionar otro.')) return true;
             if (scanQueue.length) processScanQueue();
             status.hidden = false;
             status.textContent = workspace?.dataset.smartReception === '1'
@@ -171,7 +205,8 @@
                 : result.route_mismatch_receipt
                 ? 'Paquete con ruta a otra oficina agregado para revisar la recepción física. Confirma la diferencia de ruta en la bandeja antes de procesar.'
                 : (scanned ? 'Paquete agregado al lote. Escanea el siguiente.' : 'Paquete guardado en la bandeja.');
-            setTimeout(() => { status.hidden = true; }, 3000);
+            const message = status.textContent;
+            setTimeout(() => { if (status.textContent === message) status.hidden = true; }, 3000);
             return true;
         } catch (error) {
             button.disabled = false;
@@ -190,6 +225,9 @@
     async function processScanQueue() {
         if (processingScans) return;
         processingScans = true;
+        const deliverySearch = deliverySearchToClear();
+        let addedPackage = false;
+        let scanError = '';
         const workspace = document.querySelector('.ips-workspace');
         while (scanQueue.length) {
             const code = scanQueue.shift();
@@ -240,13 +278,12 @@
                     }
                     throw new Error(result.message || 'IPS no habilita este paquete para el paso actual.');
                 }
-                const codeCell = [...listing.querySelectorAll('.ips-code')]
-                    .find(node => node.textContent.trim().toUpperCase() === code);
-                const actionCell = codeCell?.closest('tr')?.querySelector('td:last-child');
+                const actionCell = packageActionCell(code);
                 if (actionCell) actionCell.innerHTML = '<span class="text-success"><i class="fas fa-check"></i> En bandeja</span>';
                 const trayCount = document.getElementById('ips-tray-count');
                 if (trayCount) trayCount.textContent = result.count + '/50 paquetes';
                 window.dispatchEvent(new CustomEvent('ips:selection-added', {detail: {...result, scanned: true}}));
+                addedPackage = true;
                 status.hidden = false;
                 status.textContent = workspace?.dataset.smartReception === '1'
                     ? 'Revisa en el modal el paso habilitado por IPS para este paquete.'
@@ -259,10 +296,11 @@
                     : 'Paquete agregado al lote. Escanea el siguiente.';
             } catch (error) {
                 status.hidden = false;
-                status.textContent = error.message;
+                status.textContent = scanError = error.message;
             }
         }
         processingScans = false;
+        if (addedPackage && restorePendingListing(deliverySearch, scanError || 'Bandeja actualizada. Puedes escanear el siguiente paquete.')) return;
         if (!document.querySelector('dialog[open]')) listing.querySelector('#ips-code')?.focus();
     }
     listing.addEventListener('submit', event => {
@@ -332,6 +370,13 @@
         load(searchUrl(input.form));
     });
     listing.addEventListener('click', event => {
+        const trayLink = event.target.closest('.ips-office-tray-link');
+        if (trayLink && officeTray && event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey) {
+            event.preventDefault();
+            officeTray.focus({preventScroll: true});
+            officeTray.scrollIntoView({block: 'start'});
+            return;
+        }
         const receivedButton = event.target.closest('.ips-already-received');
         if (receivedButton) {
             showAlreadyReceived(receivedButton.dataset.code);
@@ -342,11 +387,15 @@
         event.preventDefault();
         load(new URL(link.href, location.href));
     });
+    window.addEventListener('ips:delivery-registered', event => showDeliveryRegistered(event.detail.code));
     window.addEventListener('ips:selection-removed', event => {
         const code = event.detail?.code;
         if (!code) return;
-        const codeCell = [...listing.querySelectorAll('.ips-code')].find(node => node.textContent.trim() === code);
-        const cell = codeCell?.closest('tr')?.querySelector('td:last-child');
+        if (event.detail.delivered) {
+            showDeliveryRegistered(code);
+            return;
+        }
+        const cell = packageActionCell(code);
         if (cell && event.detail.received) {
             const button = document.createElement('button');
             button.type = 'button';

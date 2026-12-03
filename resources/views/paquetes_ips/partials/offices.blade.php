@@ -1,19 +1,29 @@
 @if(!empty($combinedOffices))
-    <section class="card mb-3" aria-label="Oficinas IPS unificadas">
+    @if(!empty($compactOfficeContext))
+        <details class="ips-office-context">
+            <summary>Ver las {{ count($combinedOffices) }} oficinas incluidas</summary>
+    @else
+        <section class="card mb-3" aria-label="Oficinas IPS unificadas">
+    @endif
         <div class="card-body py-3">
-            <strong>Trabajando con las {{ count($combinedOffices) }} oficinas de La Paz</strong>
-            <p class="small text-muted mb-2">Todos sus paquetes aparecen en una sola tabla y bandeja. Cada recepción y entrega se registra en la oficina correspondiente al paquete.</p>
+            @if(empty($compactOfficeContext))<strong>Trabajando con las {{ count($combinedOffices) }} oficinas de La Paz</strong>@endif
+            <p class="small text-muted mb-2">@if(empty($compactOfficeContext))Todos sus paquetes aparecen en una sola tabla y bandeja. @endif Cada recepción y entrega se registra en la oficina correspondiente al paquete.</p>
             <div class="d-flex flex-wrap" style="gap: .5rem">
                 @foreach($combinedOffices as $assignedOffice)
                     <span class="badge badge-primary px-3 py-2">{{ $assignedOffice['office_name'] }} · {{ $assignedOffice['office_fcd'] }}</span>
                 @endforeach
             </div>
         </div>
-    </section>
+    @if(!empty($compactOfficeContext))</details>@else</section>@endif
 @elseif($link && count($link->offices()) > 1)
-    <section class="card mb-3" aria-label="Oficinas IPS asignadas">
+    @if(!empty($compactOfficeContext))
+        <details class="ips-office-context">
+            <summary>Abrir otra oficina</summary>
+    @else
+        <section class="card mb-3" aria-label="Oficinas IPS asignadas">
+    @endif
         <div class="card-body py-3">
-            <strong>Trabajando en {{ $link->ips_office_name ?: 'Oficina '.$link->ips_office_cd }}</strong>
+            @if(empty($compactOfficeContext))<strong>Trabajando en {{ $link->ips_office_name ?: 'Oficina '.$link->ips_office_cd }}</strong>@endif
             <p class="small text-muted mb-2">Puedes abrir varias oficinas a la vez. Cada pestaña conserva su propia bandeja y sus operaciones pendientes.</p>
             <div class="d-flex flex-wrap" style="gap: .5rem">
                 @php
@@ -32,5 +42,5 @@
                 @endforeach
             </div>
         </div>
-    </section>
+    @if(!empty($compactOfficeContext))</details>@else</section>@endif
 @endif

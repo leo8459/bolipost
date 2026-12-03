@@ -64,7 +64,7 @@ class IpsReceptionAuthorizationTest extends TestCase
         $tracking = Mockery::mock(SitraTrackingEventsClient::class);
         $tracking->shouldReceive('forget')->with('PACKAGE01')->times(3);
         $controller = app(PaquetesIpsController::class);
-        $draft = ['zona' => 'Zona corregida', 'destinatario' => null, 'peso' => null];
+        $draft = ['zona' => 'Zona corregida', 'destinatario' => null, 'peso' => null, 'bandeja' => 'LP-01'];
         $request->merge(['customs_release_status_cd' => 'IA9', 'upu_receipt' => $draft]);
 
         $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
@@ -75,7 +75,8 @@ class IpsReceptionAuthorizationTest extends TestCase
         $this->assertDatabaseCount('paquetes_upu', 0);
         $this->assertSame($result, $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true));
 
-        $request->merge(['action' => 'CUSTOMS_RETURN', 'receptacle_pid' => $receptacle]);
+        $draft['bandeja'] = 'LP-01B';
+        $request->merge(['action' => 'CUSTOMS_RETURN', 'receptacle_pid' => $receptacle, 'upu_receipt' => $draft]);
         $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
         $this->assertSame(['EMG'], $result['reception_next']['package']['allowed_actions']);
         $this->assertSame($draft, $request->session()->get($key)['PACKAGE01']['upu_draft']);
@@ -84,7 +85,9 @@ class IpsReceptionAuthorizationTest extends TestCase
         $request->merge(['action' => 'EMG', 'upu_receipt' => array_replace($draft, ['destinatario' => 'Operador', 'peso' => '1.275'])]);
         $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
         $this->assertTrue($result['selection_removed']);
-        $this->assertDatabaseHas('paquetes_upu', ['codigo' => 'PACKAGE01', 'zona' => 'Zona corregida', 'destinatario' => 'Operador']);
+        $this->assertDatabaseHas('paquetes_upu', [
+            'codigo' => 'PACKAGE01', 'zona' => 'Zona corregida', 'destinatario' => 'Operador', 'bandeja' => 'LP-01B',
+        ]);
     }
 
     public function test_legacy_customs_record_skips_the_result_and_requires_physical_return(): void

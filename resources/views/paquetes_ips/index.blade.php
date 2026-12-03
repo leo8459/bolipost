@@ -1,10 +1,14 @@
 @extends('adminlte::page')
 @section('title', $deliveryOnly ? 'Entrega de paquetes | IPS' : (in_array($workflowAction ?? '', ['EMR', 'EMG', 'CUSTOMS_RETURN'], true) ? 'Recepción de paquetes | IPS' : 'IPS'))
 @section('content')
-@include('paquetes_ips.partials.offices')
+@php($officeWorkbench = ($workflowAction ?? '') === 'EMG' || ($warehouseView === 'por-entregar' && $deliveryOnly))
+@php($officeDelivery = $officeWorkbench && $deliveryOnly)
+@unless($officeWorkbench)
+    @include('paquetes_ips.partials.offices')
+@endunless
 @php($workbenchMode = $deliveryOnly ? 'delivery' : (in_array($workflowAction ?? '', ['EMR', 'EMG', 'CUSTOMS_RETURN'], true) ? 'reception' : ''))
 @php($receiptPreferredOffice = collect($combinedOffices ?? [])->firstWhere('office_fcd', 'BOLPBB'))
-<div class="ips-workspace" data-mode="{{ $workbenchMode }}" data-smart-reception="{{ !empty($smartReception) ? '1' : '0' }}" data-receipt-preferred-office="{{ $receiptPreferredOffice['office_cd'] ?? ($link?->ips_office_cd ?? '') }}" data-upu-destination="{{ auth()->user()?->ciudad ?? '' }}" data-combined-offices="{{ empty($combinedOffices) ? '' : implode('_', array_column($combinedOffices, 'office_cd')) }}" data-delivery-only="{{ $deliveryOnly ? '1' : '0' }}" data-courier-only="{{ $courierOnly ? '1' : '0' }}" data-workflow-action="{{ $workflowAction ?? '' }}" data-scan-enabled="{{ $readOnly ? '0' : '1' }}" data-preferred-receptacle="{{ $preferredReceptaclePid ?? '' }}" data-add-label="{{ ($workflowAction ?? null) ? 'Agregar al paso' : (($deliveryOnly ?? false) ? 'Agregar a entrega' : 'Agregar') }}" data-selection-add-url="{{ $selectionAddUrl }}" data-operate-url="{{ $operateUrl }}">
+<div class="ips-workspace {{ $officeWorkbench ? 'ips-office-workbench' : '' }}" data-mode="{{ $workbenchMode }}" data-smart-reception="{{ !empty($smartReception) ? '1' : '0' }}" data-receipt-preferred-office="{{ $receiptPreferredOffice['office_cd'] ?? ($link?->ips_office_cd ?? '') }}" data-upu-destination="{{ auth()->user()?->ciudad ?? '' }}" data-combined-offices="{{ empty($combinedOffices) ? '' : implode('_', array_column($combinedOffices, 'office_cd')) }}" data-delivery-only="{{ $deliveryOnly ? '1' : '0' }}" data-courier-only="{{ $courierOnly ? '1' : '0' }}" data-workflow-action="{{ $workflowAction ?? '' }}" data-scan-enabled="{{ $readOnly ? '0' : '1' }}" data-preferred-receptacle="{{ $preferredReceptaclePid ?? '' }}" data-add-label="{{ ($workflowAction ?? null) === 'EMG' ? 'Agregar a recepción' : (($workflowAction ?? null) ? 'Agregar al paso' : ($deliveryOnly ? 'Agregar a entrega' : 'Agregar')) }}" data-selection-add-url="{{ $selectionAddUrl }}" data-operate-url="{{ $operateUrl }}">
     @if($workbenchMode)
         @include('paquetes_ips.partials.workbench-heading')
     @elseif(!$warehouseView && ($workflowAction ?? null) !== 'EDN')
@@ -19,8 +23,9 @@
         @endif
     </header>
     @endif
-    @if(($workflowAction ?? '') === 'EMG' || ($warehouseView === 'por-entregar' && $deliveryOnly))
+    @if($officeWorkbench)
         @include('paquetes_ips.partials.receipt-delivery-navigation')
+        @include('paquetes_ips.partials.offices', ['compactOfficeContext' => true])
     @endif
     @if(session('success'))<div class="alert alert-success" role="status">{{ session('success') }}</div>@endif
     @if($errors->any())<div class="alert alert-danger" role="alert">{{ $errors->first() }}</div>@endif
@@ -96,9 +101,12 @@
             @include('paquetes_ips.partials.listing')
         </main>
         @unless($readOnly)
-        <aside class="ips-panel ips-tray" aria-label="{{ $workbenchMode === 'delivery' ? 'Bandeja de entrega' : ($workbenchMode === 'reception' ? 'Lote de recepción' : 'Bandeja de trabajo') }}">
-            <div class="ips-panel-header"><h2><i class="fas fa-clipboard-list mr-2"></i><span id="ips-tray-title">{{ $courierOnly ? 'Mi reparto' : ($deliveryOnly ? 'Procesar entregas' : (($workflowAction ?? null) ? $operationLabel.' · por registrar' : 'Tu bandeja')) }}</span></h2><span id="ips-tray-count">{{ count($selection) }}/50 en bandeja</span></div>
+        <aside class="ips-panel ips-tray" @if($officeWorkbench) id="ips-office-tray" tabindex="-1" @endif aria-labelledby="ips-tray-title">
+            <div class="ips-panel-header"><h2><i class="fas fa-clipboard-list mr-2" aria-hidden="true"></i><span id="ips-tray-title">{{ $officeWorkbench ? ($officeDelivery ? 'Bandeja de entrega' : 'Bandeja de recepción') : ($courierOnly ? 'Mi reparto' : ($deliveryOnly ? 'Procesar entregas' : (($workflowAction ?? null) ? $operationLabel.' · por registrar' : 'Tu bandeja'))) }}</span></h2><span id="ips-tray-count" @if($officeWorkbench) title="Capacidad de la bandeja" @endif>{{ count($selection) }}/50{{ $officeWorkbench ? '' : ' en bandeja' }}</span></div>
             <div class="ips-tray-body">
+                @if($officeDelivery)
+                    <p id="ips-delivery-instructions" @if(!$selection) hidden @endif>Marca los paquetes que vas a entregar y elige una modalidad para cada uno.</p>
+                @endif
                 @if(!$deliveryOnly && !($workflowAction ?? null))
                     <p>{{ ($workflowAction ?? null) ? 'Agrega envíos habilitados para este paso. La bandeja se conserva mientras escaneas o consultas otros códigos.' : 'Agrega los resultados que quieras trabajar. La lista se conserva mientras buscas otros paquetes.' }}</p>
                 @endif
@@ -126,7 +134,9 @@
                         </div>
                     </section>
                 @else
-                    @if(in_array($operationGroup ?? '', ['recepcion', 'ruta'], true))
+                    @if($officeWorkbench)
+                        <label for="ips-action" class="sr-only">Movimiento a registrar</label>
+                    @elseif(in_array($operationGroup ?? '', ['recepcion', 'ruta'], true))
                         <h3 class="ips-action-heading">Paquetes del lote</h3>
                     @else
                         <label for="ips-action">{{ ($workflowAction ?? null) ? 'Paso del recorrido' : 'Movimiento a registrar' }}</label>
@@ -166,13 +176,19 @@
                     </div>
                 @endif
                 <div class="ips-tray-items">
+                    @if($officeWorkbench)
+                        <div class="ips-empty" id="ips-office-tray-empty" @if(count($selection)) hidden @endif>
+                            <i class="fas fa-inbox" aria-hidden="true"></i>
+                            <p><strong>La bandeja está vacía</strong><br>{{ $officeDelivery ? 'Busca un envío y agrégalo para preparar la entrega.' : 'Escanea un paquete o agrégalo desde la lista para revisar su recepción.' }}</p>
+                        </div>
+                    @endif
                     @forelse($selection as $code=>$entry)
                         @php($upuFormData = $entry['upu_receipt'] ?? array_replace(['destinatario' => $entry['package']['recipient'] ?? '', 'telefono' => $entry['package']['phone'] ?? '', 'zona' => $entry['package']['address'] ?? '', 'peso' => $entry['package']['weight_kg'] ?? ''], $entry['upu_draft'] ?? []))
                         <article class="ips-tray-item" data-code="{{ $code }}" data-event="{{ (int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0) }}" data-actions="{{ implode(',', $entry['package']['allowed_actions'] ?? []) }}" data-status="{{ $entry['status'] }}" data-payload-action="{{ $entry['payload']['event'] ?? '' }}" data-customs-return="{{ in_array((int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0), [31, 34, 1251], true) && (int) ($entry['package']['state_cd'] ?? -1) === 1 ? '1' : '0' }}" data-route-mismatch="{{ !empty($entry['route_mismatch_receipt']) ? '1' : '0' }}" data-destination-missing-receipt="{{ !empty($entry['package']['destination_missing_receipt']) ? '1' : '0' }}" data-receptacle-pid="{{ $entry['receptacle_pid'] ?? $entry['package']['receptacle_pid'] ?? '' }}" data-same-office-receipt="{{ !empty($entry['package']['same_office_receipt']) ? '1' : '0' }}" data-receipt-offices="{{ json_encode($entry['package']['receipt_office_options'] ?? []) }}" data-receipt-locked-office="{{ $entry['package']['receipt_office_locked_cd'] ?? '' }}" data-workbench-office-cd="{{ $entry['office_cd'] ?? $entry['package']['workbench_office_cd'] ?? '' }}" data-upu-receipt="{{ json_encode($upuFormData) }}">
-                            <div class="d-flex align-items-center"><input class="ips-choice mr-2" type="checkbox" aria-label="Seleccionar {{ $code }}" @if($deliveryOnly) hidden @endif><strong>{{ $code }}</strong>
+                            <div class="d-flex align-items-center"><input class="ips-choice mr-2" type="checkbox" aria-label="Seleccionar {{ $code }}" @if($deliveryOnly && !$officeDelivery) hidden @endif><strong>{{ $code }}</strong>
                                 @unless(in_array($entry['status'],['processing','uncertain'],true))<form class="ml-auto ips-selection-remove" method="POST" action="{{ route($selectionRemoveRouteName, \App\Support\IpsOfficeContext::parameters(request(), ($workflowAction ?? null) ? (['section' => $section, 'codigo' => $code] + (($workflowAction === 'CUSTOMS_RETURN' && !empty($entry['receptacle_pid'])) ? ['receptacle_pid' => $entry['receptacle_pid']] : [])) : ['codigo' => $code])) }}">@csrf @method('DELETE')<button type="submit" class="btn btn-sm text-muted" aria-label="Quitar {{ $code }}"><i class="fas fa-times"></i></button></form>@endunless
                             </div>
-                            <small class="ips-item-stage">Etapa actual · {{ $entry['package']['stage']['label'] }}</small>
+                            <small class="ips-item-stage">{{ $officeDelivery && $entry['status'] === 'succeeded' ? 'Entrega registrada' : 'Etapa actual · '.$entry['package']['stage']['label'] }}</small>
                             @if(!empty($entry['package']['workbench_office_name']))<small class="ips-item-office"><i class="fas fa-building mr-1" aria-hidden="true"></i>{{ !empty($entry['needs_receipt_office']) ? 'Oficina de recepción asignada automáticamente' : $entry['package']['workbench_office_name'] }}</small>@endif
                             @if(($workflowAction ?? '') === 'EMG')
                                 <div class="ips-upu-zone-fields mt-2">
@@ -195,10 +211,12 @@
                             <div class="ips-sack-fields mt-2" hidden><label class="ips-field-label">Saca nacional abierta</label><select class="form-control form-control-sm ips-domestic-receptacle" @disabled(!empty($entry['payload']))><option value="">Seleccionar saca</option>@foreach(($entry['package']['domestic_receptacles'] ?? []) as $receptacle)<option value="{{ data_get($receptacle, 'DOM_REC_PID') }}" @selected((string) ($entry['payload']['domestic_receptacle_pid'] ?? '') === (string) data_get($receptacle, 'DOM_REC_PID'))>{{ data_get($receptacle, 'DOM_REC_FID') }} · destino {{ data_get($receptacle, 'DEST_OWN_OFFICE_CD') }} · {{ data_get($receptacle, 'MAILITEMCNT', 0) }} envíos</option>@endforeach</select></div>
                             <small class="ips-item-message" role="status" @if(empty($entry['message'])) hidden @endif>{{ $entry['message'] }}</small>
                             <input class="form-control form-control-sm ips-signatory mt-2" maxlength="64" value="{{ $entry['payload']['signatory'] ?? '' }}" placeholder="Persona que recibió (opcional)" aria-label="Receptor real de {{ $code }}" hidden @disabled(!empty($entry['payload']))>
-                            <div class="ips-delivery-fields mt-2" hidden><label class="ips-field-label">Modalidad efectiva de entrega</label>@if($courierOnly)<input type="hidden" class="ips-delivery-mode" value="DOMICILIARIA"><span class="d-block">Cartero · domiciliaria</span>@else<select class="form-control form-control-sm ips-delivery-mode" @disabled(!empty($entry['payload']))><option value="">Seleccionar modalidad</option><option value="NO_DOMICILIARIA" @selected(($entry['payload']['delivery_mode'] ?? '') === 'NO_DOMICILIARIA')>Ventanilla · no domiciliaria</option><option value="DOMICILIARIA" @selected(($entry['payload']['delivery_mode'] ?? '') === 'DOMICILIARIA')>Cartero · domiciliaria</option></select>@endif</div>
+                            <div class="ips-delivery-fields mt-2" hidden><label class="ips-field-label" for="ips-delivery-mode-{{ $code }}">Modalidad de entrega</label>@if($courierOnly)<input type="hidden" class="ips-delivery-mode" value="DOMICILIARIA"><span class="d-block">Cartero · domiciliaria</span>@else<select id="ips-delivery-mode-{{ $code }}" class="form-control form-control-sm ips-delivery-mode" @disabled(!empty($entry['payload']))><option value="">Seleccionar modalidad</option><option value="NO_DOMICILIARIA" @selected(($entry['payload']['delivery_mode'] ?? '') === 'NO_DOMICILIARIA')>Ventanilla · no domiciliaria</option><option value="DOMICILIARIA" @selected(($entry['payload']['delivery_mode'] ?? '') === 'DOMICILIARIA')>Cartero · domiciliaria</option></select>@endif</div>
                             <div class="ips-attempt-fields mt-2" hidden><label class="ips-field-label">Motivo del intento fallido</label><select class="form-control form-control-sm ips-nondelivery-reason" @disabled(!empty($entry['payload']))><option value="">Seleccionar motivo</option>@foreach(($catalog['non_delivery_reasons'] ?? []) as $reason)<option value="{{ data_get($reason, 'NON_DELIVERY_REASON_CD') }}" @selected((string) ($entry['payload']['non_delivery_reason'] ?? '') === (string) data_get($reason, 'NON_DELIVERY_REASON_CD'))>{{ data_get($reason, 'NON_DELIVERY_REASON_NM') }}</option>@endforeach</select><label class="ips-field-label mt-2">Medida aplicada</label><select class="form-control form-control-sm ips-nondelivery-measure" @disabled(!empty($entry['payload']))><option value="">Seleccionar medida</option>@foreach(($catalog['non_delivery_measures'] ?? []) as $measure)<option value="{{ data_get($measure, 'NON_DELIVERY_MEASURE_CD') }}" @selected((string) ($entry['payload']['non_delivery_measure'] ?? '') === (string) data_get($measure, 'NON_DELIVERY_MEASURE_CD'))>{{ data_get($measure, 'NON_DELIVERY_MEASURE_NM') }}</option>@endforeach</select></div>
                         </article>
-                    @empty<div class="ips-empty"><i class="fas fa-inbox"></i><p>Tu bandeja está vacía.<br>Busca un paquete y pulsa Agregar.</p></div>@endforelse
+                    @empty
+                        @unless($officeWorkbench)<div class="ips-empty"><i class="fas fa-inbox"></i><p>Tu bandeja está vacía.<br>Busca un paquete y pulsa Agregar.</p></div>@endunless
+                    @endforelse
                 </div>
                 @if($deliveryOnly || ($workflowAction ?? '') === 'HANDOVER_AGENT')
                     @php($pendingDeliveryAgents = collect($selection)->pluck('payload.delivery_agent_cd')->filter()->unique()->values())
@@ -238,7 +256,7 @@
                         </select>
                     </div>
                 @endif
-                <button id="ips-process" class="btn btn-primary btn-block mt-3" disabled>Selecciona paquetes compatibles</button>
+                <button id="ips-process" class="btn btn-primary btn-block mt-3" disabled>{{ $officeWorkbench ? ($officeDelivery ? 'Revisar entrega' : 'Revisar recepción') : 'Selecciona paquetes compatibles' }}</button>
                 @if($workflowAction)<button id="ips-clear-completed" class="btn btn-outline-primary btn-block mt-2" type="button" hidden>Preparar siguiente lote</button>@endif
                 <p id="ips-progress" role="status" aria-live="polite" class="ips-help"></p>
                 <button id="ips-receipt-summary-open" class="btn btn-outline-primary btn-block" type="button" hidden>{{ $deliveryOnly ? 'Ver resumen de entrega' : 'Ver resumen de recepción' }}</button>
@@ -386,38 +404,6 @@
 .ips-flow{background:#fff;border:1px solid #dce6f1;border-radius:14px;padding:18px 20px;margin:0 0 18px;box-shadow:0 5px 20px #17314d08}.ips-flow-heading{display:flex;justify-content:space-between;gap:16px;align-items:center}.ips-flow-heading h2{font-size:1rem;font-weight:700;color:#234f8b;margin:0 0 3px}.ips-flow-heading p,.ips-flow-heading>span{font-size:.78rem;color:#697b90;margin:0}.ips-flow-heading>span{white-space:nowrap;font-weight:700}.ips-flow-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));list-style:none;padding:0;margin:18px 0;gap:8px}.ips-flow-steps li{min-width:0}.ips-flow-steps a{display:flex;gap:9px;align-items:center;height:100%;padding:10px;border:1px solid #e1e8f0;border-radius:10px;color:#64758a;font-size:.78rem;text-decoration:none}.ips-flow-steps li.is-current a{background:#edf4ff;border-color:#7fa9de;color:#1e4d87;font-weight:700}.ips-flow-number{display:grid;place-items:center;flex:0 0 28px;height:28px;border-radius:50%;background:#edf1f6;font-weight:700}.ips-flow-steps li.is-current .ips-flow-number{background:#234f8b;color:#fff}.ips-flow-steps small{display:block;font-size:.68rem;color:#7a8ba0;margin-top:2px}.ips-flow-rules{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;border-top:1px solid #edf1f6;padding-top:12px}.ips-flow-rules p{font-size:.76rem;color:#60748a;margin:0}.ips-flow-rules strong{color:#294c72}.ips-receipt-confirm-label{display:flex;gap:4px;align-items:flex-start;font-size:.78rem;color:#284e75;cursor:pointer}.ips-receipt-confirm-label input{margin-top:3px}
 .ips-workspace{padding:24px 5px 24px}
 .ips-layout{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:20px;align-items:start}.ips-main{min-width:0}.ips-panel{background:white;border:1px solid #e0e7ef;border-radius:14px;box-shadow:0 5px 20px #17314d08;overflow:hidden}.ips-panel-header{display:flex;justify-content:space-between;align-items:center;padding:18px 20px;background:#234f8b;color:white;gap:12px}.ips-panel-header h2{font-size:1.05rem;font-weight:700;margin:0}.ips-panel-header>span{font-size:.78rem;white-space:nowrap}.ips-search{padding:20px;display:flex;gap:10px}.ips-search input{flex:1;min-width:100px}.ips-tabs{display:flex;gap:5px;padding:0 20px 15px;overflow:auto}.ips-tabs a{padding:8px 12px;border-radius:8px;color:#54687e;font-size:.8rem;white-space:nowrap}.ips-tabs a.is-active{background:#eaf1fc;color:#214c84;font-weight:700}.ips-table{margin:0}.ips-table th{background:#f0f4f9;font-size:.75rem;color:#315279;border-top:1px solid #e3eaf2;white-space:nowrap}.ips-table td{font-size:.8rem;padding:15px 12px;vertical-align:middle;border-color:#edf1f6}.ips-table small{display:block;color:#76869a;margin-top:5px;min-width:85px}.ips-code{color:#234f8b;white-space:nowrap}.ips-table .badge{white-space:normal;text-align:left;font-size:.74rem;line-height:1.5}.ips-pagination{display:flex;justify-content:space-between;align-items:center;padding:18px 20px;gap:10px;flex-wrap:wrap;font-size:.8rem;color:#5b6d82}.ips-pagination .pagination{margin:0}.ips-footnote{padding:14px 2px;font-size:.78rem}
-.ips-table--pending-delivery .ips-address-column {
-    width: 26%;
-    min-width: 16rem;
-}
-.ips-address {
-    display: flex;
-    align-items: baseline;
-    gap: .65rem;
-    padding: .55rem .7rem;
-    border: 1px solid #e0eaf5;
-    border-radius: .55rem;
-    background: #f4f8fc;
-    color: #263e59;
-    font-size: 1rem;
-    line-height: 1.45;
-}
-.ips-address i {
-    color: #315b84;
-    font-size: .85rem;
-}
-.ips-address span {
-    min-width: 0;
-    white-space: pre-line;
-    overflow-wrap: anywhere;
-}
-@media (max-width: 767.98px) {
-    table.responsive-card-table.ips-table--pending-delivery > tbody > tr > td.ips-address-column {
-        grid-template-columns: minmax(0, 1fr);
-        gap: .35rem;
-        text-align: left !important;
-    }
-}
 .ips-setup-state{max-width:760px;margin:36px auto}.ips-setup-state .ips-tray-body>p{font-size:.9rem;color:#596e84}
 .ips-tray{position:sticky;top:75px}.ips-tray-body{padding:18px}.ips-tray-body>p{font-size:.82rem;color:#697b90}.ips-tray-body label{font-size:.82rem;color:#324c69}.ips-tray-items{max-height:480px;overflow:auto}.ips-tray-item{padding:12px 0;border-bottom:1px solid #e8eef4;font-size:.8rem}.ips-tray-item small{display:block;color:#738297;margin:5px 0}.ips-tray-item .ips-item-stage{font-weight:700;color:#435d79}.ips-tray-item.is-ineligible{opacity:.65}.ips-help{font-size:.77rem;color:#63778e;margin:10px 0}.ips-action-heading{font-size:.83rem;font-weight:700;color:#324c69;margin:14px 0 8px}.ips-delivery-action-group{border-top:1px solid #edf1f6;padding:8px 0}.ips-delivery-action-group[hidden],.ips-delivery-action[hidden]{display:none!important}.ips-delivery-action-group h4{font-size:.67rem;text-transform:uppercase;letter-spacing:.06em;color:#718096;margin:0 0 6px}.ips-delivery-action-options{display:grid;gap:5px}.ips-delivery-action{display:flex;justify-content:space-between;align-items:center;gap:8px;width:100%;padding:8px 10px;border:1px solid #dbe4ef;border-radius:8px;background:#fff;color:#315279;text-align:left;font-size:.76rem;line-height:1.25;cursor:pointer}.ips-delivery-action:hover{background:#f5f8fc;border-color:#9db5d2}.ips-delivery-action:focus-visible{outline:3px solid #9dc2f1;outline-offset:1px}.ips-delivery-action.is-active{background:#eaf1fc;border-color:#6d96c5;color:#1f4d83;font-weight:700}.ips-delivery-action small{flex:0 0 auto;color:#718096;font-size:.66rem;font-weight:500;white-space:nowrap;margin:0}.ips-delivery-action.is-active small{color:#315b88}.ips-empty{text-align:center;padding:35px 20px!important;color:#7e8da0}.ips-empty>i{font-size:1.8rem;opacity:.5;margin-bottom:10px}.ips-empty p{margin:8px 0}.ips-tray-item[data-status=succeeded] .ips-item-message{color:#18794e}.ips-tray-item[data-status=rejected] .ips-item-message{color:#b33c38}
 #ips-confirm{border:0;border-radius:15px;max-width:520px;width:90%;padding:28px;color:#263e59;box-shadow:0 20px 70px #10233e55}#ips-confirm::backdrop{background:#10233e88}#ips-confirm h3{font-size:1.3rem;font-weight:700}#ips-confirm p{font-size:.9rem}#ips-confirm-codes{max-height:160px;overflow:auto;background:#f0f4f9;padding:10px;border-radius:8px}.ips-customs-confirm-label{display:flex;gap:8px;align-items:flex-start;padding:12px;background:#fff7dc;border:1px solid #f0d580;border-radius:8px;font-size:.84rem;color:#5b4a17;cursor:pointer}.ips-customs-confirm-label input{margin-top:4px;flex:0 0 auto}#ips-customs-confirm-fields[hidden]{display:none!important}
@@ -494,6 +480,9 @@
 .ips-tray-item small[hidden]{display:none!important}
 @media(max-width:1100px){.ips-layout{grid-template-columns:minmax(0,1fr)}.ips-tray{position:static}.ips-tray-items{max-height:300px}}@media(max-width:600px){.ips-heading{display:block}.ips-identity{margin-top:12px}.ips-search{flex-wrap:wrap}.ips-journey{gap:12px}.ips-operation-groups a,.ips-operation-tabs a,.ips-warehouse-nav a{font-size:.75rem;padding:7px 9px}}
 </style>
+@if($officeWorkbench)
+    <link rel="stylesheet" href="{{ asset('css/ips-office-workbench.css') }}?v={{ filemtime(public_path('css/ips-office-workbench.css')) }}">
+@endif
 @endsection
 @section('js')
 <script src="{{ asset('js/ips-receipt-confirmation.js') }}?v={{ filemtime(public_path('js/ips-receipt-confirmation.js')) }}" defer></script>
@@ -581,6 +570,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const customsOfficeSelect = document.getElementById('ips-customs-office');
     const customsOfficeTypeSelect = document.getElementById('ips-customs-office-type');
     const workspaceRoot = document.querySelector('.ips-workspace');
+    const officeTrayEmpty = document.getElementById('ips-office-tray-empty');
+    const officeDeliveryInstructions = document.getElementById('ips-delivery-instructions');
     const courierOnly = workspaceRoot?.dataset.courierOnly === '1';
     const fixedWorkflow = workspaceRoot?.dataset.workflowAction || '';
     const smartReception = workspaceRoot?.dataset.smartReception === '1';
@@ -758,7 +749,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const deliveryOnly = workspace?.dataset.deliveryOnly === '1';
         const workflowAction = workspace?.dataset.workflowAction || '';
         const workflowTitles = {EMR: 'Registrar paquetes de la saca', EDN: 'Clasificar paquetes por destino', EIB: 'Agrupar en saca nacional', EMG: 'Recibir paquetes en destino', CUSTOMS_RETURN: 'Recibir devolución de Aduana'};
-        if (!deliveryOnly && trayTitle && workflowTitles[workflowAction]) trayTitle.textContent = workflowTitles[workflowAction];
+        if (!officeTrayEmpty && !deliveryOnly && trayTitle && workflowTitles[workflowAction]) trayTitle.textContent = workflowTitles[workflowAction];
+        if (officeTrayEmpty) {
+            officeTrayEmpty.hidden = rows.length > 0;
+            trayCount.textContent = rows.length + '/50';
+        }
+        if (officeDeliveryInstructions) officeDeliveryInstructions.hidden = !rows.length;
         const candidateRows = rows.filter(row => ['ready','processing','uncertain'].includes(row.dataset.status));
         const availableOptions = [...action.options].map(option => option.value).filter(Boolean);
         const allowedLabels = deliveryOnly ? deliveryActionLabels : Object.fromEntries(availableOptions.map(code => [code, code]));
@@ -818,12 +814,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const eventMatches = action.value !== 'HANDOVER_AGENT' || !handoverEventFilter || Number(row.dataset.event) === Number(handoverEventFilter);
             const enabled = eventMatches && (retry || (row.dataset.status === 'ready' && allowed));
             const check = row.querySelector('.ips-choice');
-            check.hidden = deliveryOnly;
+            check.hidden = deliveryOnly && !officeDeliveryInstructions;
             check.disabled = running || !enabled;
             if (!enabled) check.checked = false;
             row.classList.toggle('is-ineligible', !enabled);
-            row.querySelector('.ips-signatory').hidden = action.value !== 'EMI';
-            row.querySelector('.ips-delivery-fields').hidden = action.value !== 'EMI';
+            const showDeliveryFields = action.value === 'EMI' && (!officeDeliveryInstructions || enabled);
+            row.querySelector('.ips-signatory').hidden = !showDeliveryFields;
+            row.querySelector('.ips-delivery-fields').hidden = !showDeliveryFields;
             row.querySelector('.ips-attempt-fields').hidden = action.value !== 'EMH';
             const receiptFields = row.querySelector('.ips-physical-receipt');
             const receiptConfirm = row.querySelector('.ips-physical-receipt-confirm');
@@ -871,14 +868,14 @@ document.addEventListener('DOMContentLoaded', () => {
             process.textContent = count
                 ? (action.value === 'HANDOVER_AGENT' && !deliveryAgentSelect?.value ? 'Selecciona un cartero'
                     : (customsDetailsMissing ? 'Selecciona oficina y modalidad de Aduana' : label + ' · ' + count + (count === 1 ? ' paquete' : ' paquetes')))
-                : (action.value ? 'Selecciona al menos un paquete' : 'Elige un paso para continuar');
+                : (officeDeliveryInstructions ? 'Revisar entrega' : (action.value ? 'Selecciona al menos un paquete' : 'Elige un paso para continuar'));
             process.disabled = running || count === 0 || (action.value === 'HANDOVER_AGENT' && !deliveryAgentSelect?.value) || Boolean(customsDetailsMissing);
-            if (trayTitle) {
+            if (trayTitle && !officeDeliveryInstructions) {
                 trayTitle.textContent = action.value === 'HANDOVER_AGENT' && selectedRows.length && selectedRows.every(row => Number(row.dataset.event) === 36)
                     ? 'Asignar para reintento'
                     : 'Procesar entregas';
             }
-            if (trayCount) trayCount.textContent = rows.length + '/50 en bandeja';
+            if (trayCount && !officeTrayEmpty) trayCount.textContent = rows.length + '/50 en bandeja';
         } else {
             const batchLabels = {EMR: 'Registrar paquetes', EDN: 'Registrar despacho', EIB: 'Asociar a saca', EMG: 'Registrar recepción en IPS (32)', CUSTOMS_INFO: 'Registrar resultado aduanero (34)', CUSTOMS_RETURN: 'Registrar devolución física (38)', HANDOVER_AGENT: 'Asignar cartero', EDG: 'Registrar salida a reparto', EMH: 'Registrar intento fallido'};
             process.textContent = count
@@ -887,7 +884,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     : (batchState.missingPhysicalReceipt
                         ? (action.value === 'CUSTOMS_RETURN' ? 'Confirma devolución física de Aduana · ' : 'Confirma llegada física · ') + count + (count === 1 ? ' paquete' : ' paquetes')
                         : (batchLabels[action.value] || 'Registrar movimiento') + ' · ' + count + (count === 1 ? ' paquete' : ' paquetes')))
-                : 'Selecciona paquetes compatibles';
+                : (officeTrayEmpty ? 'Revisar recepción' : 'Selecciona paquetes compatibles');
         }
     }
     action.addEventListener('change', () => {
@@ -955,18 +952,17 @@ document.addEventListener('DOMContentLoaded', () => {
         article.dataset.customsReturn = [31, 34, 1251].includes(Number(packageData.operational_event_cd ?? packageData.event_cd)) && Number(packageData.state_cd) === 1 ? '1' : '0';
         const deliveryModeField = courierOnly
             ? '<div class="ips-delivery-fields mt-2" hidden><label class="ips-field-label">Modalidad efectiva de entrega</label><input type="hidden" class="ips-delivery-mode" value="DOMICILIARIA"><span class="d-block">Cartero · domiciliaria</span></div>'
-            : '<div class="ips-delivery-fields mt-2" hidden><label class="ips-field-label">Modalidad efectiva de entrega</label><select class="form-control form-control-sm ips-delivery-mode"><option value="">Seleccionar modalidad</option><option value="NO_DOMICILIARIA">Ventanilla · no domiciliaria</option><option value="DOMICILIARIA">Cartero · domiciliaria</option></select></div>';
+            : '<div class="ips-delivery-fields mt-2" hidden><label class="ips-field-label" for="ips-delivery-mode-'+data.code+'">Modalidad de entrega</label><select id="ips-delivery-mode-'+data.code+'" class="form-control form-control-sm ips-delivery-mode"><option value="">Seleccionar modalidad</option><option value="NO_DOMICILIARIA">Ventanilla · no domiciliaria</option><option value="DOMICILIARIA">Cartero · domiciliaria</option></select></div>';
         article.innerHTML = '<div class="d-flex align-items-center"><input class="ips-choice mr-2" type="checkbox" aria-label="Seleccionar '+data.code+'"><strong>'+data.code+'</strong><form class="ml-auto ips-selection-remove" method="POST" action="'+(data.remove_url || '')+'"><input type="hidden" name="_token" value="'+document.querySelector('meta[name="csrf-token"]')?.content+'"><input type="hidden" name="_method" value="DELETE"><button type="submit" class="btn btn-sm text-muted" aria-label="Quitar '+data.code+'"><i class="fas fa-times"></i></button></form></div>'
             + (fixedWorkflow === 'EMG' ? '<div class="ips-upu-zone-fields mt-2"><label class="ips-field-label">Zona / dirección<textarea class="form-control form-control-sm ips-upu-zone" rows="2" maxlength="1000"></textarea></label><small>Dirección de IPS. Puedes editarla para guardarla en Bolipost al recibir.</small></div>' : '')
             + '<small class="ips-item-stage"></small><div class="ips-physical-receipt mt-2" hidden><label class="ips-receipt-confirm-label"><input class="ips-physical-receipt-confirm mr-1" type="checkbox"> Confirmo que el envío llegó físicamente a esta oficina.</label></div><small class="ips-item-message" role="status" hidden></small>'
             + '<input class="form-control form-control-sm ips-signatory mt-2" maxlength="64" placeholder="Persona que recibió (opcional)" aria-label="Receptor real de '+data.code+'" hidden>'
-            + '<div class="ips-delivery-fields mt-2" hidden><label class="ips-field-label">Modalidad efectiva de entrega</label><select class="form-control form-control-sm ips-delivery-mode"><option value="">Seleccionar modalidad</option><option value="NO_DOMICILIARIA">Ventanilla · no domiciliaria</option><option value="DOMICILIARIA">Cartero · domiciliaria</option></select></div>'
+            + deliveryModeField
             + '<div class="ips-attempt-fields mt-2" hidden><label class="ips-field-label">Motivo del intento fallido</label><select class="form-control form-control-sm ips-nondelivery-reason"><option value="">Seleccionar motivo</option></select><label class="ips-field-label mt-2">Medida aplicada</label><select class="form-control form-control-sm ips-nondelivery-measure"><option value="">Seleccionar medida</option></select></div>'
             + '<div class="ips-route-fields mt-2" hidden><label class="ips-field-label">Siguiente oficina de la ruta</label><select class="form-control form-control-sm ips-next-office" required><option value="">Seleccionar oficina</option></select></div>'
             + '<div class="ips-sack-fields mt-2" hidden><label class="ips-field-label">Saca nacional abierta</label><select class="form-control form-control-sm ips-domestic-receptacle" required><option value="">Seleccionar saca</option></select></div>'
             + '<div class="ips-exchange-receptacle-fields mt-2" hidden><label class="ips-field-label">Envase internacional recibido y abierto</label><select class="form-control form-control-sm ips-exchange-receptacle" required><option value="">Seleccionar envase</option></select></div>'
             + '<div class="ips-condition-fields mt-2" hidden><label class="ips-field-label">Condicion fisica del paquete</label><select class="form-control form-control-sm ips-package-condition"><option value="">Revisar y seleccionar</option></select></div>';
-        if (courierOnly) article.querySelector('.ips-delivery-fields').outerHTML = deliveryModeField;
         const upuZone = article.querySelector('.ips-upu-zone');
         if (upuZone) upuZone.value = packageData.address ?? '';
         article.querySelector('.ips-item-stage').textContent = 'Etapa actual · ' + ((packageData.stage && packageData.stage.label) || 'Paquete IPS');
@@ -1009,8 +1005,13 @@ document.addEventListener('DOMContentLoaded', () => {
             option.textContent = receptacle.RECPTCL_FID + ' · ' + (receptacle.RECPTCL_MAILITMS_NO == null ? 'cantidad no declarada' : receptacle.RECPTCL_MAILITMS_NO + ' declarados');
             article.querySelector('.ips-exchange-receptacle').appendChild(option);
         });
-        tray.querySelector('.ips-empty')?.remove(); tray.appendChild(article); rows.push(article);
+        if (!officeTrayEmpty) tray.querySelector('.ips-empty')?.remove();
+        tray.appendChild(article);
+        rows.push(article);
         article.querySelector('.ips-choice').addEventListener('change', choiceChanged);
+        if (officeDeliveryInstructions && packageData.allowed_actions?.includes('EMI')) {
+            article.querySelector('.ips-choice').checked = true;
+        }
         if (fixedWorkflow && fixedWorkflow !== 'EMG') {
             const hasActiveBatch = rows.some(row => row !== article && row.querySelector('.ips-choice').checked && isReadyForWorkflow(row));
             if (!hasActiveBatch) {
@@ -1038,7 +1039,8 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!response.ok || !result.removed) throw new Error(result.message || 'No se pudo quitar el paquete.');
             rows = rows.filter(row => row !== article); article.remove();
             if (trayCount) trayCount.textContent = result.count + '/50 en bandeja';
-            window.dispatchEvent(new CustomEvent('ips:selection-removed', {detail: result}));
+            const delivered = Boolean(officeDeliveryInstructions) && article.dataset.status === 'succeeded';
+            window.dispatchEvent(new CustomEvent('ips:selection-removed', {detail: {...result, delivered}}));
             update();
         } catch (error) { button.disabled = false; progress.textContent = error.message; }
     });
@@ -1072,7 +1074,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 progress.textContent = error.message;
             }
         }
-        if (!rows.length) {
+        if (!rows.length && !officeTrayEmpty) {
             const empty = document.createElement('div');
             empty.className = 'ips-empty';
             empty.innerHTML = '<i class="fas fa-inbox"></i><p>Tu bandeja está vacía.<br>Escanea los paquetes del siguiente lote.</p>';
@@ -1109,6 +1111,13 @@ document.addEventListener('DOMContentLoaded', () => {
         if (routeMismatchConfirm && !routeMismatchFields.hidden && !routeMismatchConfirm.checked) {
             routeMismatchConfirm.reportValidity();
             return;
+        }
+        if (officeDeliveryInstructions && action.value === 'EMI') {
+            for (const row of selected) {
+                const mode = row.querySelector('.ips-delivery-mode');
+                mode.required = true;
+                if (!mode.reportValidity()) return;
+            }
         }
         for (const row of selected) {
             if (action.value === 'EMR' && !row.querySelector('.ips-package-condition').value) { row.querySelector('.ips-package-condition').reportValidity(); return; }
@@ -1271,7 +1280,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 row.querySelector('.ips-item-message').textContent = result.message || 'Revise la respuesta antes de continuar.';
                 row.querySelector('.ips-item-message').hidden = false;
                 if (!editableRejection) row.querySelectorAll('input:not(.ips-choice), select, textarea').forEach(field => field.disabled = true);
-                if (result.status === 'succeeded') successes++;
+                if (result.status === 'succeeded') {
+                    successes++;
+                    if (officeDeliveryInstructions && chosenAction === 'EMI') {
+                        row.querySelector('.ips-item-stage').textContent = 'Entrega registrada';
+                        window.dispatchEvent(new CustomEvent('ips:delivery-registered', {detail: {code: row.dataset.code}}));
+                    }
+                }
                 const nextPackage = result.reception_next?.package;
                 if (result.status === 'succeeded' && nextPackage) {
                     row.dataset.status = 'ready';
