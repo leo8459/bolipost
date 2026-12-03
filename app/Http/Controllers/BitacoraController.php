@@ -684,7 +684,7 @@ class BitacoraController extends Controller
         return view('bitacoras.create', [
             'bitacora' => new Bitacora(),
             'maxPesoKg' => self::MAX_PESO_KG,
-            'pendingCn33Alert' => $this->cn33Service->getPendingRegistrationAlert(regional: $regionalScope),
+            'pendingCn33Alert' => $this->cn33Service->getPendingRegistrationAlert(regional: $regionalScope, includePackages: false),
         ]);
     }
 

@@ -9,6 +9,7 @@ use App\Models\Cartero;
 use App\Models\Estado;
 use App\Models\Recojo;
 use App\Models\SolicitudCliente;
+use App\Models\User;
 use App\Support\BitacoraCn33Service;
 use App\Support\BoliviaBusinessCalendar;
 use App\Support\CarteroEvent;
@@ -159,6 +160,10 @@ class DashboardController extends Controller
 
     public function index(Request $request)
     {
+        if ($request->query->has('cn33_detalle') || $request->query->has('cartero_departamento')) {
+            return $this->alertDetail($request);
+        }
+
         @set_time_limit(self::DASHBOARD_MAX_EXECUTION_SECONDS);
         @ini_set('max_execution_time', (string) self::DASHBOARD_MAX_EXECUTION_SECONDS);
 
@@ -380,6 +385,10 @@ class DashboardController extends Controller
 
     public function welcome(Request $request)
     {
+        if ($request->query->has('cn33_detalle') || $request->query->has('cartero_departamento')) {
+            return $this->alertDetail($request);
+        }
+
         $authUser = Auth::user();
 
         $data = $this->userHasRole($authUser, 'empresa')
@@ -425,7 +434,7 @@ class DashboardController extends Controller
             'modules' => $moduleKeys,
         ];
 
-        $key = 'dashboard-alerts:v4:' . sha1(json_encode($scope, JSON_UNESCAPED_UNICODE));
+        $key = 'dashboard-alerts:v6:' . sha1(json_encode($scope, JSON_UNESCAPED_UNICODE));
 
         return Cache::remember(
             $key,
@@ -490,30 +499,7 @@ class DashboardController extends Controller
             fn () => $this->buildRegionalPendingAlert($userCity, $hasGlobalDepartmentAccess, $moduleKeys)
         );
 
-        $carteroAlertKey = 'dashboard-alert-part:v5:cartero:'
-            . (int) $authUser->id . ':'
-            . sha1(json_encode(self::COURIER_PENDING_MODULE_KEYS));
-        $carteroAlerts = Cache::remember(
-            $carteroAlertKey,
-            now()->addSeconds(self::DASHBOARD_HEAVY_ALERT_CACHE_SECONDS),
-            fn () => [
-                'alert' => $this->buildCarteroPendingAlert($authUser, $userRoles, self::COURIER_PENDING_MODULE_KEYS),
-                'summary' => $this->buildCarteroPendingSummary(
-                    $authUser,
-                    $userRoles,
-                    $hasGlobalDepartmentAccess,
-                    $userCity,
-                    self::COURIER_PENDING_MODULE_KEYS
-                ),
-            ]
-        );
-
-        $pendingCn33Regional = $this->resolvePendingCn33RegionalScope($authUser);
-        $pendingCn33Alert = Cache::remember(
-            'dashboard-alert-part:v1:cn33:' . sha1((string) $pendingCn33Regional),
-            now()->addSeconds(self::DASHBOARD_HEAVY_ALERT_CACHE_SECONDS),
-            fn () => $this->cn33Service->getPendingRegistrationAlert(regional: $pendingCn33Regional)
-        );
+        $carteroAlerts = $this->cachedCarteroAlerts($authUser, $userRoles, $hasGlobalDepartmentAccess, $userCity);
 
         return [
             'userCity' => $userCity,
@@ -530,8 +516,83 @@ class DashboardController extends Controller
             'regionalPendingAlert' => $regionalPendingAlert,
             'carteroPendingAlert' => $carteroAlerts['alert'],
             'carteroPendingSummary' => $carteroAlerts['summary'],
-            'pendingCn33Alert' => $pendingCn33Alert,
+            'pendingCn33Alert' => $this->cachedPendingCn33Alert($authUser),
         ];
+    }
+
+    private function cachedCarteroAlerts($user, array $roles, bool $national, string $city): array
+    {
+        $key = 'dashboard-alert-part:v6:cartero:' . sha1(json_encode([
+            $user->id, $roles, $national, $city, self::COURIER_PENDING_MODULE_KEYS,
+        ]));
+
+        return Cache::remember(
+            $key,
+            now()->addSeconds(self::DASHBOARD_HEAVY_ALERT_CACHE_SECONDS),
+            fn () => [
+                'alert' => $this->buildCarteroPendingAlert($user, $roles, self::COURIER_PENDING_MODULE_KEYS),
+                'summary' => $this->buildCarteroPendingSummary(
+                    $user, $roles, $national, $city, self::COURIER_PENDING_MODULE_KEYS
+                ),
+            ]
+        );
+    }
+
+    private function cachedPendingCn33Alert($user): array
+    {
+        $regional = $this->resolvePendingCn33RegionalScope($user);
+
+        return Cache::flexible(
+            'dashboard-alert-part:v2:cn33:' . sha1((string) $regional),
+            [self::DASHBOARD_HEAVY_ALERT_CACHE_SECONDS, self::DASHBOARD_HEAVY_ALERT_CACHE_SECONDS * 3],
+            fn () => $this->cn33Service->getPendingRegistrationAlert(regional: $regional, includePackages: false)
+        );
+    }
+
+    private function alertDetail(Request $request)
+    {
+        $user = $request->user();
+        abort_unless($user instanceof User, 404);
+        abort_if($request->routeIs('home.welcome') && $this->userHasRole($user, 'empresa'), 404);
+
+        return $request->query->has('cartero_departamento')
+            ? $this->carteroDepartmentDetail($request, $user)
+            : $this->pendingCn33Packages($request, $user);
+    }
+
+    private function pendingCn33Packages(Request $request, User $user)
+    {
+        $code = $request->query('cn33_detalle');
+        $regional = $request->query('cn33_regional') ?? '';
+        abort_unless(is_string($code) && is_string($regional), 404);
+
+        $row = $this->cachedPendingCn33Alert($user)['rows']->first(
+            fn ($row) => $row->cod_especial === $code && $row->regional === $regional
+        );
+        abort_if($row === null, 404);
+
+        $packages = $this->cn33Service->dispatchPackages([$row->cod_especial], $row->regional);
+
+        return view('dashboard.partials.pending-cn33-packages', compact('row', 'packages'));
+    }
+
+    private function carteroDepartmentDetail(Request $request, User $user)
+    {
+        $name = $request->query('cartero_departamento');
+        abort_unless(is_string($name), 404);
+
+        $roles = $user->getRoleNames()->map(fn ($role) => mb_strtolower(trim((string) $role)))->all();
+        $city = strtoupper(trim((string) $user->ciudad));
+        $alerts = $this->cachedCarteroAlerts($user, $roles, $user->hasGlobalDepartmentAccess(), $city);
+        $department = $alerts['summary']['departments']->firstWhere('department', $name);
+        abort_if($department === null || ! $alerts['summary']['enabled'], 404);
+
+        $stateId = $this->resolveEstadoIdByName('CARTERO');
+        $details = $stateId
+            ? $this->buildCarteroPendingDetails($department->rows->pluck('id')->all(), $stateId, self::COURIER_PENDING_MODULE_KEYS)
+            : collect();
+
+        return view('dashboard.partials.cartero-department-detail', compact('department', 'details'));
     }
 
     public function entregas(Request $request)
@@ -1517,8 +1578,13 @@ class DashboardController extends Controller
         ];
     }
 
-    private function buildCarteroPendingSummary($authUser, array $userRoles, bool $hasGlobalDepartmentAccess, string $userCity, ?array $moduleKeys = null): array
-    {
+    private function buildCarteroPendingSummary(
+        $authUser,
+        array $userRoles,
+        bool $hasGlobalDepartmentAccess,
+        string $userCity,
+        ?array $moduleKeys = null
+    ): array {
         $isCartero = collect($userRoles)->contains(fn ($role) => str_contains((string) $role, 'cartero'));
         $isEncargadoEms = collect($userRoles)->contains(fn ($role) => (string) $role === 'encargado_ems');
 
@@ -1574,18 +1640,11 @@ class DashboardController extends Controller
             return $row;
         })->values();
 
-        $details = $this->buildCarteroPendingDetails($rows->pluck('id')->all(), $estadoCarteroId, $moduleKeys);
-        foreach ($rows as $row) {
-            $row->detalle = $details->get($row->id, collect());
-        }
-
         return [
             'enabled' => $rows->isNotEmpty(),
             'scope' => $hasGlobalDepartmentAccess ? 'nacional' : 'regional',
             'rows' => $rows,
-            'departments' => $hasGlobalDepartmentAccess
-                ? $this->completeDepartmentPendingSummary($rows)
-                : collect(),
+            'departments' => $this->completeDepartmentPendingSummary($rows, $hasGlobalDepartmentAccess),
         ];
     }
 
@@ -1692,10 +1751,12 @@ class DashboardController extends Controller
         });
     }
 
-    private function completeDepartmentPendingSummary($rows)
+    private function completeDepartmentPendingSummary($rows, bool $national = true)
     {
         $grouped = collect($rows)
-            ->groupBy(fn ($row) => $this->normalizePendingAlertDepartment((string) ($row->ciudad ?? '')))
+            ->groupBy(fn ($row) => $national
+                ? $this->normalizePendingAlertDepartment($row->ciudad)
+                : ($row->ciudad ?: 'SIN DEPARTAMENTO'))
             ->map(function ($departmentRows, $department) {
                 return (object) [
                     'department' => (string) $department,
@@ -1704,6 +1765,10 @@ class DashboardController extends Controller
                     'rows' => $departmentRows->sortByDesc(fn ($row) => (int) ($row->pendientes ?? 0))->values(),
                 ];
             });
+
+        if (! $national) {
+            return $grouped->sortByDesc('total_pendientes')->values();
+        }
 
         return collect(self::DESTINOS_BASE)
             ->map(function ($department) use ($grouped) {
@@ -2537,46 +2602,44 @@ class DashboardController extends Controller
             $aliasesByDepartment = $aliasesByDepartment->only($onlyDepartment);
         }
 
+        if ($aliasesByDepartment->isEmpty()) {
+            return collect();
+        }
+
+        $departmentByAlias = [];
+        foreach ($aliasesByDepartment as $department => $aliases) {
+            foreach ($aliases as $alias) {
+                $departmentByAlias[$alias] = $department;
+            }
+        }
+        $packageCounts = $this->countRankingDepartmentPackages(
+            $modulosSeleccionados, $from, $to, $departmentByAlias,
+            $estadoEntregadoId, $estadoCanceladoId, $departamentoOrigen
+        );
+        $summaries = $includeDetails ? [] : [
+            'transito' => $this->buildDepartamentoTransitoSummary($modulosSeleccionados, $from, $to, $departmentByAlias, $estadoTransitoId, $departamentoOrigen),
+            'entregados' => $this->buildDepartamentoDeliveredSummary($modulosSeleccionados, $from, $to, $departmentByAlias, $departamentoOrigen),
+            'pendientes' => $this->buildDepartamentoPendingSummary($modulosSeleccionados, $from, $to, $departmentByAlias, $estadoEntregadoId, $estadoCanceladoId, $estadoTransitoId, $departamentoOrigen),
+        ];
+        $emptyTotals = array_fill_keys(array_column(self::MODULOS, 'label'), 0);
+
         $rows = $aliasesByDepartment
-            ->map(function (array $aliases, string $departamento) use ($modulosSeleccionados, $from, $to, $estadoEntregadoId, $estadoCanceladoId, $estadoTransitoId, $includeDetails, $departamentoOrigen) {
-                $total = 0;
-                $entregados = 0;
-                $cancelados = 0;
-
-                foreach ($modulosSeleccionados as $moduloKey) {
-                    $config = $this->dashboardModuleConfig($moduloKey);
-
-                    $query = DB::table($config['table']);
-                    $this->applyDateFilter($query, 'created_at', $from, $to);
-                    $this->applyDepartamentoAliasesFilter($query, $config, $aliases);
-                    $this->applyOrigenDepartamentoFilter($query, $config, $departamentoOrigen);
-                    $this->excludeTestCompanyPackages($query, $config);
-
-                    $querySinCancelados = clone $query;
-                    $this->excludeCanceledState($querySinCancelados, $config['estado_column'], $estadoCanceladoId);
-
-                    $packageCode = DB::raw($this->packageCodeExpression($config));
-                    $total += (int) (clone $querySinCancelados)->distinct()->count($packageCode);
-                    $entregados += $estadoEntregadoId
-                        ? (int) (clone $querySinCancelados)->where($config['estado_column'], $estadoEntregadoId)->distinct()->count($packageCode)
-                        : 0;
-                    $cancelados += $estadoCanceladoId
-                        ? (int) (clone $query)->where($config['estado_column'], $estadoCanceladoId)->distinct()->count($packageCode)
-                        : 0;
-                }
+            ->map(function (array $aliases, string $departamento) use ($modulosSeleccionados, $from, $to, $estadoEntregadoId, $estadoCanceladoId, $estadoTransitoId, $includeDetails, $departamentoOrigen, $packageCounts, $summaries, $emptyTotals) {
+                $total = $packageCounts[$departamento]['total'] ?? 0;
+                $entregados = $packageCounts[$departamento]['entregados'] ?? 0;
 
                 $detalleTransito = $includeDetails
                     ? $this->buildDepartamentoTransitoDetails($modulosSeleccionados, $from, $to, $aliases, $estadoTransitoId, $departamento, $departamentoOrigen)
-                    : $this->buildDepartamentoTransitoSummary($modulosSeleccionados, $from, $to, $aliases, $estadoTransitoId, $departamentoOrigen);
+                    : ['totales' => array_replace($emptyTotals, $summaries['transito'][$departamento] ?? []), 'rows' => [], 'grupos' => []];
                 $transito = (int) array_sum($detalleTransito['totales']);
                 $cumplimiento = $total > 0 ? round(($entregados * 100) / $total, 1) : 0.0;
                 $topEntregador = $this->buildTopEntregadorDepartamento($modulosSeleccionados, $from, $to, $aliases, $departamentoOrigen);
                 $detalleEntregados = $includeDetails
                     ? $this->buildDepartamentoDeliveredDetails($modulosSeleccionados, $from, $to, $aliases, $departamentoOrigen)
-                    : $this->buildDepartamentoDeliveredSummary($modulosSeleccionados, $from, $to, $aliases, $departamentoOrigen);
+                    : ['totales' => array_replace($emptyTotals, $summaries['entregados'][$departamento] ?? []), 'rows' => [], 'grupos' => []];
                 $detallePendientes = $includeDetails
                     ? $this->buildDepartamentoPendingDetails($modulosSeleccionados, $from, $to, $aliases, $estadoEntregadoId, $estadoCanceladoId, $estadoTransitoId, $departamentoOrigen)
-                    : $this->buildDepartamentoPendingSummary($modulosSeleccionados, $from, $to, $aliases, $estadoEntregadoId, $estadoCanceladoId, $estadoTransitoId, $departamentoOrigen);
+                    : ['totales' => array_replace($emptyTotals, $summaries['pendientes'][$departamento] ?? []), 'rows' => [], 'grupos' => []];
                 $pendientes = (int) array_sum($detallePendientes['totales']);
 
                 return (object) [
@@ -2621,6 +2684,55 @@ class DashboardController extends Controller
             });
     }
 
+    private function countRankingDepartmentPackages(
+        array $moduleKeys,
+        ?Carbon $from,
+        ?Carbon $to,
+        array $departmentByAlias,
+        ?int $deliveredState,
+        ?int $cancelledState,
+        string $originDepartment
+    ): array {
+        $counts = array_fill_keys(array_values($departmentByAlias), ['total' => 0, 'entregados' => 0]);
+
+        foreach ($moduleKeys as $moduleKey) {
+            $config = $this->dashboardModuleConfig($moduleKey);
+            $packageCode = $this->packageCodeExpression($config);
+            $stateColumn = $config['estado_column'];
+            $query = DB::table($config['table'])->selectRaw("COUNT(DISTINCT {$packageCode}) as total");
+            $this->groupRankingByDepartment($query, $this->effectiveDepartamentoExpression($config), $departmentByAlias);
+            if ($deliveredState !== null) {
+                $query->selectRaw("COUNT(DISTINCT CASE WHEN {$stateColumn} = ? THEN {$packageCode} END) as entregados", [$deliveredState]);
+            }
+
+            $this->applyDateFilter($query, 'created_at', $from, $to);
+            $this->applyOrigenDepartamentoFilter($query, $config, $originDepartment);
+            $this->excludeTestCompanyPackages($query, $config);
+            $this->excludeCanceledState($query, $stateColumn, $cancelledState);
+
+            foreach ($query->get() as $row) {
+                $counts[$row->ranking_department]['total'] += (int) $row->total;
+                $counts[$row->ranking_department]['entregados'] += (int) ($row->entregados ?? 0);
+            }
+        }
+
+        return $counts;
+    }
+
+    private function groupRankingByDepartment(Builder $query, string $expression, array $departmentByAlias): void
+    {
+        $expression = 'trim(upper('.$expression.'))';
+        $cases = implode(' ', array_fill(0, count($departmentByAlias), 'WHEN ? THEN ?'));
+        $bindings = [];
+        foreach ($departmentByAlias as $alias => $department) {
+            array_push($bindings, $alias, $department);
+        }
+
+        $query->selectRaw("CASE {$expression} {$cases} END as ranking_department", $bindings)
+            ->whereIn(DB::raw($expression), array_keys($departmentByAlias))
+            ->groupBy('ranking_department');
+    }
+
     private function buildTopEntregadorDepartamento(array $modulosSeleccionados, ?Carbon $from, ?Carbon $to, array $aliases, string $departamentoOrigen = '')
     {
         $queries = [];
@@ -2652,11 +2764,11 @@ class DashboardController extends Controller
         return $this->resolveRankingUsuarios($queries, 'total_entregados', 1)->first();
     }
 
-    private function buildDepartamentoTransitoSummary(array $modulosSeleccionados, ?Carbon $from, ?Carbon $to, array $aliases, ?int $estadoTransitoId, string $departamentoOrigen = ''): array
+    private function buildDepartamentoTransitoSummary(array $modulosSeleccionados, ?Carbon $from, ?Carbon $to, array $departmentByAlias, ?int $estadoTransitoId, string $departamentoOrigen = ''): array
     {
-        $totales = array_fill_keys(['EMS', 'CONTRATOS', 'CERTIFICADOS', 'ORDINARIOS', 'Delivery Express'], 0);
+        $totales = [];
         if (!$estadoTransitoId) {
-            return ['totales' => $totales, 'rows' => [], 'grupos' => []];
+            return $totales;
         }
 
         foreach ($modulosSeleccionados as $moduloKey) {
@@ -2665,18 +2777,26 @@ class DashboardController extends Controller
                 ->where('t.' . $config['estado_column'], $estadoTransitoId);
 
             $this->applyDateFilter($query, 't.created_at', $from, $to);
-            $this->applyOrigenAliasesFilter($query, $config, $aliases, 't');
+            $origin = $this->effectiveOrigenExpression($config, 't');
+            if ($origin === '') {
+                continue;
+            }
+            $this->groupRankingByDepartment($query, $origin, $departmentByAlias);
             $this->applyOrigenDepartamentoFilter($query, $config, $departamentoOrigen, 't');
             $this->excludeTestCompanyPackages($query, $config, 't');
-            $totales[$config['label']] = (int) $query->distinct()->count(DB::raw($this->packageCodeExpression($config, 't')));
+            $code = $this->packageCodeExpression($config, 't');
+            $query->selectRaw("COUNT(DISTINCT {$code}) as total");
+            foreach ($query->get() as $row) {
+                $totales[$row->ranking_department][$config['label']] = (int) $row->total;
+            }
         }
 
-        return ['totales' => $totales, 'rows' => [], 'grupos' => []];
+        return $totales;
     }
 
-    private function buildDepartamentoDeliveredSummary(array $modulosSeleccionados, ?Carbon $from, ?Carbon $to, array $aliases, string $departamentoOrigen = ''): array
+    private function buildDepartamentoDeliveredSummary(array $modulosSeleccionados, ?Carbon $from, ?Carbon $to, array $departmentByAlias, string $departamentoOrigen = ''): array
     {
-        $totales = array_fill_keys(['EMS', 'CONTRATOS', 'CERTIFICADOS', 'ORDINARIOS', 'Delivery Express'], 0);
+        $totales = [];
         $estadoCanceladoId = $this->resolveEstadoIdByName('CANCELADO');
 
         foreach ($modulosSeleccionados as $moduloKey) {
@@ -2690,27 +2810,29 @@ class DashboardController extends Controller
                 ->selectRaw('COUNT(DISTINCT delivered.codigo) as total');
 
             $this->applyDateFilter($query, 'delivered.created_at', $from, $to);
-            $this->applyDepartamentoAliasesFilter($query, $config, $aliases, 'package');
+            $this->groupRankingByDepartment($query, $this->effectiveDepartamentoExpression($config, 'package'), $departmentByAlias);
             $this->applyOrigenDepartamentoFilter($query, $config, $departamentoOrigen, 'package');
             $this->excludeTestCompanyPackages($query, $config, 'package');
             $this->excludeCanceledState($query, 'package.' . $config['estado_column'], $estadoCanceladoId);
-            $totales[$config['label']] = (int) ($query->value('total') ?? 0);
+            foreach ($query->get() as $row) {
+                $totales[$row->ranking_department][$config['label']] = (int) $row->total;
+            }
         }
 
-        return ['totales' => $totales, 'rows' => []];
+        return $totales;
     }
 
     private function buildDepartamentoPendingSummary(
         array $modulosSeleccionados,
         ?Carbon $from,
         ?Carbon $to,
-        array $aliases,
+        array $departmentByAlias,
         ?int $estadoEntregadoId,
         ?int $estadoCanceladoId,
         ?int $estadoTransitoId,
         string $departamentoOrigen = ''
     ): array {
-        $totales = array_fill_keys(['EMS', 'CONTRATOS', 'CERTIFICADOS', 'ORDINARIOS', 'Delivery Express'], 0);
+        $totales = [];
         $estadoSolicitudId = $this->resolveEstadoIdByName('SOLICITUD');
 
         foreach ($modulosSeleccionados as $moduloKey) {
@@ -2725,7 +2847,7 @@ class DashboardController extends Controller
                 });
 
             $this->applyDateFilter($query, 't.created_at', $from, $to);
-            $this->applyPendingDepartamentoAliasesFilter($query, $config, $aliases, 't');
+            $this->groupRankingByDepartment($query, $this->effectivePendingDepartamentoExpression($config, 't'), $departmentByAlias);
             $this->applyOrigenDepartamentoFilter($query, $config, $departamentoOrigen, 't');
             $this->excludeTestCompanyPackages($query, $config, 't');
 
@@ -2737,10 +2859,14 @@ class DashboardController extends Controller
                 }
             }
 
-            $totales[$config['label']] = (int) $query->distinct()->count(DB::raw($this->packageCodeExpression($config, 't')));
+            $code = $this->packageCodeExpression($config, 't');
+            $query->selectRaw("COUNT(DISTINCT {$code}) as total");
+            foreach ($query->get() as $row) {
+                $totales[$row->ranking_department][$config['label']] = (int) $row->total;
+            }
         }
 
-        return ['totales' => $totales, 'rows' => [], 'grupos' => []];
+        return $totales;
     }
 
     private function buildDepartamentoDeliveredDetails(array $modulosSeleccionados, ?Carbon $from, ?Carbon $to, array $aliases, string $departamentoOrigen = ''): array

@@ -5,16 +5,22 @@ namespace App\Providers;
 use App\Database\Query\Grammars\CaseInsensitivePostgresGrammar;
 use App\Livewire\Hooks\EnsureLivewireActionPermission;
 use App\Models\User;
+use App\Services\AlertaEmpresaService;
+use App\Services\EmpresaContractUserSyncService;
 use App\Support\AclPermissionRegistry;
+use App\Support\IndexedPermissionRegistrar;
 use App\Support\ServiceAvailability;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\View;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\View\View as BladeView;
 use Livewire\Livewire;
 use Opcodes\LogViewer\LogFile;
 use Opcodes\LogViewer\LogFolder;
+use Spatie\Permission\PermissionRegistrar;
 
 class AppServiceProvider extends ServiceProvider
 {
@@ -31,6 +37,8 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        $this->app->singleton(PermissionRegistrar::class, IndexedPermissionRegistrar::class);
+
         $connection = DB::connection();
         if ($connection->getDriverName() === 'pgsql') {
             $connection->setQueryGrammar(new CaseInsensitivePostgresGrammar($connection));
@@ -40,6 +48,18 @@ class AppServiceProvider extends ServiceProvider
         Paginator::useBootstrapFive();
 
         Livewire::componentHook(EnsureLivewireActionPermission::class);
+
+        View::composer('adminlte::page', function (BladeView $view): void {
+            if (request()->routeIs('dashboard') && auth('web')->check()) {
+                $view->with('empresaContractAlerts', app(EmpresaContractUserSyncService::class)
+                    ->buildExpirationAlertsForUser(auth('web')->user()));
+            }
+        });
+
+        View::composer('alertas_empresa.partials.recipient-modal', function (BladeView $view): void {
+            $view->with('alertaEmpresaPendiente', app(AlertaEmpresaService::class)
+                ->siguienteNoLeida(auth('web')->user()));
+        });
 
         // Menus, @can and can: middleware must honor the same administrator
         // access as route.permission, even while role grants are being repaired.

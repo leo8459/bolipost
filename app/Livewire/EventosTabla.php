@@ -7,6 +7,7 @@ use App\Support\CodigoContinuacionEvent;
 use App\Support\CarteroEvent;
 use App\Support\ContractDeliveryImage;
 use App\Support\EncargadoEvent;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
@@ -199,18 +200,6 @@ class EventosTabla extends Component
                 u.name
             ) as usuario_nombre"
             : 'u.name as usuario_nombre';
-        $imagenSelect = match ($this->tipo) {
-            'ems' => "(
-                SELECT COALESCE(c2.imagen, pe2.imagen)
-                FROM paquetes_ems pe2
-                LEFT JOIN cartero c2 ON c2.id_paquetes_ems = pe2.id
-                WHERE TRIM(UPPER(pe2.codigo)) = TRIM(UPPER(t.codigo))
-                ORDER BY c2.updated_at DESC NULLS LAST, c2.id DESC, pe2.id DESC
-                LIMIT 1
-            ) as imagen",
-            default => 'NULL as imagen',
-        };
-
         $empresaScope = $this->authenticatedEmpresaScope();
         $showEventUser = $this->shouldShowEventUser();
 
@@ -264,7 +253,6 @@ class EventosTabla extends Component
                 DB::raw($supportsCodigoRelacionado ? 't.codigo_relacionado' : 'NULL as codigo_relacionado'),
                 DB::raw($supportsDetalleEvento ? 't.detalle_evento' : 'NULL as detalle_evento'),
                 DB::raw($usuarioNombreSelect),
-                DB::raw($imagenSelect),
             ])
             ->when($q !== '', function ($query) use ($q, $supportsClienteId, $supportsCodigoRelacionado, $supportsDetalleEvento, $table, $hasBastionContracts) {
                 $query->where(function ($sub) use ($q, $supportsClienteId, $supportsCodigoRelacionado, $supportsDetalleEvento, $table, $hasBastionContracts) {
@@ -408,15 +396,18 @@ class EventosTabla extends Component
         if ($this->tipo === 'contrato') {
             $this->attachContratoPageDetails($registros->getCollection(), $hasBastionContracts);
             $empresaUserIds = $this->empresaUserIdsForCancellationEvents($registros->getCollection());
+            $imagenesPorCodigo = collect();
+        } else {
+            $imagenesPorCodigo = $this->resolveImageAvailability($registros->getCollection());
         }
 
         $registros->setCollection(
-            $registros->getCollection()->map(function ($registro) use ($empresaUserIds) {
+            $registros->getCollection()->map(function ($registro) use ($empresaUserIds, $imagenesPorCodigo) {
                 if ($this->tipo !== 'contrato') {
-                    $imagenes = $this->resolveImagesForCodigo((string) ($registro->codigo ?? ''));
-                    $registro->imagen_entrega = $imagenes['entrega'];
-                    $registro->imagen_devolucion = $imagenes['devolucion'];
-                    $registro->imagen = $imagenes['principal'];
+                    $codigo = mb_strtoupper(trim((string) ($registro->codigo ?? '')));
+                    $imagenes = $imagenesPorCodigo->get($codigo);
+                    $registro->tiene_imagen_entrega = (bool) ($imagenes->entrega ?? false);
+                    $registro->tiene_imagen_devolucion = (bool) ($imagenes->devolucion ?? false);
                 }
                 $registro->evento_nombre = CodigoContinuacionEvent::nombreMostrado(
                     (string) ($registro->evento_nombre ?? ''),
@@ -767,8 +758,8 @@ class EventosTabla extends Component
                     'DISTINCT ON (UPPER(TRIM(p.codigo))) '
                     . 'UPPER(TRIM(p.codigo)) as codigo_normalizado'
                 )
-                ->selectSub(ContractDeliveryImage::forPackageColumn('p.id'), 'entrega')
-                ->selectSub(ContractDeliveryImage::forPackageColumn('p.id', 'devolucion'), 'devolucion')
+                ->selectSub(ContractDeliveryImage::forPackageColumn('p.id')->select(DB::raw('1')), 'entrega')
+                ->selectSub(ContractDeliveryImage::forPackageColumn('p.id', 'devolucion')->select(DB::raw('1')), 'devolucion')
                 ->whereIn(DB::raw('UPPER(TRIM(p.codigo))'), $codigos)
                 ->orderByRaw('UPPER(TRIM(p.codigo)), p.id DESC')
                 ->get()
@@ -793,10 +784,9 @@ class EventosTabla extends Component
                     : trim((string) ($rutaBastion->{$field} ?? ''));
             }
 
-            $imagenes = $this->normalizeImageRow($imagenesPorCodigo->get($codigoNormalizado));
-            $registro->imagen_entrega = $imagenes['entrega'];
-            $registro->imagen_devolucion = $imagenes['devolucion'];
-            $registro->imagen = $imagenes['principal'];
+            $imagenes = $imagenesPorCodigo->get($codigoNormalizado);
+            $registro->tiene_imagen_entrega = (bool) ($imagenes->entrega ?? false);
+            $registro->tiene_imagen_devolucion = (bool) ($imagenes->devolucion ?? false);
         }
     }
 
@@ -818,81 +808,48 @@ class EventosTabla extends Component
         return $destino;
     }
 
-    private function resolveImagesForCodigo(string $codigo): array
+    private function resolveImageAvailability(Collection $records): Collection
     {
-        $codigo = trim($codigo);
-
-        if ($codigo === '' || $this->tipo === 'despacho') {
-            return $this->emptyImages();
-        }
-
-        $row = match ($this->tipo) {
-            'ems' => $this->resolvePackageImages('paquetes_ems', 'id_paquetes_ems', $codigo),
-            'certi' => $this->resolvePackageImages('paquetes_certi', 'id_paquetes_certi', $codigo),
-            'ordi' => $this->resolvePackageImages('paquetes_ordi', 'id_paquetes_ordi', $codigo),
-            'contrato' => ContractDeliveryImage::forCode($codigo),
-            'tiktoker' => $this->resolveSolicitudImages($codigo),
-            default => null,
+        [$table, $assignmentColumn] = match ($this->tipo) {
+            'ems' => ['paquetes_ems', 'id_paquetes_ems'],
+            'certi' => ['paquetes_certi', 'id_paquetes_certi'],
+            'ordi' => ['paquetes_ordi', 'id_paquetes_ordi'],
+            'tiktoker' => ['solicitud_clientes', 'id_solicitud_cliente'],
+            default => [null, null],
         };
 
-        return $this->normalizeImageRow($row);
-    }
+        $codes = $records->map(fn ($record) => mb_strtoupper(trim((string) $record->codigo)))
+            ->filter(fn (string $code) => $code !== '')->unique()->values()->all();
 
-    private function resolvePackageImages(string $packageTable, string $carteroColumn, string $codigo): ?object
-    {
-        if (! Schema::hasTable($packageTable) || ! Schema::hasColumn($packageTable, 'imagen')) {
-            return null;
+        if ($table === null || $codes === [] || ! Schema::hasColumn($table, 'imagen')) {
+            return collect();
         }
 
-        return DB::table($packageTable . ' as p')
-            ->leftJoin('cartero as c', 'c.' . $carteroColumn, '=', 'p.id')
-            ->whereRaw('TRIM(UPPER(p.codigo)) = TRIM(UPPER(?))', [$codigo])
-            ->orderByRaw('c.updated_at DESC NULLS LAST, c.id DESC, p.id DESC')
-            ->selectRaw('COALESCE(c.imagen, p.imagen) as entrega, c.imagen_devolucion as devolucion')
-            ->first();
-    }
+        if ($this->tipo === 'tiktoker') {
+            $solicitudes = collect(['codigo_solicitud', 'barcode', 'cod_especial'])
+                ->map(function (string $column) use ($table, $codes) {
+                    $expression = "TRIM(UPPER(COALESCE({$column}, '')))";
 
-    private function resolveSolicitudImages(string $codigo): ?object
-    {
-        if (! Schema::hasTable('solicitud_clientes') || ! Schema::hasColumn('solicitud_clientes', 'imagen')) {
-            return null;
+                    return DB::table($table)->select(['id', 'imagen'])
+                        ->selectRaw("{$expression} as codigo_normalizado")
+                        ->whereIn(DB::raw($expression), $codes);
+                });
+            $packages = DB::query()->fromSub($solicitudes[0]->unionAll($solicitudes[1])->unionAll($solicitudes[2]), 'p');
+            $packageCode = 'p.codigo_normalizado';
+        } else {
+            $packageCode = 'TRIM(UPPER(p.codigo))';
+            $packages = DB::table($table . ' as p')->whereIn(DB::raw($packageCode), $codes);
         }
 
-        return DB::table('solicitud_clientes as s')
-            ->leftJoin('cartero as c', 'c.id_solicitud_cliente', '=', 's.id')
-            ->where(function ($query) use ($codigo) {
-                $query->whereRaw('TRIM(UPPER(COALESCE(s.codigo_solicitud, \'\'))) = TRIM(UPPER(?))', [$codigo])
-                    ->orWhereRaw('TRIM(UPPER(COALESCE(s.barcode, \'\'))) = TRIM(UPPER(?))', [$codigo])
-                    ->orWhereRaw('TRIM(UPPER(COALESCE(s.cod_especial, \'\'))) = TRIM(UPPER(?))', [$codigo]);
-            })
-            ->orderByRaw('c.updated_at DESC NULLS LAST, c.id DESC, s.id DESC')
-            ->selectRaw('COALESCE(c.imagen, s.imagen) as entrega, c.imagen_devolucion as devolucion')
-            ->first();
-    }
+        $latestImages = $packages
+            ->leftJoin('cartero as c', 'c.' . $assignmentColumn, '=', 'p.id')
+            ->selectRaw("{$packageCode} as codigo_normalizado")
+            ->selectRaw("CASE WHEN TRIM(COALESCE(c.imagen, p.imagen, '')) <> '' THEN 1 END as entrega")
+            ->selectRaw("CASE WHEN TRIM(COALESCE(c.imagen_devolucion, '')) <> '' THEN 1 END as devolucion")
+            ->selectRaw("ROW_NUMBER() OVER (PARTITION BY {$packageCode} ORDER BY c.updated_at DESC NULLS LAST, c.id DESC, p.id DESC) as photo_rank");
 
-    private function normalizeImageRow(?object $row): array
-    {
-        if (! $row) {
-            return $this->emptyImages();
-        }
-
-        $entrega = trim((string) ($row->entrega ?? ''));
-        $devolucion = trim((string) ($row->devolucion ?? ''));
-
-        return [
-            'entrega' => $entrega !== '' ? $entrega : null,
-            'devolucion' => $devolucion !== '' ? $devolucion : null,
-            'principal' => $devolucion !== '' ? $devolucion : ($entrega !== '' ? $entrega : null),
-        ];
-    }
-
-    private function emptyImages(): array
-    {
-        return [
-            'entrega' => null,
-            'devolucion' => null,
-            'principal' => null,
-        ];
+        return DB::query()->fromSub($latestImages, 'event_images')->where('photo_rank', 1)
+            ->get()->keyBy('codigo_normalizado');
     }
 
     private function buildContratoEventContext(object $registro): array

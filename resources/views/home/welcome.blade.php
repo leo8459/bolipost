@@ -58,8 +58,8 @@
                             </p>
                         </div>
                         <div class="welcome-media">
-                            <video class="welcome-video" autoplay muted loop playsinline controls preload="metadata"
-                                poster="{{ asset('images/MONITO.png') }}">
+                            <video class="welcome-video" muted loop playsinline controls preload="none"
+                                poster="{{ asset('images/MONITO.webp') }}">
                                 <source src="{{ asset('videos/empresa-presentacion.mp4') }}" type="video/mp4">
                                 Tu navegador no soporta la reproduccion de video.
                             </video>

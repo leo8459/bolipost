@@ -197,6 +197,13 @@
             color:var(--muted);
         }
 
+        .solicitudes-peso-guia{
+            padding:14px 16px;
+            border-bottom:1px solid rgba(32,83,154,.14);
+            color:#163b6c;
+            font-size:.9rem;
+        }
+
         .solicitudes-prelist-table{
             margin:0;
             background:#fff;
@@ -206,19 +213,8 @@
             vertical-align:middle;
         }
 
-        .solicitudes-extra-kilos{
-            display:flex;
-            align-items:center;
-            gap:8px;
-            min-width:180px;
-            margin:0;
-            font-size:.86rem;
-            line-height:1.25;
-            color:#163b6c;
-        }
-
-        .solicitudes-extra-kilos input{
-            width:85px;
+        .solicitudes-peso-input{
+            width:110px;
         }
 
         .solicitudes-table-card{
@@ -432,21 +428,36 @@
                     <div id="solicitudesPrelistEmpty" class="solicitudes-prelist-empty">
                         Todavia no agregaste solicitudes. Pega o escanea el primer codigo arriba.
                     </div>
-                    <div id="solicitudesPrelistTableWrap" class="table-responsive d-none">
-                        <table class="table table-sm solicitudes-prelist-table">
-                            <thead>
-                                <tr>
-                                    <th>Codigo</th>
-                                    <th>Destinatario</th>
-                                    <th>Telefono</th>
-                                    <th>Destino</th>
-                                    <th>Precio</th>
-                                    <th>Kilos extras</th>
-                                    <th style="width:90px;"></th>
-                                </tr>
-                            </thead>
-                            <tbody id="solicitudesPrelistBody"></tbody>
-                        </table>
+                    <div id="solicitudesPrelistTableWrap" class="d-none">
+                        <aside class="solicitudes-peso-guia" aria-labelledby="solicitudesPesoTitulo">
+                            <h4 id="solicitudesPesoTitulo" class="h6 font-weight-bold mb-2">Cómo registrar el peso del paquete</h4>
+                            <ol class="mb-2 pl-3">
+                                <li>Pesa el paquete completo, incluido el embalaje. Si ya hay un peso en la prelista, compáralo con la balanza y corrígelo si hace falta.</li>
+                                <li id="solicitudesPesoAyuda">Escribe el peso total en kilogramos, con un punto para los decimales. Para <strong>750 g</strong>, escribe <strong>0.750</strong>. Para <strong>3500 g</strong>, escribe <strong>3.500</strong>.</li>
+                                <li>Revisa el precio que aparece al lado del peso antes de pulsar <strong>Mandar prelista a ALMACEN</strong>.</li>
+                            </ol>
+                            <p class="mb-0">
+                                Hasta <strong>{{ $pesoBase }} kg</strong>, el recargo por peso es Bs 0.
+                                Por encima de ese peso se suman <strong>Bs {{ $recargoKilo }} por cada kilo adicional o fracción</strong>.
+                                Un paquete de 3.500 kg suma Bs {{ $recargoKilo }} y uno de 4.500 kg suma Bs {{ $recargoKilo * 2 }}.
+                            </p>
+                        </aside>
+                        <div class="table-responsive">
+                            <table class="table table-sm solicitudes-prelist-table">
+                                <thead>
+                                    <tr>
+                                        <th>Codigo</th>
+                                        <th>Destinatario</th>
+                                        <th>Telefono</th>
+                                        <th>Destino</th>
+                                        <th>Peso del paquete (kg)</th>
+                                        <th>Precio</th>
+                                        <th style="width:90px;"></th>
+                                    </tr>
+                                </thead>
+                                <tbody id="solicitudesPrelistBody"></tbody>
+                            </table>
+                        </div>
                     </div>
                 </div>
 
@@ -557,6 +568,7 @@
             'telefono_destinatario' => $solicitud->telefono_destinatario,
             'ciudad' => $solicitud->destino?->nombre_destino ?: $solicitud->ciudad,
             'origen' => $solicitud->origen,
+            'peso' => $solicitud->peso,
             'precio_guardado' => (float) ($solicitud->precio ?? 0),
         ];
     })->values();
@@ -578,6 +590,8 @@ document.addEventListener('DOMContentLoaded', function () {
     const suggestionsUrl = @json(route('paquetes-ems.solicitudes.index'));
     const initialSearch = @json($search ?? '');
     const visibleItems = @json($solicitudesVisibleItems);
+    const pesoBase = @json($pesoBase);
+    const recargoKilo = @json($recargoKilo);
 
     if (ticketUrl) {
         document.getElementById('solicitudGuiaDownload')?.click();
@@ -607,6 +621,10 @@ document.addEventListener('DOMContentLoaded', function () {
         const normalizedTerm = normalize(term);
         return [item.value, item.codigo_solicitud, item.barcode]
             .some(function (value) { return normalize(value) === normalizedTerm; });
+    };
+
+    const calcularRecargoPeso = function (peso) {
+        return Math.ceil(Math.max(0, Number(peso) - pesoBase)) * recargoKilo;
     };
 
     const renderPrelist = function () {
@@ -640,37 +658,34 @@ document.addEventListener('DOMContentLoaded', function () {
                     row.appendChild(cell);
                 });
 
+            const pesoCell = document.createElement('td');
+            const pesoInput = document.createElement('input');
+            pesoInput.type = 'number';
+            pesoInput.name = 'pesos[' + item.id + ']';
+            pesoInput.min = '0.001';
+            pesoInput.max = '9999999.999';
+            pesoInput.step = '0.001';
+            pesoInput.required = true;
+            pesoInput.value = item.pesoIngresado ?? item.peso ?? '';
+            pesoInput.className = 'form-control form-control-sm solicitudes-peso-input';
+            pesoInput.setAttribute('aria-label', 'Peso en kg de ' + (item.value || item.codigo_solicitud || item.id));
+            pesoInput.setAttribute('aria-describedby', 'solicitudesPesoAyuda');
+            pesoCell.appendChild(pesoInput);
+            row.appendChild(pesoCell);
+
             const precioGuardado = Number(item.precio_guardado || 0);
+            const recargoGuardado = calcularRecargoPeso(item.peso);
             const priceCell = document.createElement('td');
             const updatePrice = function () {
-                priceCell.textContent = 'Bs ' + window.BolivianNumber.format(precioGuardado + (item.kilos_extras || 0) * 10, 2);
+                const ajuste = pesoInput.validity.valid ? calcularRecargoPeso(pesoInput.value) - recargoGuardado : 0;
+                priceCell.textContent = 'Bs ' + window.BolivianNumber.format(precioGuardado + ajuste, 2);
             };
-            updatePrice();
-            row.appendChild(priceCell);
-
-            const kilosCell = document.createElement('td');
-            const kilosLabel = document.createElement('label');
-            kilosLabel.className = 'solicitudes-extra-kilos';
-            const kilosInput = document.createElement('input');
-            kilosInput.type = 'number';
-            kilosInput.name = 'kilos_extras[' + item.id + ']';
-            kilosInput.min = '0';
-            kilosInput.step = '1';
-            kilosInput.required = true;
-            kilosInput.value = item.kilos_extras || 0;
-            kilosInput.className = 'form-control form-control-sm';
-            kilosInput.setAttribute('aria-label', 'Kilos extras de ' + (item.value || item.codigo_solicitud || item.id));
-            const kilosText = document.createElement('span');
-            kilosText.textContent = 'Cada kilo extra aumenta el peso y suma Bs 10.';
-            kilosInput.addEventListener('input', function () {
-                if (!kilosInput.validity.valid) return;
-                item.kilos_extras = Number(kilosInput.value);
+            pesoInput.addEventListener('input', function () {
+                item.pesoIngresado = pesoInput.value;
                 updatePrice();
             });
-            kilosLabel.appendChild(kilosInput);
-            kilosLabel.appendChild(kilosText);
-            kilosCell.appendChild(kilosLabel);
-            row.appendChild(kilosCell);
+            updatePrice();
+            row.appendChild(priceCell);
 
             const actionCell = document.createElement('td');
             const removeButton = document.createElement('button');
@@ -694,7 +709,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const addItem = function (item) {
         const key = String(item.id);
         const wasSelected = selectedItems.has(key);
-        if (!wasSelected) selectedItems.set(key, { ...item, kilos_extras: 0 });
+        if (!wasSelected) selectedItems.set(key, { ...item });
         renderPrelist();
         searchInput.value = '';
         renderSuggestions([]);
@@ -819,7 +834,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 return;
             }
             if (checkbox.checked) {
-                selectedItems.set(String(item.id), item);
+                selectedItems.set(String(item.id), { ...item });
             } else {
                 selectedItems.delete(String(item.id));
             }
@@ -827,7 +842,7 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     });
 
-    const initialItem = visibleItems.find(function (item) {
+    const initialItem = initialSearch && visibleItems.find(function (item) {
         return itemMatches(item, initialSearch);
     });
     if (initialItem) {

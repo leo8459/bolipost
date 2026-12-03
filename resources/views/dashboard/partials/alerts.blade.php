@@ -1,3 +1,7 @@
+@php
+    $alertDetailRoute = request()->routeIs('home.welcome') ? 'home.welcome' : 'dashboard';
+@endphp
+
 @if(((int) data_get($deliveryExpressPickupAlert ?? [], 'count', 0)) > 0)
 @php
     $deliveryPickupCount = (int) data_get($deliveryExpressPickupAlert, 'count', 0);
@@ -493,14 +497,16 @@
                                 </tr>
                             </thead>
                             <tbody>
-                                @foreach(($department->rows ?? collect()) as $cnIndex => $row)
+                                @foreach(($department->rows ?? collect()) as $row)
                                     <tr>
                                         <td>
                                             <button
                                                 type="button"
                                                 class="btn btn-link font-weight-bold p-0"
                                                 data-toggle="modal"
-                                                data-target="#pendingCn33PackagesModal{{ $index }}_{{ $cnIndex }}"
+                                                data-target="#pendingCn33PackagesModal"
+                                                data-alert-detail-title="CN-33 {{ $row->numero_despacho ?? $row->cod_especial }}"
+                                                data-alert-detail-url="{{ route($alertDetailRoute, ['cn33_detalle' => $row->cod_especial, 'cn33_regional' => $row->regional], false) }}"
                                                 title="Ver todos los paquetes del CN-33"
                                             >
                                                 {{ $row->numero_despacho ?? $row->cod_especial }}
@@ -526,103 +532,17 @@
         </div>
     </div>
 
-    @foreach(($department->rows ?? collect()) as $cnIndex => $row)
-        <div class="modal fade cn33-packages-modal" id="pendingCn33PackagesModal{{ $index }}_{{ $cnIndex }}" tabindex="-1" aria-hidden="true">
-            <div class="modal-dialog modal-xl modal-dialog-scrollable">
-                <div class="modal-content">
-                    <div class="modal-header bg-primary text-white">
-                        <div>
-                            <h5 class="modal-title">CN-33 {{ $row->numero_despacho ?? $row->cod_especial }}</h5>
-                            <small>Paquetes incluidos en este despacho</small>
-                        </div>
-                        <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close">
-                            <span aria-hidden="true">&times;</span>
-                        </button>
-                    </div>
-                    <div class="modal-body">
-                        <div class="alert alert-light border d-flex flex-wrap justify-content-between">
-                            <span><strong>Regional:</strong> {{ $row->regional ?: 'Sin regional' }}</span>
-                            <span><strong>Total paquetes:</strong> {{ \App\Support\BolivianNumber::format(collect($row->packages ?? [])->count()) }}</span>
-                            <span><strong>Peso total:</strong> {{ \App\Support\BolivianNumber::format((float) ($row->peso_total ?? 0), 3) }}</span>
-                        </div>
-                        <div class="table-responsive">
-                            <table class="table table-sm table-striped table-hover mb-0">
-                                <thead>
-                                    <tr>
-                                        <th>#</th>
-                                        <th>Servicio</th>
-                                        <th>Codigo del paquete</th>
-                                        <th>Origen</th>
-                                        <th>Destino</th>
-                                        <th>Destinatario</th>
-                                        <th class="text-right">Peso</th>
-                                        <th>Envio CN-33</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @forelse(collect($row->packages ?? []) as $package)
-                                        <tr>
-                                            <td>{{ $loop->iteration }}</td>
-                                            <td>{{ $package->servicio ?: '-' }}</td>
-                                            <td><strong>{{ $package->codigo ?: '-' }}</strong></td>
-                                            <td>{{ $package->origen ?: '-' }}</td>
-                                            <td>{{ $package->destino ?: '-' }}</td>
-                                            <td>{{ $package->destinatario ?: '-' }}</td>
-                                            <td class="text-right">{{ \App\Support\BolivianNumber::format((float) $package->peso, 3) }}</td>
-                                            <td>{{ optional($package->dispatch_created_at ?? $package->created_at)->format('d/m/Y H:i') ?: '-' }}</td>
-                                        </tr>
-                                    @empty
-                                        <tr>
-                                            <td colspan="8" class="text-center text-muted py-4">
-                                                No se encontraron paquetes para este CN-33.
-                                            </td>
-                                        </tr>
-                                    @endforelse
-                                </tbody>
-                            </table>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button type="button" class="btn btn-secondary" data-dismiss="modal">Cerrar</button>
-                    </div>
-                </div>
-            </div>
-        </div>
-    @endforeach
 @endforeach
 
-<script>
-    document.addEventListener('DOMContentLoaded', function () {
-        if (!window.jQuery) {
-            return;
-        }
-
-        window.jQuery('.cn33-packages-modal').on('hidden.bs.modal', function () {
-            if (window.jQuery('.modal.show').length > 0) {
-                document.body.classList.add('modal-open');
-            }
-        });
-    });
-</script>
+@include('dashboard.partials.alert-detail-modal', [
+    'modalId' => 'pendingCn33PackagesModal',
+    'headerClass' => 'bg-primary',
+])
 @endif
 
 @if((bool) data_get($carteroPendingSummary ?? [], 'enabled', false))
 @php
-    $carteroPendingRows = collect(data_get($carteroPendingSummary, 'rows', collect()));
-    $carteroPendingDepartments = data_get($carteroPendingSummary, 'scope') === 'nacional'
-        ? collect(data_get($carteroPendingSummary, 'departments', collect()))
-        : $carteroPendingRows
-            ->groupBy(fn ($row) => trim((string) ($row->ciudad ?? '')) !== '' ? trim((string) $row->ciudad) : 'SIN DEPARTAMENTO')
-            ->map(function ($rows, $department) {
-                return (object) [
-                    'department' => $department,
-                    'total_carteros' => $rows->count(),
-                    'total_pendientes' => (int) $rows->sum(fn ($row) => (int) ($row->pendientes ?? 0)),
-                    'rows' => $rows->sortByDesc(fn ($row) => (int) ($row->pendientes ?? 0))->values(),
-                ];
-            })
-            ->sortByDesc(fn ($item) => (int) ($item->total_pendientes ?? 0))
-            ->values();
+    $carteroPendingDepartments = collect(data_get($carteroPendingSummary, 'departments', []));
     $carteroPendingActiveDepartmentCount = $carteroPendingDepartments
         ->filter(fn ($department) => (int) ($department->total_pendientes ?? 0) > 0)
         ->count();
@@ -639,12 +559,14 @@
         </div>
     </div>
     <div class="mt-2 d-flex flex-wrap">
-        @foreach($carteroPendingDepartments as $index => $department)
+        @foreach($carteroPendingDepartments as $department)
             <button
                 type="button"
                 class="btn btn-light border mr-2 mb-2"
                 data-toggle="modal"
-                data-target="#carteroPendingDepartmentModal{{ $index }}"
+                data-target="#carteroPendingDepartmentModal"
+                data-alert-detail-title="{{ $department->department }} - carteros con pendientes"
+                data-alert-detail-url="{{ route($alertDetailRoute, ['cartero_departamento' => $department->department], false) }}"
             >
                 {{ $department->department }}: {{ \App\Support\BolivianNumber::format((int) ($department->total_pendientes ?? 0)) }}
             </button>
@@ -652,88 +574,8 @@
     </div>
 </div>
 
-@foreach($carteroPendingDepartments as $index => $department)
-    <div class="modal fade" id="carteroPendingDepartmentModal{{ $index }}" tabindex="-1" aria-hidden="true">
-        <div class="modal-dialog modal-xl modal-dialog-scrollable">
-            <div class="modal-content">
-                <div class="modal-header bg-secondary text-white">
-                    <h5 class="modal-title">
-                        {{ $department->department }} - carteros con pendientes
-                    </h5>
-                    <button type="button" class="close text-white" data-dismiss="modal" aria-label="Close">
-                        <span aria-hidden="true">&times;</span>
-                    </button>
-                </div>
-                <div class="modal-body">
-                    <div class="alert alert-light border">
-                        <strong>Total carteros:</strong> {{ \App\Support\BolivianNumber::format((int) ($department->total_carteros ?? 0)) }}
-                        |
-                        <strong>Total pendientes:</strong> {{ \App\Support\BolivianNumber::format((int) ($department->total_pendientes ?? 0)) }}
-                    </div>
-                    <div class="table-responsive">
-                        <table class="table table-sm table-hover mb-0">
-                            <thead>
-                                <tr>
-                                    <th>Cartero</th>
-                                    <th class="text-right">Pendientes</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach(($department->rows ?? collect()) as $row)
-                                    <tr>
-                                        <td>{{ $row->name }}</td>
-                                        <td class="text-right">{{ \App\Support\BolivianNumber::format((int) ($row->pendientes ?? 0)) }}</td>
-                                    </tr>
-                                    <tr>
-                                        <td colspan="2">
-                                            <details class="mb-2">
-                                                <summary class="text-primary" style="cursor: pointer">Ver detalle de guías de {{ $row->name }}</summary>
-                                                <p class="small text-muted mt-2">El tiempo con el cartero se cuenta desde la última asignación. El atraso y el rezago siguen los plazos del dashboard desde el recojo o recepción. Los tiempos se expresan en días calendario.</p>
-                                                <div class="table-responsive">
-                                                    <table class="table table-sm table-bordered mt-2">
-                                                        <thead><tr>
-                                                            <th>Guía</th><th>Servicio</th><th>Generado</th><th>Asignado al cartero</th>
-                                                            <th>Desde generación</th><th>Con el cartero</th><th>Situación</th><th>Atraso</th><th>Rezago</th>
-                                                        </tr></thead>
-                                                        <tbody>
-                                                            @forelse(($row->detalle ?? collect()) as $package)
-                                                                @php
-                                                                    $generated = $package->generated_at ? \Carbon\Carbon::parse($package->generated_at) : null;
-                                                                    $assigned = $package->assigned_at ? \Carbon\Carbon::parse($package->assigned_at) : null;
-                                                                    $status = ['correcto' => ['success', 'En plazo'], 'retraso' => ['warning', 'Retraso'], 'rezago' => ['danger', 'Rezago'], 'sin_datos' => ['secondary', 'Sin fecha de recojo/recepción']][$package->situacion];
-                                                                @endphp
-                                                                <tr>
-                                                                    <td>{{ $package->codigo }}</td><td>{{ $package->tipo }}</td>
-                                                                    <td class="text-nowrap">{{ $generated?->format('d/m/Y H:i') ?? 'Sin registro' }}</td>
-                                                                    <td class="text-nowrap">{{ $assigned?->format('d/m/Y H:i') ?? 'Sin registro' }}
-                                                                        @if($package->assignment_estimated)<small class="d-block text-muted">Primer registro de asignación*</small>@endif
-                                                                    </td>
-                                                                    <td>{{ $generated ? number_format(max(0, $generated->diffInSeconds(now(), false) / 86400), 1, ',', '.') . ' días' : 'Sin registro' }}</td>
-                                                                    <td>{{ $assigned ? number_format(max(0, $assigned->diffInSeconds(now(), false) / 86400), 1, ',', '.') . ' días' : 'Sin registro' }}</td>
-                                                                    <td><span class="badge badge-{{ $status[0] }}">{{ $status[1] }}</span></td>
-                                                                    <td>{{ $package->dias_atraso !== null ? number_format($package->dias_atraso, 1, ',', '.') . ' días' : 'Sin registro' }}</td>
-                                                                    <td>{{ $package->dias_rezago !== null ? number_format($package->dias_rezago, 1, ',', '.') . ' días' : 'Sin registro' }}</td>
-                                                                </tr>
-                                                            @empty
-                                                                <tr><td colspan="9" class="text-muted text-center">No hay detalle disponible.</td></tr>
-                                                            @endforelse
-                                                        </tbody>
-                                                    </table>
-                                                </div>
-                                                <small class="text-muted">* Si falta el evento de asignación, se muestra el primer registro disponible; puede corresponder a una asignación anterior.</small>
-                                            </details>
-                                        </td>
-                                    </tr>
-                                @endforeach
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-                <div class="modal-footer">
-                    <button type="button" class="btn btn-secondary" data-dismiss="modal">Cerrar</button>
-                </div>
-            </div>
-        </div>
-    </div>
-@endforeach
+@include('dashboard.partials.alert-detail-modal', [
+    'modalId' => 'carteroPendingDepartmentModal',
+    'headerClass' => 'bg-secondary',
+])
 @endif

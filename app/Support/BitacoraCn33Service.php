@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Bitacora;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class BitacoraCn33Service
@@ -77,8 +78,12 @@ class BitacoraCn33Service
         ];
     }
 
-    public function getPendingRegistrationAlert(int $graceHours = 24, int $previewLimit = 5000, ?string $regional = null): array
-    {
+    public function getPendingRegistrationAlert(
+        int $graceHours = 24,
+        int $previewLimit = 5000,
+        ?string $regional = null,
+        bool $includePackages = true
+    ): array {
         $regional = $this->normalizeRegional($regional);
         $alertStartDate = Carbon::parse(self::ALERT_START_DATE);
         $bitacorasRegistradas = Bitacora::query()
@@ -137,7 +142,7 @@ class BitacoraCn33Service
             })
             ->values();
 
-        if ($rows->isNotEmpty()) {
+        if ($includePackages && $rows->isNotEmpty()) {
             $pendingCodes = $rows
                 ->pluck('cod_especial')
                 ->filter()
@@ -145,45 +150,7 @@ class BitacoraCn33Service
                 ->values()
                 ->all();
 
-            $packagesByCn33 = DB::query()
-                ->fromSub($this->cn33SourceUnionQuery(), 'cn33_packages')
-                ->select([
-                    'cn33_packages.cod_especial_normalizado',
-                    'cn33_packages.regional_normalizada',
-                    'cn33_packages.servicio',
-                    'cn33_packages.package_id',
-                    'cn33_packages.codigo',
-                    'cn33_packages.origen',
-                    'cn33_packages.destino',
-                    'cn33_packages.destinatario',
-                    'cn33_packages.peso',
-                    'cn33_packages.created_at',
-                    'cn33_packages.dispatch_created_at',
-                ])
-                ->whereIn('cn33_packages.cod_especial_normalizado', $pendingCodes)
-                ->when($regional !== null, function ($query) use ($regional) {
-                    $query->where('cn33_packages.regional_normalizada', $regional);
-                })
-                ->orderBy('cn33_packages.cod_especial_normalizado')
-                ->orderBy('cn33_packages.codigo')
-                ->get()
-                ->map(function ($package) {
-                    $package->servicio = (string) ($package->servicio ?? '');
-                    $package->package_id = (int) ($package->package_id ?? 0);
-                    $package->codigo = (string) ($package->codigo ?? '');
-                    $package->origen = (string) ($package->origen ?? '');
-                    $package->destino = (string) ($package->destino ?? '');
-                    $package->destinatario = (string) ($package->destinatario ?? '');
-                    $package->peso = round((float) ($package->peso ?? 0), 3);
-                    $package->created_at = !empty($package->created_at)
-                        ? Carbon::parse($package->created_at)
-                        : null;
-                    $package->dispatch_created_at = !empty($package->dispatch_created_at)
-                        ? Carbon::parse($package->dispatch_created_at)
-                        : $package->created_at;
-
-                    return $package;
-                })
+            $packagesByCn33 = $this->dispatchPackages($pendingCodes, $regional)
                 ->groupBy(fn ($package) => $this->packageGroupKey(
                     (string) ($package->cod_especial_normalizado ?? ''),
                     (string) ($package->regional_normalizada ?? '')
@@ -220,6 +187,36 @@ class BitacoraCn33Service
             'alert_start_date' => $alertStartDate,
             'rows' => $rows,
         ];
+    }
+
+    public function dispatchPackages(array $codes, ?string $regional): Collection
+    {
+        return DB::query()
+            ->fromSub($this->cn33SourceUnionQuery(), 'cn33_packages')
+            ->select([
+                'cod_especial_normalizado', 'regional_normalizada', 'servicio', 'package_id',
+                'codigo', 'origen', 'destino', 'destinatario', 'peso', 'created_at', 'dispatch_created_at',
+            ])
+            ->whereIn('cod_especial_normalizado', $codes)
+            ->when($regional !== null, fn (Builder $query) => $query->where('regional_normalizada', $regional))
+            ->orderBy('cod_especial_normalizado')
+            ->orderBy('codigo')
+            ->get()
+            ->map(function ($package) {
+                $package->servicio = (string) ($package->servicio ?? '');
+                $package->package_id = (int) ($package->package_id ?? 0);
+                $package->codigo = (string) ($package->codigo ?? '');
+                $package->origen = (string) ($package->origen ?? '');
+                $package->destino = (string) ($package->destino ?? '');
+                $package->destinatario = (string) ($package->destinatario ?? '');
+                $package->peso = round((float) ($package->peso ?? 0), 3);
+                $package->created_at = $package->created_at ? Carbon::parse($package->created_at) : null;
+                $package->dispatch_created_at = $package->dispatch_created_at
+                    ? Carbon::parse($package->dispatch_created_at)
+                    : $package->created_at;
+
+                return $package;
+            });
     }
 
     private function sourceUnionQuery(): Builder

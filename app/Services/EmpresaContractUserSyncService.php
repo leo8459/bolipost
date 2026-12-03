@@ -102,8 +102,8 @@ class EmpresaContractUserSyncService
     public function ensureAuthenticatedUserIsActive(?AuthenticatableContract $user): bool
     {
         if (! $user instanceof User
-            || $user->hasRole(self::CONSOLIDADOR_ROLE_NAME)
-            || (int) ($user->empresa_id ?? 0) <= 0) {
+            || (int) ($user->empresa_id ?? 0) <= 0
+            || $user->hasRole(self::CONSOLIDADOR_ROLE_NAME)) {
             return true;
         }
 

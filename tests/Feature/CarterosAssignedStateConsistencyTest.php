@@ -112,9 +112,16 @@ class CarterosAssignedStateConsistencyTest extends TestCase
 
         $this->assertTrue($summary['enabled']);
         $this->assertSame(1, $laPaz->total_pendientes);
-        $this->assertSame('CONTRATO-ACTIVO', $laPaz->rows->first()->detalle->first()->codigo);
-        $this->assertSame('sin_datos', $laPaz->rows->first()->detalle->first()->situacion);
-        $this->assertTrue($laPaz->rows->first()->detalle->first()->assignment_estimated);
+        $this->assertNull($laPaz->rows->first()->detalle);
+
+        $user->setRelation('roles', collect([new \Spatie\Permission\Models\Role(['name' => 'administrador'])]));
+        $this->withoutMiddleware()->actingAs($user);
+        $this->get(route('dashboard', ['cartero_departamento' => 'LA PAZ']))
+            ->assertOk()
+            ->assertSee('CONTRATO-ACTIVO')
+            ->assertSee('Sin fecha de recojo/recepción')
+            ->assertSee('Primer registro de asignación')
+            ->assertDontSee('CONTRATO-DESFASADO');
     }
 
     public function test_pending_details_use_latest_assignment_and_operational_start_for_overdue_days(): void

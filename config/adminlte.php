@@ -1537,8 +1537,8 @@ $config = [
     'filters' => [
         PanelContextFilter::class,
         RoutePermissionFilter::class,
-        MaintenanceAlertBadgeFilter::class,
         GateFilter::class,
+        MaintenanceAlertBadgeFilter::class,
         HrefFilter::class,
         SearchFilter::class,
         ActiveFilter::class,

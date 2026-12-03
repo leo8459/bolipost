@@ -572,56 +572,24 @@
                                         </td>
                                     @endif
                                     @if ($config['table'] !== 'eventos_despacho')
-                                        <td>
-                                            @php
-                                                $eventoImagenUrl = \App\Support\StoredImage::url($registro->imagen_entrega ?? null);
-                                                $eventoImagenOpenUrl = route('delivery-images.event', [
-                                                    'source' => $config['table'],
-                                                    'codigo' => $registro->codigo,
-                                                    'kind' => 'entrega',
-                                                ]);
-                                                $eventoImagenDownloadUrl = route('delivery-images.event.download', [
-                                                    'source' => $config['table'],
-                                                    'codigo' => $registro->codigo,
-                                                    'kind' => 'entrega',
-                                                ]);
-                                            @endphp
-                                            @if ($eventoImagenUrl)
-                                                <a href="{{ $eventoImagenOpenUrl }}" target="_blank" rel="noopener" title="Ver imagen">
-                                                    <img src="{{ $eventoImagenUrl }}" alt="Foto de entrega" class="evento-foto-thumb" loading="lazy">
-                                                </a>
-                                                <div class="mt-1">
-                                                    <a href="{{ $eventoImagenDownloadUrl }}" class="btn btn-xs btn-outline-success">Descargar</a>
-                                                </div>
-                                            @else
-                                                <span class="evento-foto-empty">Sin foto</span>
-                                            @endif
-                                        </td>
-                                        <td>
-                                            @php
-                                                $eventoImagenDevolucionUrl = \App\Support\StoredImage::url($registro->imagen_devolucion ?? null);
-                                                $eventoImagenDevolucionOpenUrl = route('delivery-images.event', [
-                                                    'source' => $config['table'],
-                                                    'codigo' => $registro->codigo,
-                                                    'kind' => 'devolucion',
-                                                ]);
-                                                $eventoImagenDevolucionDownloadUrl = route('delivery-images.event.download', [
-                                                    'source' => $config['table'],
-                                                    'codigo' => $registro->codigo,
-                                                    'kind' => 'devolucion',
-                                                ]);
-                                            @endphp
-                                            @if ($eventoImagenDevolucionUrl)
-                                                <a href="{{ $eventoImagenDevolucionOpenUrl }}" target="_blank" rel="noopener" title="Ver imagen">
-                                                    <img src="{{ $eventoImagenDevolucionUrl }}" alt="Foto de devolucion" class="evento-foto-thumb" loading="lazy">
-                                                </a>
-                                                <div class="mt-1">
-                                                    <a href="{{ $eventoImagenDevolucionDownloadUrl }}" class="btn btn-xs btn-outline-success">Descargar</a>
-                                                </div>
-                                            @else
-                                                <span class="evento-foto-empty">Sin foto</span>
-                                            @endif
-                                        </td>
+                                        @foreach (['entrega', 'devolucion'] as $kind)
+                                            <td>
+                                                @if ($registro->{'tiene_imagen_'.$kind} ?? false)
+                                                    @php
+                                                        $imageParams = ['source' => $config['table'], 'codigo' => $registro->codigo, 'kind' => $kind];
+                                                        $imageUrl = route('delivery-images.event', $imageParams);
+                                                    @endphp
+                                                    <a href="{{ $imageUrl }}" target="_blank" rel="noopener" title="Ver imagen">
+                                                        <img src="{{ $imageUrl }}" alt="Foto de {{ $kind }}" class="evento-foto-thumb" loading="lazy" decoding="async">
+                                                    </a>
+                                                    <div class="mt-1">
+                                                        <a href="{{ route('delivery-images.event.download', $imageParams) }}" class="btn btn-xs btn-outline-success">Descargar</a>
+                                                    </div>
+                                                @else
+                                                    <span class="evento-foto-empty">Sin foto</span>
+                                                @endif
+                                            </td>
+                                        @endforeach
                                     @endif
                                     <td class="muted small">
                                         @if(!empty($registro->created_at))

@@ -133,7 +133,7 @@ class PaquetesEmsSolicitudPricingTest extends TestCase
         );
     }
 
-    public function test_search_uses_saved_price_instead_of_tariff_price(): void
+    public function test_search_returns_saved_weight_and_price(): void
     {
         $solicitud = $this->createPendingSolicitud(30);
         $request = $this->request();
@@ -143,28 +143,40 @@ class PaquetesEmsSolicitudPricingTest extends TestCase
         $payload = app(PaquetesEmsController::class)->indexSolicitudes($request)->getData(true);
 
         $this->assertCount(1, $payload['data']);
+        $this->assertSame('3.500', $payload['data'][0]['peso']);
         $this->assertSame(30, (int) $payload['data'][0]['precio_guardado']);
     }
 
-    public static function extraKilos(): array
+    public static function warehouseWeights(): array
     {
-        return [[0, '30.00'], [1, '40.00'], [2, '50.00'], [3, '60.00'], [4, '70.00']];
+        return [
+            'new weight below threshold' => [null, '2.750', '30.00'],
+            'new weight at threshold' => [null, '3.000', '30.00'],
+            'new weight above threshold' => [null, '3.001', '40.00'],
+            'new weight at four kilos' => [null, '4.000', '40.00'],
+            'new weight above four kilos' => [null, '4.001', '50.00'],
+            'same saved weight' => [3.500, '3.500', '30.00'],
+            'same surcharge' => [3.500, '4.000', '30.00'],
+            'one additional surcharge' => [3.500, '4.500', '40.00'],
+            'removes existing surcharge' => [3.500, '3.000', '20.00'],
+        ];
     }
 
-    #[DataProvider('extraKilos')]
-    public function test_sending_to_warehouse_adds_extra_kilos_to_saved_weight_and_price_only_once(int $extraKilos, string $expected): void
+    #[DataProvider('warehouseWeights')]
+    public function test_sending_to_warehouse_saves_total_weight_and_adjusts_the_surcharge_only_once(?float $savedWeight, string $weight, string $expected): void
     {
         $solicitud = $this->createPendingSolicitud(30);
+        $solicitud->update(['peso' => $savedWeight]);
         $request = $this->request([
             'solicitud_ids' => [$solicitud->id],
-            'kilos_extras' => [$solicitud->id => $extraKilos],
+            'pesos' => [$solicitud->id => $weight],
             'precio' => '1.00',
         ]);
         $controller = app(PaquetesEmsController::class);
 
         $controller->sendSolicitudesToAlmacen($request);
         $this->assertSame($expected, $solicitud->refresh()->precio);
-        $this->assertSame(number_format(3.500 + $extraKilos, 3, '.', ''), $solicitud->peso);
+        $this->assertSame($weight, $solicitud->peso);
         $this->assertSame(2, (int) $solicitud->estado_id);
         $this->assertSame(1, (int) $solicitud->tarifario_tiktoker_id);
         $this->assertSame(
@@ -176,11 +188,11 @@ class PaquetesEmsSolicitudPricingTest extends TestCase
 
         $controller->sendSolicitudesToAlmacen($request);
         $this->assertSame($expected, $solicitud->refresh()->precio);
-        $this->assertSame(number_format(3.500 + $extraKilos, 3, '.', ''), $solicitud->peso);
+        $this->assertSame($weight, $solicitud->peso);
         $this->assertNull(session('solicitud_ticket_url'));
     }
 
-    public function test_sending_without_extra_kilos_preserves_all_saved_surcharges(): void
+    public function test_sending_without_a_new_weight_preserves_all_saved_surcharges(): void
     {
         $solicitud = $this->createPendingSolicitud(42.50);
         app(PaquetesEmsController::class)->sendSolicitudesToAlmacen($this->request([
@@ -232,24 +244,24 @@ class PaquetesEmsSolicitudPricingTest extends TestCase
         $this->assertDatabaseCount('eventos_tiktoker', 2);
     }
 
-    public static function invalidExtraKilos(): array
+    public static function invalidWarehouseWeights(): array
     {
-        return [[-1], [1.5], ['abc']];
+        return [[-1], [0], [1.2345], ['abc'], [10000000]];
     }
 
-    #[DataProvider('invalidExtraKilos')]
-    public function test_extra_kilos_must_be_non_negative_integers(mixed $value): void
+    #[DataProvider('invalidWarehouseWeights')]
+    public function test_warehouse_weight_must_be_positive_and_fit_the_stored_precision(mixed $value): void
     {
         $solicitud = $this->createPendingSolicitud(30);
 
         try {
             app(PaquetesEmsController::class)->sendSolicitudesToAlmacen($this->request([
                 'solicitud_ids' => [$solicitud->id],
-                'kilos_extras' => [$solicitud->id => $value],
+                'pesos' => [$solicitud->id => $value],
             ]));
-            $this->fail('Los kilos extras invalidos deben rechazarse.');
+            $this->fail('Los pesos inválidos deben rechazarse.');
         } catch (ValidationException $exception) {
-            $this->assertArrayHasKey('kilos_extras.'.$solicitud->id, $exception->errors());
+            $this->assertArrayHasKey('pesos.'.$solicitud->id, $exception->errors());
             $this->assertSame('30.00', $solicitud->refresh()->precio);
             $this->assertSame('3.500', $solicitud->peso);
             $this->assertSame(1, (int) $solicitud->estado_id);
@@ -268,7 +280,7 @@ class PaquetesEmsSolicitudPricingTest extends TestCase
         $controller = app(PaquetesEmsController::class);
         $controller->sendSolicitudesToAlmacen($this->request([
             'solicitud_ids' => [$first->id, $second->id, $alreadySent->id],
-            'kilos_extras' => [$first->id => 2, $second->id => 1],
+            'pesos' => [$first->id => '5.500', $second->id => '5.250'],
         ]));
         $this->assertSame(
             route('paquetes-ems.solicitudes.tickets', ['solicitud_ids' => [$first->id, $second->id]]),
@@ -300,7 +312,7 @@ class PaquetesEmsSolicitudPricingTest extends TestCase
         $controller = app(PaquetesEmsController::class);
         $controller->sendSolicitudesToAlmacen($this->request([
             'solicitud_ids' => [$solicitud->id],
-            'kilos_extras' => [$solicitud->id => 1],
+            'pesos' => [$solicitud->id => '4.500'],
         ]));
         $request = $this->request(['solicitud_ids' => [$solicitud->id]]);
         $user = Mockery::mock(User::class)->makePartial();

@@ -76,7 +76,7 @@
                 </div>
 
                 <div class="hero-figure" id="heroFigure">
-                    <img class="hero-img reveal" src="{{ asset('images/MONITO.png') }}" alt="Operador TrackingBO">
+                    <img class="hero-img reveal" src="{{ asset('images/MONITO.webp') }}" alt="Operador TrackingBO" fetchpriority="high" decoding="async">
                 </div>
             </div>
         </section>
@@ -130,14 +130,14 @@
                                 </ul>
                             </div>
                             <div class="service-art" aria-hidden="true">
-                                <img src="{{ asset('images/carta.png') }}"
+                                <img src="{{ asset('images/carta.webp') }}" loading="lazy" decoding="async"
                                     alt="Ilustraci&#xF3;n de carta para envio">
                             </div>
                         </article>
 
                         <article class="service-row">
                             <div class="service-art" aria-hidden="true">
-                                <img src="{{ asset('images/mano.png') }}"
+                                <img src="{{ asset('images/mano.webp') }}" loading="lazy" decoding="async"
                                     alt="Ilustraci&#xF3;n de mano recibiendo carta">
                             </div>
                             <div class="service-copy">

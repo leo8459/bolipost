@@ -8,6 +8,7 @@ use App\Menu\Filters\RoutePermissionFilter;
 use App\Models\Cliente;
 use App\Models\User;
 use App\Support\AclPermissionRegistry;
+use App\Support\IndexedPermissionRegistrar;
 use Illuminate\Auth\Middleware\Authorize;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
@@ -18,6 +19,7 @@ use JeroenNoten\LaravelAdminLte\Menu\Builder;
 use JeroenNoten\LaravelAdminLte\Menu\Filters\GateFilter;
 use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
+use Spatie\Permission\PermissionRegistrar;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
 use Tests\TestCase;
 
@@ -118,6 +120,22 @@ class AdminAuthorizationTest extends TestCase
 
         Gate::define('restricted-business-rule', fn () => false);
         $this->assertFalse(Gate::forUser($this->adminWithoutGrants())->allows('restricted-business-rule'));
+    }
+
+    public function test_permission_lookup_respects_guards_and_spatie_cache_invalidation(): void
+    {
+        $registrar = app(PermissionRegistrar::class);
+        $this->assertInstanceOf(IndexedPermissionRegistrar::class, $registrar);
+
+        $name = 'users.index';
+        $webPermission = Permission::findByName($name, 'web');
+        $clientePermission = Permission::create(['name' => $name, 'guard_name' => 'cliente']);
+        $this->assertSame($webPermission->getKey(), Permission::findByName($name, 'web')->getKey());
+        $this->assertSame($clientePermission->getKey(), Permission::findByName($name, 'cliente')->getKey());
+
+        $clientePermission->delete();
+        $this->assertTrue($registrar->getPermissions(['name' => $name, 'guard_name' => 'cliente'], true)->isEmpty());
+        $this->assertSame($webPermission->getKey(), Permission::findByName($name, 'web')->getKey());
     }
 
     public function test_package_control_menu_and_routes_respect_each_service_permission(): void

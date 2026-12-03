@@ -42,6 +42,10 @@ class PaquetesEmsController extends Controller
 
     private const SERVICIO_EXTRAS_CACHE_KEY = 'lookup:paquetes-ems:servicio-extras';
 
+    private const SOLICITUD_PESO_BASE = 3;
+
+    private const SOLICITUD_RECARGO_KILO = 10.00;
+
     private const EVENTO_ID_CONTRATO_CREADO = 318;
 
     private const EVENTO_ID_CONTRATO_RECIBIDO = 295;
@@ -205,6 +209,7 @@ class PaquetesEmsController extends Controller
                     'telefono_destinatario',
                     'ciudad',
                     'origen',
+                    'peso',
                     'precio',
                     'created_at',
                 ])
@@ -238,6 +243,7 @@ class PaquetesEmsController extends Controller
                         'telefono_destinatario' => $solicitud->telefono_destinatario,
                         'ciudad' => $solicitud->ciudad,
                         'origen' => $solicitud->origen,
+                        'peso' => $solicitud->peso,
                         'precio_guardado' => (float) ($solicitud->precio ?? 0),
                         'created_at' => optional($solicitud->created_at)->format('d/m/Y H:i'),
                     ];
@@ -257,6 +263,8 @@ class PaquetesEmsController extends Controller
         return view('paquetes_ems.solicitudes-index', [
             'solicitudes' => $solicitudes,
             'search' => $search,
+            'pesoBase' => self::SOLICITUD_PESO_BASE,
+            'recargoKilo' => self::SOLICITUD_RECARGO_KILO,
         ]);
     }
 
@@ -270,12 +278,12 @@ class PaquetesEmsController extends Controller
         $data = $request->validate([
             'solicitud_ids' => ['required', 'array', 'min:1'],
             'solicitud_ids.*' => ['integer', 'exists:solicitud_clientes,id'],
-            'kilos_extras' => ['nullable', 'array'],
-            'kilos_extras.*' => ['required', 'integer', 'min:0'],
+            'pesos' => ['nullable', 'array'],
+            'pesos.*' => ['required', 'numeric', 'multiple_of:0.001', 'min:0.001', 'max:9999999.999'],
         ], [], [
             'solicitud_ids' => 'solicitudes',
             'solicitud_ids.*' => 'solicitud',
-            'kilos_extras.*' => 'kilos extras',
+            'pesos.*' => 'peso del paquete',
         ]);
 
         $estadoSolicitudId = (int) (Estado::query()
@@ -298,12 +306,9 @@ class PaquetesEmsController extends Controller
             ->values()
             ->all();
 
-        $kilosExtras = collect($data['kilos_extras'] ?? [])
-            ->mapWithKeys(fn ($value, $id) => [(int) $id => (int) $value])
-            ->all();
-
+        $pesos = $data['pesos'] ?? [];
         $actorUserId = (int) $request->user()->id;
-        $updatedIds = DB::transaction(function () use ($ids, $kilosExtras, $estadoSolicitudId, $estadoAlmacenId, $actorUserId) {
+        $updatedIds = DB::transaction(function () use ($ids, $pesos, $estadoSolicitudId, $estadoAlmacenId, $actorUserId) {
             $solicitudes = SolicitudCliente::query()
                 ->whereIn('id', $ids)
                 ->where('estado_id', $estadoSolicitudId)
@@ -311,11 +316,14 @@ class PaquetesEmsController extends Controller
                 ->get();
 
             foreach ($solicitudes as $solicitud) {
-                $extras = $kilosExtras[(int) $solicitud->id] ?? 0;
+                $peso = $pesos[$solicitud->id] ?? $solicitud->peso;
+                $ajuste = $this->calculateRecargoPeso((float) $peso)
+                    - $this->calculateRecargoPeso((float) $solicitud->peso);
+
                 $solicitud->update([
                     'estado_id' => $estadoAlmacenId,
-                    'peso' => $extras > 0 ? round((float) $solicitud->peso + $extras, 3) : $solicitud->peso,
-                    'precio' => round((float) $solicitud->precio + $extras * 10, 2),
+                    'peso' => $peso,
+                    'precio' => round((float) $solicitud->precio + $ajuste, 2),
                 ]);
             }
 
@@ -2898,7 +2906,7 @@ class PaquetesEmsController extends Controller
     private function calculateRecargoPeso(float $peso): float
     {
         // El peso se registra en kg, con precision de tres decimales.
-        return ceil(max(0, round($peso, 3) - 3)) * 10.00;
+        return ceil(max(0, round($peso, 3) - self::SOLICITUD_PESO_BASE)) * self::SOLICITUD_RECARGO_KILO;
     }
 
     private function nullableTrim(?string $value): ?string
