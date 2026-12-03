@@ -127,6 +127,42 @@ class IpsReceptionAuthorizationTest extends TestCase
         $this->assertDatabaseCount('paquetes_upu', 0);
     }
 
+    public function test_legacy_customs_return_with_unknown_destination_requires_confirmation_before_writing(): void
+    {
+        $request = $this->operationRequest(18, 'CUSTOMS_RETURN');
+        $receptacle = '0c1f439a-c4be-4a45-9d19-d3c540ae116a';
+        $legacy = array_replace($this->package('CUSTOMS_RETURN'), [
+            'event_cd' => 34, 'state_cd' => 1, 'legacy_customs_return' => true,
+            'destination_country' => '', 'receptacle_pid' => $receptacle,
+        ]);
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('package')->with('PACKAGE01', 18)->times(4)->andReturn(
+            ['package' => $legacy], ['package' => $legacy], ['package' => $legacy],
+            ['package' => array_replace($this->package('EMG'), ['event_cd' => 38, 'destination_country' => 'BO'])],
+        );
+        $ips->shouldReceive('event')->once()->with('PACKAGE01', Mockery::on(fn ($payload) =>
+            $payload['event'] === 'CUSTOMS_RETURN' && $payload['expected_event_cd'] === 34
+            && $payload['physical_receipt_confirmed'] === true && $payload['receptacle_pid'] === $receptacle
+            && $payload['customs_return_destination_confirmed'] === true
+        ))->andReturn(['status' => 'succeeded']);
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $tracking->shouldReceive('forget')->once()->with('PACKAGE01');
+        $controller = app(PaquetesIpsController::class);
+
+        $selection = $controller->addInternationalSelection($request, $ips, 'recepcion-oficina')->getData(true);
+        $this->assertSame(['CUSTOMS_RETURN'], $selection['package']['allowed_actions']);
+
+        $response = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+        $this->assertSame('needs_destination_confirmation', $response['status']);
+        $this->assertStringContainsString('marbete', $response['message']);
+
+        $request->merge(['customs_return_destination_confirmed' => '1']);
+        $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+        $this->assertSame('succeeded', $result['status']);
+        $this->assertSame(['EMG'], $result['reception_next']['package']['allowed_actions']);
+        $this->assertDatabaseCount('paquetes_upu', 0);
+    }
+
     #[DataProvider('receptionResults')]
     public function test_destination_receipt_clears_only_confirmed_packages(string $status): void
     {

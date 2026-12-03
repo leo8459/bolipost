@@ -389,7 +389,8 @@ class PaquetesIpsController extends Controller
         if ($event === 1251 && $state === 1) {
             return 'IPS no confirma que esta oficina sea el destino de la ruta del envío.';
         }
-        if ($event === 34 && $state === 1 && ! empty($package['destination_customs_route'])) {
+        if ($event === 34 && $state === 1
+            && (! empty($package['destination_customs_route']) || ! empty($package['legacy_customs_return']))) {
             $status = strtoupper(trim((string) ($package['customs_release_status_cd'] ?? '')));
             if ($status === '') {
                 return 'IPS registra el paso aduanero (evento 34), pero aún no habilita la devolución física en esta oficina.';
@@ -455,7 +456,8 @@ class PaquetesIpsController extends Controller
             && in_array('CUSTOMS_INFO', $allowed, true)) {
             return ['CUSTOMS_INFO'];
         }
-        if ($event === 34 && $state === 1 && ! empty($package['destination_customs_route'])
+        if ($event === 34 && $state === 1
+            && (! empty($package['destination_customs_route']) || ! empty($package['legacy_customs_return']))
             && in_array('CUSTOMS_RETURN', $allowed, true)) {
             return ['CUSTOMS_RETURN'];
         }
@@ -1499,6 +1501,7 @@ class PaquetesIpsController extends Controller
             'action' => ['required', 'in:'.$actionRule],
             'confirmed' => ['required', 'accepted'],
             'customs_return_confirmed' => ['prohibited'],
+            'customs_return_destination_confirmed' => [\Illuminate\Validation\Rule::prohibitedIf(! $smartReception || $request->input('action') !== 'CUSTOMS_RETURN'), 'sometimes', 'accepted'],
             'physical_receipt_confirmed' => ['sometimes', 'accepted'],
             'route_mismatch_confirmed' => ['sometimes', 'accepted'],
             'unregistered_destination_receipt_confirmed' => [\Illuminate\Validation\Rule::prohibitedIf($request->input('action') !== 'EMG'), 'sometimes', 'accepted'],
@@ -1707,6 +1710,17 @@ class PaquetesIpsController extends Controller
                     $payload['domestic_receptacle_pid'] = $receptaclePid;
                 }
                 if ($data['action'] === 'CUSTOMS_RETURN') {
+                    $needsDestinationConfirmation = $smartReception && ! empty($current['legacy_customs_return'])
+                        && trim((string) ($current['destination_country'] ?? '')) === '';
+                    if ($needsDestinationConfirmation && empty($data['customs_return_destination_confirmed'])) {
+                        return response()->json([
+                            'status' => 'needs_destination_confirmation',
+                            'message' => 'Verifica que el marbete indique un destino en Bolivia y confirma el país de destino.',
+                        ], 422);
+                    }
+                    if ($needsDestinationConfirmation) {
+                        $payload['customs_return_destination_confirmed'] = true;
+                    }
                     $expectedReceptaclePid = strtolower((string) ($entry['receptacle_pid'] ?? ''));
                     abort_unless($expectedReceptaclePid !== ''
                         && hash_equals($expectedReceptaclePid, strtolower((string) ($data['receptacle_pid'] ?? ''))),
