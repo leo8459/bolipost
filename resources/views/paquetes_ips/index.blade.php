@@ -312,12 +312,21 @@
 </dialog>
 @endunless
 <dialog id="ips-confirm" aria-labelledby="ips-confirm-title" aria-describedby="ips-confirm-description">
-    <form method="dialog">
-        <div class="ips-delivery-confirm-heading"><span aria-hidden="true"><i class="fas fa-hand-holding-heart"></i></span><p>ENTREGA AL DESTINATARIO</p></div>
-        <h3 id="ips-confirm-title" tabindex="-1">Confirmar movimiento</h3>
-        <p id="ips-confirm-description"></p>
-        <p id="ips-confirm-codes"></p>
-        <p id="ips-confirm-feedback" class="alert py-2" role="status" hidden></p>
+    <div class="ips-delivery-confirm-heading"><span aria-hidden="true"><i class="fas fa-hand-holding-heart"></i></span><p>ENTREGA AL DESTINATARIO</p></div>
+    <h3 id="ips-confirm-title" tabindex="-1">Confirmar movimiento</h3>
+    <p id="ips-confirm-description"></p>
+    <p id="ips-confirm-codes"></p>
+    <p id="ips-confirm-feedback" class="alert py-2" role="status" hidden></p>
+    @if(!empty($smartReception))
+        <form id="ips-next-receipt-form" class="mb-3" hidden>
+            <label for="ips-next-receipt-code">Siguiente código</label>
+            <div class="input-group">
+                <input id="ips-next-receipt-code" type="search" class="form-control" required maxlength="35" pattern="[A-Za-z0-9\-]{8,35}" placeholder="Escanea o escribe el código" autocomplete="off" spellcheck="false">
+                <div class="input-group-append"><button type="submit" class="btn btn-primary">Consultar</button></div>
+            </div>
+        </form>
+    @endif
+    <form id="ips-confirm-form" method="dialog">
         <fieldset id="ips-receipt-confirm-fields" hidden disabled>
             <div id="ips-confirm-receipt-offices"></div>
             <section class="ips-upu-confirm-section" aria-labelledby="ips-upu-confirm-title">
@@ -586,6 +595,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const customsConfirmRelease = document.getElementById('ips-confirm-customs-release');
     const confirmSubmit = document.getElementById('ips-confirm-submit');
     const confirmFeedback = document.getElementById('ips-confirm-feedback');
+    const nextReceiptForm = document.getElementById('ips-next-receipt-form');
+    const nextReceiptCode = document.getElementById('ips-next-receipt-code');
     const batchTargetFields = document.getElementById('ips-batch-target-fields');
     const batchTarget = document.getElementById('ips-batch-target');
     const batchTargetLabel = document.getElementById('ips-batch-target-label');
@@ -652,7 +663,7 @@ document.addEventListener('DOMContentLoaded', () => {
         return !selectedRows.length || compatibleBatch([...selectedRows, row]).includes(row);
     }
     let running = false;
-    let confirmationRows = [], confirmationAction = '', customsConfirmation = false;
+    let confirmationRows = [], confirmationAction = '';
     const receiptSearchQueue = window.IpsReceiptConfirmation.createSearchQueue({
         find: code => rows.find(row => row.dataset.code === code &&
             (smartReception ? receptionActionForRow(row)
@@ -1147,8 +1158,11 @@ document.addEventListener('DOMContentLoaded', () => {
         window.IpsReceiptConfirmation.reset(dialog);
         confirmSubmit.disabled = false;
         confirmSubmit.hidden = false;
+        if (nextReceiptForm) {
+            nextReceiptForm.hidden = true;
+            nextReceiptForm.reset();
+        }
         if (!continuing) {
-            customsConfirmation = customsResult || customsReturn;
             confirmFeedback.hidden = true;
         }
         if (customsConfirmFields) {
@@ -1382,10 +1396,19 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     if (smartReception) {
         const receiptFields = dialog.querySelector('#ips-receipt-confirm-fields');
+        nextReceiptForm.addEventListener('submit', event => {
+            event.preventDefault();
+            if (running || nextReceiptForm.hidden) return;
+            const scanInput = document.querySelector('#ips-listing #ips-code');
+            if (!scanInput?.form) return;
+            scanInput.value = nextReceiptCode.value.trim().toUpperCase();
+            dialog.close();
+            scanInput.form.requestSubmit();
+        });
         dialog.addEventListener('cancel', event => { if (running) event.preventDefault(); });
-        dialog.querySelector('form').addEventListener('submit', async event => {
+        document.getElementById('ips-confirm-form').addEventListener('submit', async event => {
             if (running) { event.preventDefault(); return; }
-            if (!customsConfirmation || event.submitter !== confirmSubmit) return;
+            if (event.submitter !== confirmSubmit) return;
             event.preventDefault();
             const selected = confirmationRows, chosenAction = confirmationAction;
             const confirmation = window.IpsReceiptConfirmation.read(dialog);
@@ -1411,17 +1434,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (succeeded && chosenAction === 'EMG') {
                     document.getElementById('ips-confirm-title').textContent = 'Recepción completada';
                     document.getElementById('ips-confirm-description').textContent = 'El paquete está disponible en Almacén internacional → Por entregar.';
+                    receiptFields.hidden = true;
+                    nextReceiptForm.hidden = false;
                 }
             }
-            document.getElementById('ips-confirm-title').focus();
             dialog.scrollTop = 0;
+            (nextReceiptForm.hidden ? document.getElementById('ips-confirm-title') : nextReceiptCode).focus();
         });
     }
     dialog.addEventListener('close', () => {
         const selected = confirmationRows, chosenAction = confirmationAction;
         confirmationRows = [];
         confirmationAction = '';
-        if (customsConfirmation || dialog.returnValue !== 'confirm') {
+        if (smartReception || dialog.returnValue !== 'confirm') {
             receiptSearchQueue.complete();
             return;
         }

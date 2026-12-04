@@ -16,7 +16,8 @@ const customsCode = 'EX000000001NL';
 const blockedCode = 'EX000000002NL';
 const normalCode = 'RX000000003NL';
 const sameOfficeCode = 'UU007266073DE';
-const actions = {[customsCode]: 'CUSTOMS_INFO', [blockedCode]: 'CUSTOMS_INFO', [normalCode]: 'EMG', [sameOfficeCode]: 'EMG'};
+const nextCode = 'LX000000004NL';
+const actions = {[customsCode]: 'CUSTOMS_INFO', [blockedCode]: 'CUSTOMS_INFO', [normalCode]: 'EMG', [sameOfficeCode]: 'EMG', [nextCode]: 'EMG'};
 const receptacle = '0c1f439a-c4be-4a45-9d19-d3c540ae116a';
 const browser = await puppeteer.launch({headless: true, ...(executablePath ? {executablePath} : {})});
 
@@ -86,9 +87,11 @@ try {
     const zoneField = '[data-upu-field="zona"]';
     const bandejaField = '[data-upu-field="bandeja"]';
     const zone = 'Zona Central, calle 1';
+    const nextReceiptCode = '#ips-next-receipt-code';
 
     await scan(customsCode);
     await checkModal(customsCode, 'Registrar resultado de Aduana');
+    assert.equal(await page.$eval('#ips-next-receipt-form', node => node.hidden), true);
     assert.equal(await page.$eval('#ips-confirm-customs-office', node => node.textContent), 'LA PAZ EMS');
     assert.equal(await page.$eval('#ips-confirm-customs-release', node => node.value), '');
     assert.equal(await page.$eval('#ips-confirm-customs-release', node => node.disabled), false);
@@ -133,8 +136,12 @@ try {
     await submit('#ips-confirm-submit');
     await checkModal(customsCode, 'Recepción completada');
     assert.equal(await page.$eval('#ips-confirm', dialog => dialog.dataset.closed), undefined);
-    await submit('#ips-confirm button[value="cancel"]');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'ips-next-receipt-code');
+    await page.keyboard.type(normalCode);
+    await page.keyboard.press('Enter');
     await checkModal(normalCode, 'Confirmar recepción de paquetes');
+    assert.equal(await page.$eval('#ips-next-receipt-form', node => node.hidden), true);
+    assert.equal(writes.length, 3);
     await submit('#ips-confirm button[value="cancel"]');
     await checkModal(blockedCode, 'Registrar resultado de Aduana');
     await page.select('#ips-confirm-customs-release', 'R');
@@ -142,6 +149,7 @@ try {
     await submit('#ips-confirm-submit');
     await page.waitForFunction(() => document.querySelector('#ips-confirm').open && document.querySelector('#ips-confirm-submit').hidden);
     assert.match(await page.$eval('#ips-confirm-feedback', node => node.textContent), /no habilita la devolución/);
+    assert.equal(await page.$eval('#ips-next-receipt-form', node => node.hidden), true);
     await submit('#ips-confirm button[value="cancel"]');
 
     await scan(sameOfficeCode);
@@ -155,9 +163,14 @@ try {
     assert.equal(writes.length, 4);
     await submit('#ips-confirm-physical-receipt');
     await submit('#ips-confirm-submit');
-    await page.waitForSelector('#ips-receipt-summary[open]');
+    await checkModal(sameOfficeCode, 'Recepción completada');
     assert.equal(writes.at(-1).route_mismatch_confirmed, undefined);
     assert.equal(writes.at(-1).upu_receipt.bandeja, 'LP-03');
+    await page.type(nextReceiptCode, nextCode.toLowerCase());
+    await submit('#ips-next-receipt-form button');
+    await checkModal(nextCode, 'Confirmar recepción de paquetes');
+    assert.equal(await page.$eval('[data-upu-read-only="codigo"]', node => node.value), nextCode);
+    assert.equal(await page.$eval('#ips-confirm-physical-receipt', node => node.checked), false);
     assert.deepEqual(writes.slice(0, 3).map(payload => payload.upu_receipt.bandeja), ['LP-01', 'LP-01B', 'LP-01B']);
     assert.deepEqual(writes.map(payload => [payload.codigo, payload.action, payload.physical_receipt_confirmed, payload.receptacle_pid, payload.upu_receipt?.zona]), [
         [customsCode, 'CUSTOMS_INFO', true, undefined, zone],
@@ -167,7 +180,7 @@ try {
         [sameOfficeCode, 'EMG', true, undefined, null],
     ]);
     assert.deepEqual(errors, []);
-    console.log('Verified customs, return, normal and same-office reception dialogs in Chrome.');
+    console.log('Verified customs, reception, and scanning the next code from the completed receipt dialog in Chrome.');
 } finally {
     await browser.close();
 }
