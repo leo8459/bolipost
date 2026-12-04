@@ -7,9 +7,12 @@ use App\Models\PaqueteUpu;
 use App\Models\User;
 use App\Models\UserIpsLink;
 use App\Services\SitraIpsClient;
+use App\Services\SitraTrackingEventsClient;
+use Illuminate\Http\Client\Request as IpsRequest;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Http;
 use Mockery;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
@@ -22,7 +25,7 @@ class IpsUpuRecipientFallbackTest extends TestCase
         (require database_path('migrations/2025_06_11_195557_create_permission_tables.php'))->up();
         (require database_path('migrations/2026_11_12_000000_create_paquetes_upu_table.php'))->up();
         (require database_path('migrations/2026_12_03_120000_add_bandeja_to_paquetes_upu_table.php'))->up();
-        Gate::before(fn () => true);
+        Gate::before(fn ($user, $ability) => $ability !== 'feature.dashboard.facturacion');
     }
 
     private function package(array $overrides = []): array
@@ -45,7 +48,7 @@ class IpsUpuRecipientFallbackTest extends TestCase
         ], $overrides));
     }
 
-    private function listing(array $packages, bool $json = false, string $search = '', string $bandeja = '')
+    private function request(array $input, string $method = 'GET'): Request
     {
         $user = new User(['name' => 'Operador', 'ciudad' => 'LA PAZ']);
         $user->id = 7001;
@@ -53,14 +56,21 @@ class IpsUpuRecipientFallbackTest extends TestCase
             'ips_user_pid' => 73, 'ips_office_cd' => 17, 'active' => true,
         ]));
         $this->actingAs($user);
-        $request = Request::create('/internacional/almacen/por-entregar', 'GET', ['q' => $search, 'bandeja' => $bandeja]);
+        $request = Request::create('/internacional/almacen/por-entregar', $method, $input);
         $request->setUserResolver(fn () => $user);
         $request->setLaravelSession(app('session')->driver());
+
+        return $request;
+    }
+
+    private function listing(array $packages, bool $json = false, string $search = '', string $bandeja = '', string $recipientSearch = '')
+    {
+        $request = $this->request(['q' => $search, 'bandeja' => $bandeja, 'recipient_address_q' => $recipientSearch]);
         if ($json) {
             $request->headers->set('Accept', 'application/json');
         }
         $ips = Mockery::mock(SitraIpsClient::class);
-        if ($bandeja === '') {
+        if ($bandeja === '' && $recipientSearch === '') {
             $ips->shouldReceive('packages')->once()->with(Mockery::on(fn ($filters) =>
                 $filters['q'] === $search && $filters['status'] === 'warehouse' && $filters['office_cd'] === 17
             ))->andReturn(['data' => $packages, 'meta' => ['total' => count($packages)]]);
@@ -159,6 +169,58 @@ class IpsUpuRecipientFallbackTest extends TestCase
         $this->assertStringContainsString('RE052612365ES', $html);
         $this->assertStringNotContainsString('RR123456789DE', $html);
         $this->assertStringNotContainsString('RR123456788DE', $html);
+    }
+
+    public function test_search_by_service_prefix_also_respects_destination_and_bandeja(): void
+    {
+        $this->localPackage(['codigo' => 'LX123456789DE', 'bandeja' => 'LP-01']);
+        $this->localPackage(['codigo' => 'LX123456788DE', 'bandeja' => 'LP-02']);
+        $this->localPackage(['codigo' => 'LX123456787DE', 'bandeja' => 'LP-01', 'destino' => 'ORURO']);
+        $this->localPackage(['codigo' => 'RX123456789LX', 'bandeja' => 'LP-01']);
+        $this->localPackage(['codigo' => 'RR123456789DE', 'bandeja' => 'LP-01', 'destinatario' => 'Comercial LX']);
+
+        $packages = $this->listing([], bandeja: 'LP-01', recipientSearch: 'lx')->getData()['packages'];
+
+        $this->assertSame(['RR123456789DE', 'LX123456789DE'], array_column($packages->items(), 'codigo'));
+    }
+
+    public function test_an_lx_package_found_by_prefix_can_be_selected_and_delivered_in_ips(): void
+    {
+        $code = 'LX123456789DE';
+        $this->localPackage(['codigo' => $code]);
+
+        $listing = $this->listing([], json: true, recipientSearch: 'LX');
+        $this->assertStringContainsString('value="'.$code.'"', $listing->getData(true)['html']);
+
+        $package = $this->package(['codigo' => $code, 'event_at' => '2026-11-13T12:00:00+00:00']);
+        config()->set('services.sitra_ips.base_url', 'https://ips.test');
+        config()->set('services.sitra_ips.token', 'test-token');
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://ips.test/api/v1/ips/usuarios/73' => Http::response(['data' => ['user_pid' => 73, 'office_cd' => 17]]),
+            'https://ips.test/api/v1/ips/paquetes/'.$code.'?*' => Http::response(['data' => [
+                'package' => $package,
+                'events' => [['EVENT_TYPE_CD' => 32, 'EVENT_OFFICE_CD' => 17]],
+            ]]),
+            'https://ips.test/api/v1/ips/paquetes/'.$code.'/entrega' => Http::response(['status' => 'succeeded']),
+        ]);
+
+        $ips = app(SitraIpsClient::class);
+        $controller = app(PaquetesIpsController::class);
+        $selection = $this->request(['codigo' => $code], 'POST');
+        $selection->headers->set('Accept', 'application/json');
+        $this->assertSame(['EMI'], $controller->addDeliverySelection($selection, $ips)->getData(true)['package']['allowed_actions']);
+
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $tracking->shouldReceive('forget')->once()->with($code);
+        $operation = $this->request([
+            'codigo' => $code, 'action' => 'EMI', 'confirmed' => '1', 'delivery_mode' => 'NO_DOMICILIARIA',
+        ], 'POST');
+        $this->assertSame('succeeded', $controller->operateDelivery($operation, $ips, $tracking)->getData(true)['status']);
+        Http::assertSent(fn (IpsRequest $request) => $request->method() === 'POST'
+            && str_ends_with($request->url(), '/'.$code.'/entrega')
+            && $request['event'] === 'EMI'
+            && $request['office_cd'] === 17);
     }
 
     public function test_search_fragments_show_when_neither_source_has_an_address(): void

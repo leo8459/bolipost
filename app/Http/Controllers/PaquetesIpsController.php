@@ -852,9 +852,13 @@ class PaquetesIpsController extends Controller
                         $localQuery->where('codigo', Str::upper($recipientSearch));
                     } elseif ($recipientSearch !== '') {
                         $like = '%'.Str::lower($recipientSearch).'%';
-                        $localQuery->where(fn ($query) => $query
-                            ->whereRaw('LOWER(COALESCE(destinatario, ?)) LIKE ?', ['', $like])
-                            ->orWhereRaw('LOWER(COALESCE(zona, ?)) LIKE ?', ['', $like]));
+                        $localQuery->where(function ($query) use ($recipientSearch, $like) {
+                            $query->whereRaw('LOWER(COALESCE(destinatario, ?)) LIKE ?', ['', $like])
+                                ->orWhereRaw('LOWER(COALESCE(zona, ?)) LIKE ?', ['', $like]);
+                            if (preg_match('/^[A-Za-z]{2}$/', $recipientSearch) === 1) {
+                                $query->orWhere('codigo', 'like', strtoupper($recipientSearch).'%');
+                            }
+                        });
                     } elseif ($search !== '') {
                         $localQuery->where('codigo', $search);
                     }
@@ -1694,7 +1698,7 @@ class PaquetesIpsController extends Controller
                 }
                 if ($data['action'] === 'EMI') {
                     abort_unless(IpsDeliveryReceipt::confirmed($current, (int) $link->ips_office_cd), 409,
-                        'Primero debes recibir el paquete en esta oficina (evento 32). Después podrás registrar la baja.');
+                        $current['delivery_block_reason'] ?? 'Primero debes recibir el paquete en esta oficina (evento 32). Después podrás registrar la baja.');
                 }
                 $routeMismatchAttempt = $routeMismatchReceipt
                     && $request->boolean('route_mismatch_confirmed')

@@ -40,4 +40,12 @@ class IpsDeliveryReceiptTest extends TestCase
         $this->assertTrue(IpsDeliveryReceipt::confirmed($package, 18));
         $this->assertFalse(IpsDeliveryReceipt::confirmed($package, 17));
     }
+
+    public function test_an_already_delivered_package_explains_why_delivery_is_blocked(): void
+    {
+        $package = IpsDeliveryReceipt::restrict(['event_cd' => 37, 'office_cd' => 18, 'allowed_actions' => ['EMI']], 18);
+
+        $this->assertSame([], $package['allowed_actions']);
+        $this->assertSame('Este paquete ya fue entregado en IPS (evento 37).', $package['delivery_block_reason']);
+    }
 }

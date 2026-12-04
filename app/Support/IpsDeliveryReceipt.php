@@ -39,7 +39,10 @@ class IpsDeliveryReceipt
     {
         if (! self::confirmed($package, $office)) {
             $package['allowed_actions'] = array_values(array_diff($package['allowed_actions'] ?? [], ['EMI']));
-            $package['delivery_block_reason'] = 'Primero debes recibir el paquete en esta oficina (evento 32). Después podrás registrar la baja.';
+            $event = (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0);
+            $package['delivery_block_reason'] = $event === 37
+                ? 'Este paquete ya fue entregado en IPS (evento 37).'
+                : 'Primero debes recibir el paquete en esta oficina (evento 32). Después podrás registrar la baja.';
         }
 
         return $package;
