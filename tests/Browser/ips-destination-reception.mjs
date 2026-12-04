@@ -91,6 +91,8 @@ try {
     await checkModal(customsCode, 'Registrar resultado de Aduana');
     assert.equal(await page.$eval('#ips-confirm-customs-office', node => node.textContent), 'LA PAZ EMS');
     assert.equal(await page.$eval('#ips-confirm-customs-release', node => node.value), '');
+    assert.equal(await page.$eval('#ips-confirm-customs-release', node => node.disabled), false);
+    assert.equal(await page.$eval('#ips-confirm-customs-unavailable', node => node.hidden), true);
     assert.equal(await page.$eval('[data-upu-read-only="codigo"]', node => node.value), customsCode);
     await page.waitForSelector(bandejaField, {visible: true});
     assert.equal(await page.$eval(bandejaField, field => field.required), false);

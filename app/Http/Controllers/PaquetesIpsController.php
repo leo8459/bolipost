@@ -764,7 +764,6 @@ class PaquetesIpsController extends Controller
                 ? 'Escanea o escribe un código, destinatario, dirección o bandeja para consultar los envíos.'
                 : 'Escanea o escribe el código exacto del paquete para consultar su estado en IPS.';
         }
-        $skipOfficeInitialLookups = $officeSearchRequired && $selection === [];
         if ($workflowAction === 'EMG' && ! $smartReception) {
             $selection = array_filter($selection, fn ($entry) => ($entry['status'] ?? null) !== 'succeeded');
             foreach ($selection as &$receiptEntry) {
@@ -954,8 +953,8 @@ class PaquetesIpsController extends Controller
         }
         $selectionNeedsDeliveryCatalog = collect($selection)->contains(fn ($entry) => array_intersect($deliveryCatalogActions, data_get($entry, 'package.allowed_actions', [])) !== []);
         $resultNeedsDeliveryCatalog = $items->contains(fn ($package) => array_intersect($deliveryCatalogActions, $package['allowed_actions'] ?? []) !== []);
-        if (! $readOnly && ! $error && ! $skipOfficeInitialLookups
-            && (! $deliveryOnly || $selectionNeedsDeliveryCatalog || $resultNeedsDeliveryCatalog)) {
+        // A scan can open the customs dialog without reloading the reception page.
+        if (! $readOnly && ! $error && (! $deliveryOnly || $selectionNeedsDeliveryCatalog || $resultNeedsDeliveryCatalog)) {
             try {
                 $officeCd = (int) $link->ips_office_cd;
                 $catalog = Cache::remember('sitra:ips:delivery-catalog:v4:office:'.$officeCd, now()->addMinutes(5), fn () => $ips->deliveryCatalog($officeCd)) + $catalog;
