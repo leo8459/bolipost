@@ -10,6 +10,15 @@ Se permite generar un QR nuevo aunque haya otros intentos pendientes o pagos con
 
 Después de generar el QR, la ventana de pago consulta su estado cada tres segundos. Una vez confirmado, solicita la factura y registra la solicitud de envío. El historial consulta el QR directamente en Facturación.
 
+## Aplicación móvil Delivery Express
+
+La app Flutter de clientes usa estos endpoints protegidos por `auth:sanctum` y la habilidad `cliente`:
+
+- `POST /api/clientes/solicitudes/pago-qr`: valida la tarifa y los datos de facturación y solicita el QR al puente configurado en el servidor.
+- `POST /api/clientes/solicitudes/pago-qr/estado`: consulta el pago del `qr_attempt_id` y, si está pagado, registra o recupera la solicitud y devuelve `solicitud_codigo`.
+
+`ClienteSolicitudQrApiController` toma el cliente autenticado del token y reutiliza las operaciones QR existentes de `ClienteSolicitudController`. La app no contiene el token privado del puente de Facturación ni vuelve a llamar al endpoint normal de creación después del pago. El pago en destino de la app sigue usando el flujo normal de solicitud y no genera QR.
+
 ## Conciliacion automatica
 
 Bolipost ejecuta `clientes:sync-qr` cada minuto. El comando obtiene de Facturacion los QR no pagados de cliente online y consulta su estado con la emision automatica de factura desactivada. Si ya existe una solicitud local vinculada, marca el pago como pagado al confirmarse. A las 48 horas, si sigue impago, marca esa solicitud local como CANCELADO. Si todavia no existe una solicitud vinculada, el intento se considera vencido por su fecha de creacion y deja de bloquear un nuevo QR. La regla de 48 horas no cancela el QR en el banco; Facturacion conserva el QR y refleja la respuesta del proveedor cuando se consulta.

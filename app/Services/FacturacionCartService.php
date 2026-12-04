@@ -10,11 +10,13 @@ use App\Models\PaqueteCerti;
 use App\Models\PaqueteInt;
 use App\Models\PaqueteEms;
 use App\Models\PaqueteOrdi;
+use App\Models\PaqueteUpu;
 use App\Models\Recojo;
 use App\Models\Servicio;
 use App\Models\SolicitudCliente;
 use App\Models\TarifarioReferenciaManual;
 use App\Models\User;
+use App\Support\InternationalS10BillingClassifier;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Pool;
@@ -755,12 +757,24 @@ class FacturacionCartService
         return $this->normalizeDraftCodesAfterMutation($user, $cart);
     }
 
-    public function addInternationalPackages(User $user, ConceptoFacturacion $concepto, ?string $descripcionServicio, array $paquetes, ?string $confirmarReagregarCodigo = null): object
+    public function addInternationalPackages(
+        User $user,
+        ConceptoFacturacion $concepto,
+        ?string $descripcionServicio,
+        array $paquetes,
+        ?string $confirmarReagregarCodigo = null,
+        bool $allowPendingPrice = false,
+        bool $skipExistingPackages = false
+    ): object
     {
         $this->assertFacturacionPermission($user);
 
-        if (!in_array(strtoupper(trim((string) ($concepto->codigo ?? ''))), ['SRVE-2', 'SRVE-3', 'SRVE-4', 'SRVE-11', 'SRVE-12'], true)) {
+        $codigoServicio = strtoupper(trim((string) ($concepto->codigo ?? '')));
+        if (!in_array($codigoServicio, ['SRVE-2', 'SRVE-3', 'SRVE-4', 'SRVE-11', 'SRVE-12'], true)) {
             throw new \InvalidArgumentException('El concepto no corresponde a un servicio internacional con paquetes.');
+        }
+        if ($allowPendingPrice && !in_array($codigoServicio, ['SRVE-2', 'SRVE-3', 'SRVE-4', 'SRVE-12'], true)) {
+            throw new \InvalidArgumentException('Este concepto no admite agregar paquetes con precio pendiente.');
         }
 
         $descripcionServicio = $this->normalizeConceptoFacturacionDescription($descripcionServicio, $concepto);
@@ -772,7 +786,6 @@ class FacturacionCartService
 
         $ctx = $this->getRemoteContextForUser($user);
         $cart = $ctx['draft'] ?? null;
-        $codigoServicio = strtoupper(trim((string) $concepto->codigo));
         $confirmarReagregarCodigo = strtoupper(trim((string) $confirmarReagregarCodigo));
         $codigosRegistrados = collect($cart?->items ?? [])
             ->filter(function ($item) use ($codigoServicio, $concepto) {
@@ -793,7 +806,7 @@ class FacturacionCartService
             $codigoPaquete = trim((string) ($paquete['codigo'] ?? ''));
             $peso = round(max(0, (float) ($paquete['peso'] ?? 0)), 3);
             $precioUnitario = round(max(0, (float) ($paquete['precio'] ?? 0)), 2);
-            if ($codigoPaquete === '' || $peso <= 0 || $precioUnitario <= 0) {
+            if ($codigoPaquete === '' || $peso <= 0 || ($precioUnitario <= 0 && !$allowPendingPrice)) {
                 throw new \InvalidArgumentException('Cada paquete internacional requiere codigo, peso y precio.');
             }
 
@@ -804,7 +817,7 @@ class FacturacionCartService
             $codigosSolicitados[$codigoNormalizado] = true;
 
             if (isset($codigosRegistrados[$codigoNormalizado])) {
-                if ($confirmarReagregarCodigo !== '') {
+                if ($skipExistingPackages || $confirmarReagregarCodigo !== '') {
                     continue;
                 }
                 throw new \InvalidArgumentException('El codigo de paquete ' . $codigoPaquete . ' ya esta registrado para este servicio.');
@@ -851,6 +864,15 @@ class FacturacionCartService
         $codigoNormalizado = strtoupper(trim($codigo));
         if ($codigoNormalizado === '') {
             throw new \RuntimeException('Ingresa un codigo valido para escanear.');
+        }
+
+        $s10 = InternationalS10BillingClassifier::classify($codigoNormalizado);
+        if (!empty($s10['format_valid'])) {
+            if (($s10['status'] ?? null) !== 'suggested') {
+                throw new \RuntimeException('El indicador S10 ' . $s10['service_indicator'] . ' requiere revisar manualmente el concepto de facturacion.');
+            }
+
+            return $this->addScannedInternationalS10($user, $s10, $confirmarReagregar);
         }
 
         $matches = collect();
@@ -1016,6 +1038,97 @@ class FacturacionCartService
                 'cantidad' => max(1, (int) data_get($cartItem, 'cantidad', 1)),
             ],
         ];
+    }
+
+    private function addScannedInternationalS10(User $user, array $suggestion, bool $confirmarReagregar): array
+    {
+        $packageCode = (string) ($suggestion['normalized_code'] ?? '');
+        $serviceCode = strtoupper(trim((string) ($suggestion['concept_code'] ?? '')));
+        $concepto = ConceptoFacturacion::query()
+            ->where('codigo', $serviceCode)
+            ->where('activo', true)
+            ->first();
+
+        if (!$concepto) {
+            throw new \RuntimeException('El concepto ' . $serviceCode . ' no esta activo en Facturacion.');
+        }
+
+        $context = $this->getRemoteContextForUser($user);
+        $existingInternationalItem = collect(data_get($context, 'draft.items', []))->first(function ($item) use ($serviceCode, $packageCode) {
+            return ltrim((string) data_get($item, 'origen_tipo', ''), chr(92)) === ltrim(ConceptoFacturacion::class, chr(92))
+                && strtoupper(trim((string) data_get($item, 'resumen_origen.codigo_servicio', ''))) === $serviceCode
+                && strtoupper(str_replace(['-', ' '], '', trim((string) data_get($item, 'resumen_origen.codigo_paquete', '')))) === $packageCode;
+        });
+
+        if ($existingInternationalItem) {
+            throw new \RuntimeException('Este paquete internacional ya esta en el carrito. No se volvio a cobrar.');
+        }
+
+        $weight = $this->resolveScannedInternationalWeight($packageCode);
+        if ($weight === null || $weight <= 0) {
+            throw new \RuntimeException('Se reconocio el codigo S10 y el concepto ' . $serviceCode . ', pero no se encontro el peso del paquete. Registra el peso o agrega el paquete desde el flujo de entrega.');
+        }
+
+        $cart = $this->addInternationalPackages(
+            $user,
+            $concepto,
+            null,
+            [[
+                'codigo' => $packageCode,
+                'peso' => round($weight, 3),
+                'precio' => 0,
+            ]],
+            $confirmarReagregar ? $packageCode : null,
+            true,
+            false
+        );
+
+        return [
+            'cart' => $cart,
+            'item' => [
+                'type' => 'internacional',
+                'label' => trim((string) ($suggestion['concept_name'] ?? 'Paquete Internacional')) . ' · ' . $serviceCode,
+                'code' => $packageCode,
+                'record_id' => (int) $concepto->id,
+                'cantidad' => 1,
+            ],
+        ];
+    }
+
+    private function resolveScannedInternationalWeight(string $packageCode): ?float
+    {
+        $normalizedCode = strtoupper(str_replace(['-', ' '], '', trim($packageCode)));
+        $matchCode = fn ($column) => "REPLACE(REPLACE(trim(upper(COALESCE({$column}, ''))), '-', ''), ' ', '') = ?";
+
+        $weightLookups = [
+            fn () => PaqueteUpu::query()->whereRaw($matchCode('codigo'), [$normalizedCode])->value('peso'),
+            fn () => PaqueteEms::query()->where(function ($query) use ($matchCode, $normalizedCode) {
+                $query->whereRaw($matchCode('codigo'), [$normalizedCode])
+                    ->orWhereRaw($matchCode('cod_especial'), [$normalizedCode]);
+            })->value('peso'),
+            fn () => PaqueteInt::query()->where(function ($query) use ($matchCode, $normalizedCode) {
+                $query->whereRaw($matchCode('codigo'), [$normalizedCode])
+                    ->orWhereRaw($matchCode('cod_especial'), [$normalizedCode]);
+            })->value('peso'),
+            fn () => PaqueteCerti::query()->where(function ($query) use ($matchCode, $normalizedCode) {
+                $query->whereRaw($matchCode('codigo'), [$normalizedCode])
+                    ->orWhereRaw($matchCode('cod_especial'), [$normalizedCode]);
+            })->value('peso'),
+            fn () => PaqueteOrdi::query()->whereRaw($matchCode('codigo'), [$normalizedCode])->value('peso'),
+            fn () => Recojo::query()->where(function ($query) use ($matchCode, $normalizedCode) {
+                $query->whereRaw($matchCode('codigo'), [$normalizedCode])
+                    ->orWhereRaw($matchCode('cod_especial'), [$normalizedCode]);
+            })->value('peso'),
+        ];
+
+        foreach ($weightLookups as $lookup) {
+            $weight = $lookup();
+            if (is_numeric($weight) && (float) $weight > 0) {
+                return $this->toFloatNumber($weight);
+            }
+        }
+
+        return null;
     }
 
     private function formatScanConflictMatches(\Illuminate\Support\Collection $matches): array
@@ -3466,9 +3579,18 @@ class FacturacionCartService
     {
         $originType = ltrim((string) data_get($item, 'origen_tipo', ''), '\\');
 
+        if ($originType === ltrim(ConceptoFacturacion::class, '\\')) {
+            $serviceCode = trim((string) data_get($item, 'resumen_origen.codigo_servicio', ''));
+            if (! preg_match('/^SRVE-[0-9]+/i', $serviceCode)) {
+                $serviceCode = (string) data_get($item, 'codigo', '');
+            }
+            preg_match('/^SRVE-[0-9]+/i', trim($serviceCode), $serviceCodeMatch);
+
+            return ! in_array(strtoupper($serviceCodeMatch[0] ?? ''), ['SRVE-2', 'SRVE-3', 'SRVE-4', 'SRVE-12'], true);
+        }
+
         if (in_array($originType, [
             ltrim(PaqueteEms::class, '\\'),
-            ltrim(ConceptoFacturacion::class, '\\'),
             'cliente_online',
         ], true)) {
             return true;

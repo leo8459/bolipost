@@ -772,6 +772,53 @@ class FacturacionCartController extends Controller
 
                 return back()->with('facturacion_feedback', $feedback);
             }
+            $unpricedInternationalPackages = $draftItems->filter(function ($item) {
+                $originType = ltrim((string) data_get($item, 'origen_tipo', ''), '\\');
+                if ($originType !== ltrim(\App\Models\ConceptoFacturacion::class, '\\')) {
+                    return false;
+                }
+
+                $serviceCode = trim((string) data_get($item, 'resumen_origen.codigo_servicio', ''));
+                if (!preg_match('/^SRVE-[0-9]+/i', $serviceCode)) {
+                    $serviceCode = (string) data_get($item, 'codigo', '');
+                }
+                preg_match('/^SRVE-[0-9]+/i', trim($serviceCode), $serviceCodeMatch);
+                if (!in_array(strtoupper($serviceCodeMatch[0] ?? ''), ['SRVE-2', 'SRVE-3', 'SRVE-4', 'SRVE-12'], true)) {
+                    return false;
+                }
+
+                $unitPrice = data_get($item, 'monto_base');
+                if (!is_numeric($unitPrice)) {
+                    $unitPrice = data_get($item, 'precio', 0);
+                }
+
+                return (float) $unitPrice <= 0;
+            });
+            if ($unpricedInternationalPackages->isNotEmpty()) {
+                $pendingCodes = $unpricedInternationalPackages
+                    ->map(fn ($item) => trim((string) data_get($item, 'resumen_origen.codigo_paquete', data_get($item, 'codigo', 'paquete internacional'))))
+                    ->filter()
+                    ->take(5)
+                    ->implode(', ');
+                $feedback = [
+                    'type' => 'warning',
+                    'title' => 'Precio pendiente',
+                    'message' => 'Completa un precio unitario mayor que Bs 0,00 para cada paquete internacional antes de emitir.',
+                    'detail' => $pendingCodes !== ''
+                        ? 'Abre Editar en el carrito y guarda el precio de: ' . $pendingCodes . '.'
+                        : 'Abre Editar en el carrito y completa el precio unitario pendiente.',
+                    'action' => 'emitir',
+                ];
+
+                if ($request->expectsJson()) {
+                    return response()->json([
+                        'ok' => false,
+                        'feedback' => $feedback,
+                    ], 422);
+                }
+
+                return back()->with('facturacion_feedback', $feedback);
+            }
         } catch (\Throwable $e) {
             Log::warning('No se pudo confirmar el carrito antes de emitir.', [
                 'user_id' => $user?->id,

@@ -1292,6 +1292,23 @@ document.addEventListener('DOMContentLoaded', () => {
                 row.dataset.payloadAction = editableRejection ? '' : chosenAction;
                 row.querySelector('.ips-item-message').textContent = result.message || 'Revise la respuesta antes de continuar.';
                 row.querySelector('.ips-item-message').hidden = false;
+                const billingSuggestion = result.billing_suggestion;
+                if (result.status === 'succeeded' && billingSuggestion) {
+                    const billingResult = result.billing_add || {};
+                    row.querySelector('.ips-item-message').textContent = [
+                        result.message || 'Entrega confirmada por IPS.',
+                        billingResult.message || (billingSuggestion.status === 'suggested'
+                            ? 'El paquete no se agregó automáticamente a Facturación.'
+                            : 'El código requiere revisión manual para elegir el concepto de Facturación.'),
+                    ].join(' ');
+                    if (billingResult.status === 'added' && typeof window.syncFacturacionShortcutSections === 'function') {
+                        try {
+                            await window.syncFacturacionShortcutSections();
+                        } catch (syncError) {
+                            // The package is already in the draft; a later panel refresh will show it.
+                        }
+                    }
+                }
                 if (!editableRejection) row.querySelectorAll('input:not(.ips-choice), select, textarea').forEach(field => field.disabled = true);
                 if (result.status === 'succeeded') {
                     successes++;

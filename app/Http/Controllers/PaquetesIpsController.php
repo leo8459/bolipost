@@ -10,6 +10,7 @@ use App\Services\SitraTrackingEventsClient;
 use App\Support\InternationalMenuAcl;
 use App\Support\IpsOfficeContext;
 use App\Support\IpsDeliveryReceipt;
+use App\Support\InternationalS10BillingClassifier;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -1633,7 +1634,14 @@ class PaquetesIpsController extends Controller
 
                 return response()->json(['status' => 'succeeded', 'message' => 'Este paquete ya está recibido y registrado en UPU.', 'upu_saved' => true, 'operation_id' => $entry['operation_id'] ?? null, 'selection_removed' => true, 'code' => $code, 'count' => count($selection)]);
             }
-            return response()->json(['status' => 'succeeded', 'message' => 'Operación ya confirmada.', 'operation_id' => $entry['operation_id'] ?? null]);
+            $response = ['status' => 'succeeded', 'message' => 'Operación ya confirmada.', 'operation_id' => $entry['operation_id'] ?? null];
+            $billingSuggestion = $this->deliveryBillingSuggestion($workflow, $data['action'], $code, $entry['package'] ?? []);
+            if ($billingSuggestion !== null) {
+                $response['billing_suggestion'] = $billingSuggestion;
+                $response['billing_add'] = $this->addDeliveryPackageToBillingCart($request, $billingSuggestion);
+            }
+
+            return response()->json($response);
         }
         $routeMismatchReceipt = ! empty($entry['route_mismatch_receipt']);
         abort_unless(! $routeMismatchReceipt || $requiredAction === 'EMG' || $destinationReceiveAction, 409, 'La recepción cruzada solo puede registrar el evento 32.');
@@ -1835,6 +1843,13 @@ class PaquetesIpsController extends Controller
             $result['message'] .= ' Paquete registrado también en UPU de Bolipost.';
             $selection[$code]['message'] = $result['message'];
         }
+        if (($result['status'] ?? null) === 'succeeded') {
+            $billingSuggestion = $this->deliveryBillingSuggestion($workflow, $data['action'], $code, $entry['package'] ?? []);
+            if ($billingSuggestion !== null) {
+                $result['billing_suggestion'] = $billingSuggestion;
+                $result['billing_add'] = $this->addDeliveryPackageToBillingCart($request, $billingSuggestion);
+            }
+        }
         if (($requiredAction === 'EMG' || $destinationReceiveAction || $destinationCustomsStep) && ($result['status'] ?? null) === 'succeeded') {
             if ($destinationCustomsStep) {
                 $next = $this->nextDestinationReception($ips, $code, (int) $link->ips_office_cd, $data['action']);
@@ -1891,6 +1906,80 @@ class PaquetesIpsController extends Controller
             }
         }
         return ['package' => $package, 'receptacle_pid' => $receptaclePid];
+    }
+
+    private function deliveryBillingSuggestion(string $workflow, string $action, string $code, array $package): ?array
+    {
+        if (! in_array($workflow, ['delivery', 'my_delivery'], true) || $action !== 'EMI') {
+            return null;
+        }
+
+        return InternationalS10BillingClassifier::classify($code, $package['weight_kg'] ?? null);
+    }
+
+    private function addDeliveryPackageToBillingCart(Request $request, array $suggestion): array
+    {
+        if (($suggestion['status'] ?? null) !== 'suggested') {
+            return [
+                'status' => 'manual_review',
+                'message' => 'La baja quedó registrada. Este código requiere revisar el concepto de facturación manualmente.',
+            ];
+        }
+
+        if (!($request->user()?->can('feature.dashboard.facturacion') ?? false)) {
+            return [
+                'status' => 'unavailable',
+                'message' => 'La baja quedó registrada, pero este usuario no tiene acceso a Facturación.',
+            ];
+        }
+
+        $code = strtoupper(trim((string) ($suggestion['package_code'] ?? '')));
+        $weight = is_numeric($suggestion['weight_kg'] ?? null) ? (float) $suggestion['weight_kg'] : 0.0;
+        if ($code === '' || $weight <= 0) {
+            return [
+                'status' => 'missing_package_data',
+                'message' => 'La baja quedó registrada, pero falta un código o peso válido para agregar el paquete a Facturación.',
+            ];
+        }
+
+        try {
+            $concepto = \App\Models\ConceptoFacturacion::query()
+                ->where('codigo', $suggestion['concept_code'])
+                ->where('activo', true)
+                ->first();
+            if (!$concepto) {
+                return [
+                    'status' => 'concept_unavailable',
+                    'message' => 'La baja quedó registrada, pero el concepto sugerido no está activo en Facturación.',
+                ];
+            }
+
+            app(\App\Services\FacturacionCartService::class)->addInternationalPackages(
+                $request->user(),
+                $concepto,
+                null,
+                [[
+                    'codigo' => $code,
+                    'peso' => round($weight, 3),
+                    'precio' => 0,
+                ]],
+                null,
+                true,
+                true
+            );
+
+            return [
+                'status' => 'added',
+                'message' => 'Paquete agregado al borrador de Facturación con precio pendiente.',
+            ];
+        } catch (\Throwable $e) {
+            report($e);
+
+            return [
+                'status' => 'failed',
+                'message' => 'La baja quedó registrada, pero no se pudo agregar el paquete al borrador de Facturación.',
+            ];
+        }
     }
 
     private function upuReceiptData(string $code, array $package, string $destination): array

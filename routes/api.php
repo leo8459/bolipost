@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\ChasquiAuthApiController;
 use App\Http\Controllers\Api\ChasquiLocationApiController;
 use App\Http\Controllers\Api\ClienteAuthApiController;
 use App\Http\Controllers\Api\ClienteSolicitudApiController;
+use App\Http\Controllers\Api\ClienteSolicitudQrApiController;
 use App\Http\Controllers\Api\ContratoPickupApiController;
 use App\Http\Controllers\Api\CorreoApiController;
 use App\Http\Controllers\Api\DireccionDestinoApiController;
@@ -47,6 +48,12 @@ Route::prefix('clientes')->group(function () {
     Route::middleware(['auth:sanctum', 'abilities:cliente'])->group(function () {
         Route::get('/me', [ClienteAuthApiController::class, 'me'])->name('api.clientes.me');
         Route::post('/logout', [ClienteAuthApiController::class, 'logout'])->name('api.clientes.logout');
+        Route::post('/solicitudes/pago-qr', [ClienteSolicitudQrApiController::class, 'generate'])
+            ->middleware('throttle:10,1')
+            ->name('api.clientes.solicitudes.qr.generate');
+        Route::post('/solicitudes/pago-qr/estado', [ClienteSolicitudQrApiController::class, 'status'])
+            ->middleware('throttle:30,1')
+            ->name('api.clientes.solicitudes.qr.status');
         Route::get('/solicitudes', [ClienteSolicitudApiController::class, 'index'])
             ->name('api.clientes.solicitudes.index');
         Route::post('/solicitudes', [ClienteSolicitudApiController::class, 'store'])

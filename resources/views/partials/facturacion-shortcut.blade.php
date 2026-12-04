@@ -689,6 +689,13 @@
                         @foreach ($facturacionItems->sortByDesc('id') as $item)
                             @php
                                 $itemCantidad = $facturacionResolveQuantity($item);
+                                $itemServiceCode = strtoupper(trim((string) data_get($item->resumen_origen, 'codigo_servicio', '')));
+                                if (!in_array($itemServiceCode, ['SRVE-2', 'SRVE-3', 'SRVE-4', 'SRVE-12'], true)) {
+                                    preg_match('/^(SRVE-(?:2|3|4|12))(?:\.|\s*-|$)/i', (string) ($item->codigo ?? ''), $itemServiceCodeMatch);
+                                    $itemServiceCode = strtoupper($itemServiceCodeMatch[1] ?? '');
+                                }
+                                $itemPricePending = in_array($itemServiceCode, ['SRVE-2', 'SRVE-3', 'SRVE-4', 'SRVE-12'], true)
+                                    && (float) $facturacionResolveUnitBase($item) <= 0;
                             @endphp
                             <article class="global-shortcut-cart-item">
                                 <div class="global-shortcut-cart-item__top">
@@ -702,6 +709,9 @@
                                     <span>{{ $item->codigo ?: 'Sin codigo' }}</span>
                                     <span>{{ $item->nombre_servicio ?: 'Servicio no identificado' }}</span>
                                 </div>
+                                @if ($itemPricePending)
+                                    <div class="global-shortcut-cart-item__price-pending">Precio pendiente · Completa antes de emitir</div>
+                                @endif
                                 @if ($itemCantidad > 1)
                                     <div class="global-shortcut-cart-item__quantity-note">
                                         Cantidad en carrito: x{{ $itemCantidad }}
@@ -1207,7 +1217,7 @@
                     </div>
                 </section>
                 <section class="facturacion-item-edit-ems is-hidden" id="facturacionItemEditEmsFields">
-                    <span class="facturacion-item-edit-ems__eyebrow">Datos del paquete EMS</span>
+                    <span class="facturacion-item-edit-ems__eyebrow" id="facturacionEditItemEmsEyebrow">Datos del paquete internacional</span>
                     <div class="global-shortcut-description-lock">
                         <span class="global-shortcut-description-lock__label">Descripcion final (no editable)</span>
                         <strong class="global-shortcut-description-lock__value" id="facturacionEditItemEmsDescripcion">Servicio EMS Internacional - Entrega/Envio de Paqueteria</strong>
@@ -3770,6 +3780,16 @@
             font-size: .8rem;
             font-weight: 700;
         }
+        .global-shortcut-cart-item__price-pending {
+            display: inline-block;
+            margin-top: 8px;
+            padding: 4px 8px;
+            border-radius: 6px;
+            background: #fff4d6;
+            color: #805500;
+            font-size: .76rem;
+            font-weight: 800;
+        }
         .global-shortcut-cart-item__recipient {
             margin-top: 10px;
             color: #586c87;
@@ -5141,6 +5161,7 @@
             const facturacionEditItemEmsPeso = document.getElementById('facturacionEditItemEmsPeso');
             const facturacionEditItemEmsPrecio = document.getElementById('facturacionEditItemEmsPrecio');
             const facturacionEditItemEmsDescripcion = document.getElementById('facturacionEditItemEmsDescripcion');
+            const facturacionEditItemEmsEyebrow = document.getElementById('facturacionEditItemEmsEyebrow');
             const facturacionEditItemPackageServicePrefix = document.getElementById('facturacionEditItemPackageServicePrefix');
             const facturacionEditItemDescripcionServicioInput = document.getElementById('facturacionEditItemDescripcionServicio');
             const facturacionEditItemDescripcionServicioEditable = document.getElementById('facturacionEditItemDescripcionServicioEditable');
@@ -8993,19 +9014,35 @@
                         (originType === 'App/Models/SolicitudCliente' || originType.endsWith('/SolicitudCliente'))
                         && (originServiceFamily === 'DELIVERY_EXPRESS' || /DELIVERY|PUERTA A PUERTA|PUERTA A VENTANILLA|VENTANILLA A VENTANILLA/.test(deliverySourceText))
                     );
-                const isLockedOriginPrice = isPaqueteEmsOrigin || isConceptoFacturacionOrigin || isDeliveryExpressOrigin;
                 const serviceCode = String(trigger.dataset.itemCodigoServicio || '').trim().toUpperCase();
                 const resolvedItemServiceCode = /^SRVE-[0-9]+(?:\.|\s*-|$)/i.test(itemCode)
                     ? (itemCode.match(/^SRVE-[0-9]+/i)?.[0]?.toUpperCase() || serviceCode)
                     : serviceCode;
-                const isServiceItem = /^SRVE-[0-9]+$/.test(resolvedItemServiceCode);
-                const isEmsItem = ['SRVE-2', 'SRVE-3', 'SRVE-4', 'SRVE-11', 'SRVE-12'].includes(serviceCode)
-                    || /^SRVE-(?:2|3|4|11|12)(?:\.\d+|\s*-)?/i.test(itemCode);
+                const internationalPackageServiceCodes = ['SRVE-2', 'SRVE-3', 'SRVE-4', 'SRVE-11', 'SRVE-12'];
+                const packageCodeFromItemMatch = itemCode.match(/^SRVE-(?:2|3|4|11|12)\s*-\s*(.+)$/i)?.[1]?.trim() || '';
+                const packageCodeFromSource = String(trigger.dataset.itemCodigoPaquete || '').trim();
+                const isEditableInternationalConceptPrice = isConceptoFacturacionOrigin
+                    && ['SRVE-2', 'SRVE-3', 'SRVE-4', 'SRVE-12'].includes(resolvedItemServiceCode);
+                const isLockedOriginPrice = (isPaqueteEmsOrigin || isConceptoFacturacionOrigin || isDeliveryExpressOrigin)
+                    && !isEditableInternationalConceptPrice;
+                const isEmsItem = isPaqueteEmsOrigin || (
+                    isConceptoFacturacionOrigin
+                    && internationalPackageServiceCodes.includes(resolvedItemServiceCode)
+                    && (packageCodeFromSource !== '' || packageCodeFromItemMatch !== '')
+                );
+                const isServiceItem = /^SRVE-[0-9]+$/.test(resolvedItemServiceCode) && !isEmsItem;
                 const isCasillaItem = resolvedItemServiceCode === 'SRVE-5';
-                const isCodeItem = !isServiceItem && groupedQuantity <= 1;
-                const resolvedServiceCode = ['SRVE-2', 'SRVE-3', 'SRVE-4', 'SRVE-11', 'SRVE-12'].includes(serviceCode)
-                    ? serviceCode
+                const isCodeItem = !isServiceItem && !isEmsItem && groupedQuantity <= 1;
+                const resolvedServiceCode = internationalPackageServiceCodes.includes(resolvedItemServiceCode)
+                    ? resolvedItemServiceCode
                     : (itemCode.match(/^SRVE-(?:2|3|4|11|12)/i)?.[0]?.toUpperCase() || 'SRVE-3');
+                const packageServiceNames = {
+                    'SRVE-2': 'Ordinarias Internacional',
+                    'SRVE-3': 'EMS Internacional',
+                    'SRVE-4': 'Encomienda Internacional',
+                    'SRVE-11': 'Certificado',
+                    'SRVE-12': 'Certificado Internacional',
+                };
 
                 const fieldMap = {
                     facturacionEditItemCodigo: trigger.dataset.itemCodigo || '',
@@ -9128,12 +9165,16 @@
                 }
                 if (facturacionEditItemServiceCantidad instanceof HTMLInputElement) {
                     facturacionEditItemServiceCantidad.value = trigger.dataset.itemCantidad || '1';
+                    facturacionEditItemServiceCantidad.disabled = isEmsItem;
                     facturacionEditItemServiceCantidad.readOnly = ['SRVE-5', 'SRVE-7', 'SRVE-8'].includes(resolvedItemServiceCode) || isEmsItem;
                     facturacionEditItemServiceCantidad.required = !facturacionEditItemServiceCantidad.readOnly;
                 }
                 if (facturacionEditItemServicePrecio instanceof HTMLInputElement) {
                     facturacionEditItemServicePrecio.value = trigger.dataset.itemPrecio || '0.00';
-                    facturacionEditItemServicePrecio.readOnly = resolvedItemServiceCode === 'SRVE-0' || isEmsItem || isLockedOriginPrice;
+                    facturacionEditItemServicePrecio.disabled = isEmsItem;
+                    facturacionEditItemServicePrecio.readOnly = resolvedItemServiceCode === 'SRVE-0'
+                        || (isEmsItem && !isEditableInternationalConceptPrice)
+                        || isLockedOriginPrice;
                     facturacionEditItemServicePrecio.required = !facturacionEditItemServicePrecio.readOnly;
                 }
                 if (facturacionItemEditServiceIcon instanceof HTMLElement) {
@@ -9175,6 +9216,9 @@
                 if (facturacionEditItemEmsDescripcion instanceof HTMLElement) {
                     facturacionEditItemEmsDescripcion.textContent = normalizedDescription || String(trigger.dataset.itemServicio || trigger.dataset.itemTitulo || 'Servicio internacional');
                 }
+                if (facturacionEditItemEmsEyebrow instanceof HTMLElement) {
+                    facturacionEditItemEmsEyebrow.textContent = 'Datos del paquete ' + (packageServiceNames[resolvedServiceCode] || 'internacional');
+                }
                 if (facturacionEditItemDescripcionServicioLockedBox instanceof HTMLElement && (isServiceItem || isCodeItem)) {
                     const label = facturacionEditItemDescripcionServicioLockedBox.querySelector('.global-shortcut-description-lock__label');
                     if (label instanceof HTMLElement) {
@@ -9200,10 +9244,10 @@
                 });
 
                 if (facturacionItemEditTitle instanceof HTMLElement) {
-                    facturacionItemEditTitle.textContent = isServiceItem
-                        ? 'Corregir servicio antes de reenviar'
-                        : (isEmsItem
+                    facturacionItemEditTitle.textContent = isEmsItem
                         ? 'Corregir paquete internacional antes de reenviar'
+                        : (isServiceItem
+                        ? 'Corregir servicio antes de reenviar'
                         : (groupedQuantity > 1
                         ? 'Editar grupo o separar unidades'
                         : 'Corregir cobro antes de reenviar'));
@@ -9216,6 +9260,8 @@
                             : (isDeliveryExpressOrigin
                                 ? 'El precio de Delivery Express queda fijado por la tarifa cotizada y no se puede cambiar. Puedes corregir los demás datos antes de reenviar.'
                                 : 'El precio del concepto facturable queda registrado al agregarlo y no se puede cambiar en el carrito. Puedes corregir la descripcion antes de reenviar.'))
+                        : isEditableInternationalConceptPrice
+                        ? 'Puedes editar el precio unitario de este paquete internacional antes de guardar.'
                         : isServiceItem
                         ? 'Revisa el precio y la descripcion usando el mismo formato con el que agregaste el servicio.'
                         : (isEmsItem
@@ -9232,7 +9278,7 @@
                         : 'Este item esta agrupado. Si cambias la cantidad a un valor menor que el total, separaremos esa parte en una nueva linea para que puedas darle otro detalle, precio o descripcion.';
                 }
                 if (facturacionItemEditSummary instanceof HTMLElement) {
-                    facturacionItemEditSummary.classList.toggle('is-hidden', isServiceItem || isCodeItem || (groupedQuantity > 1 && !isEmsItem));
+                    facturacionItemEditSummary.classList.toggle('is-hidden', isServiceItem || isEmsItem || isCodeItem || (groupedQuantity > 1 && !isEmsItem));
                 }
                 if (facturacionItemEditPanel instanceof HTMLElement) {
                     facturacionItemEditPanel.classList.toggle('is-batch-edit', groupedQuantity > 1 && !isServiceItem);
@@ -9249,10 +9295,10 @@
                     }
                 }
                 if (facturacionItemEditSubmit instanceof HTMLButtonElement) {
-                    facturacionItemEditSubmit.textContent = isServiceItem
-                        ? 'Guardar servicio'
-                        : (isEmsItem
+                    facturacionItemEditSubmit.textContent = isEmsItem
                         ? 'Guardar paquete'
+                        : (isServiceItem
+                        ? 'Guardar servicio'
                         : (groupedQuantity > 1
                         ? 'Guardar ' + groupedQuantity + ' items'
                         : 'Guardar cobro'));
@@ -9836,7 +9882,6 @@
 
             bindFacturacionScanForm();
             bindFacturacionConceptoForm();
-
             if (!window.__facturacionDelegatedScanBinding) {
                 window.__facturacionDelegatedScanBinding = true;
 
