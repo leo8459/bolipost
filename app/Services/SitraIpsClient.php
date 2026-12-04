@@ -57,10 +57,13 @@ class SitraIpsClient
             ->json('data');
     }
 
-    public function catalog(?int $office = null): array
+    public function catalog(?int $office = null, ?string $customsReturnReceptaclePid = null): array
     {
         return $this->client()
-            ->get($this->url('/api/v1/ips/catalogos'), array_filter(['office_cd' => $office]))
+            ->get($this->url('/api/v1/ips/catalogos'), array_filter([
+                'office_cd' => $office,
+                'customs_return_receptacle_pid' => $customsReturnReceptaclePid,
+            ]))
             ->throw()
             ->json('data');
     }

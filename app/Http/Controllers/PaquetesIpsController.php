@@ -755,6 +755,16 @@ class PaquetesIpsController extends Controller
             : ($courierOnly ? 'ips_my_delivery_workbench.' : ($deliveryOnly ? 'ips_delivery_workbench.' : 'ips_workbench.'));
         $resolvedSelectionKey = $combinedSelectionKey ?? $selectionKey.$request->user()->id.($link?->officeSessionSuffix() ?? '');
         $selection = $request->session()->get($resolvedSelectionKey, []);
+        $officeSearchRequired = ($pendingDelivery || $smartReception)
+            && $search === ''
+            && $recipientSearch === ''
+            && $bandejaSearch === '';
+        if ($officeSearchRequired) {
+            $emptyMessage = $pendingDelivery
+                ? 'Escanea o escribe un código, destinatario, dirección o bandeja para consultar los envíos.'
+                : 'Escanea o escribe el código exacto del paquete para consultar su estado en IPS.';
+        }
+        $skipOfficeInitialLookups = $officeSearchRequired && $selection === [];
         if ($workflowAction === 'EMG' && ! $smartReception) {
             $selection = array_filter($selection, fn ($entry) => ($entry['status'] ?? null) !== 'succeeded');
             foreach ($selection as &$receiptEntry) {
@@ -768,13 +778,27 @@ class PaquetesIpsController extends Controller
         try {
             [$link] = $this->context($request, $workflowKey ?? ($courierOnly ? 'my_delivery' : ($deliveryOnly ? 'delivery' : 'standard')));
             if ($workflowAction === 'CUSTOMS_RETURN') {
-                $catalog = $ips->catalog((int) $link->ips_office_cd) + $catalog;
-                $openHere = collect($catalog['open_inbound_receptacles'] ?? [])->contains(
+                $catalog = $ips->catalog((int) $link->ips_office_cd, (string) $preferredReceptaclePid) + $catalog;
+                $returnReceptacles = $catalog['open_customs_return_receptacles'] ?? $catalog['open_inbound_receptacles'] ?? [];
+                $openHere = collect($returnReceptacles)->contains(
                     fn ($receptacle) => strtolower((string) data_get($receptacle, 'RECPTCL_PID')) === strtolower((string) $preferredReceptaclePid)
                 );
                 abort_unless($openHere, 409, 'La saca vinculada ya no está abierta en esta oficina. Vuelve a Recibir y abrir saca.');
             }
-            if ($workflowAction && $search !== '') {
+            if ($pendingDelivery && $deliveryCodeSearch) {
+                try {
+                    $package = ($combinedOffices !== []
+                        ? (new IpsCombinedOfficeWorkbench($ips))->package(strtoupper($recipientSearch), $combinedOffices, 'EMI')
+                        : $ips->package(strtoupper($recipientSearch), (int) $link->ips_office_cd))['package'];
+                    $items = collect([$package]);
+                    $total = 1;
+                } catch (RequestException $e) {
+                    if ($e->response->status() !== 404) {
+                        throw $e;
+                    }
+                    $emptyMessage = 'No aparece este código en IPS. Verifica el marbete y la oficina asociada.';
+                }
+            } elseif ($workflowAction && $search !== '') {
                 try {
                     $package = ($combinedOffices !== []
                         ? (new IpsCombinedOfficeWorkbench($ips))->package($search, $combinedOffices, $smartReception ? 'SMART_RECEPTION' : $workflowAction)
@@ -848,7 +872,7 @@ class PaquetesIpsController extends Controller
                         ->map(fn (PaqueteUpu $localPackage) => $this->localRecipientSearchPackage($localPackage))
                         ->values();
                 }
-            } elseif (! ($internationalWorkflow['search_only'] ?? false)) {
+            } elseif (! ($internationalWorkflow['search_only'] ?? false) && ! $officeSearchRequired) {
                 $packageFilters = [
                     'status' => $stage,
                     'office_cd' => $link->ips_office_cd,
@@ -880,7 +904,7 @@ class PaquetesIpsController extends Controller
             report($e);
             $error = 'No se pudo consultar IPS. Intente actualizar; no se modificó ningún paquete.';
         }
-        if ($pendingDelivery && ! $localPackageSearch) {
+        if ($pendingDelivery && ! $localPackageSearch && $items->isNotEmpty()) {
             $items = collect($this->withUpuRecipientData($items->all()));
         }
         if ($smartReception) {
@@ -926,7 +950,8 @@ class PaquetesIpsController extends Controller
         }
         $selectionNeedsDeliveryCatalog = collect($selection)->contains(fn ($entry) => array_intersect($deliveryCatalogActions, data_get($entry, 'package.allowed_actions', [])) !== []);
         $resultNeedsDeliveryCatalog = $items->contains(fn ($package) => array_intersect($deliveryCatalogActions, $package['allowed_actions'] ?? []) !== []);
-        if (! $readOnly && ! $error && (! $deliveryOnly || $selectionNeedsDeliveryCatalog || $resultNeedsDeliveryCatalog)) {
+        if (! $readOnly && ! $error && ! $skipOfficeInitialLookups
+            && (! $deliveryOnly || $selectionNeedsDeliveryCatalog || $resultNeedsDeliveryCatalog)) {
             try {
                 $officeCd = (int) $link->ips_office_cd;
                 $catalog = Cache::remember('sitra:ips:delivery-catalog:v4:office:'.$officeCd, now()->addMinutes(5), fn () => $ips->deliveryCatalog($officeCd)) + $catalog;
@@ -1023,7 +1048,7 @@ class PaquetesIpsController extends Controller
             'isInternationalPage', 'deliveryOnly', 'courierOnly', 'selectionWorkflow', 'deliveryActionLabels', 'readOnly', 'listingUrl', 'listingClearUrl', 'workflowAction', 'workflowKey', 'operationLabel', 'workflowHint', 'preferredReceptaclePid', 'smartReception',
             'courierConfigurationMissing', 'courierConfigurationMessage',
             'internationalWorkflow',
-            'emptyMessage',
+            'emptyMessage', 'officeSearchRequired',
             'missingPackageCode', 'inboundPending', 'inboundCreateKey',
             'selectionAddUrl', 'selectionRemoveRouteName', 'operateUrl', 'catalog', 'combinedOffices'
         );
@@ -1177,7 +1202,8 @@ class PaquetesIpsController extends Controller
             }
             if ($requiredAction === 'CUSTOMS_RETURN') {
                 abort_unless($section === 'devolucion-aduana' && $receptaclePid !== null, 422, 'Escanea la devolución desde una saca recibida y abierta en esta oficina.');
-                $openReceptacles = $ips->catalog($office)['open_inbound_receptacles'] ?? [];
+                $customsCatalog = $ips->catalog($office, $receptaclePid);
+                $openReceptacles = $customsCatalog['open_customs_return_receptacles'] ?? $customsCatalog['open_inbound_receptacles'] ?? [];
                 $openHere = collect($openReceptacles)->contains(fn ($receptacle) => strtolower((string) data_get($receptacle, 'RECPTCL_PID')) === $receptaclePid);
                 abort_unless($openHere, 409, 'La saca debe estar recibida y abierta en esta oficina antes de registrar sus devoluciones de Aduana.');
                 abort_unless(
@@ -1639,6 +1665,9 @@ class PaquetesIpsController extends Controller
             if ($billingSuggestion !== null) {
                 $response['billing_suggestion'] = $billingSuggestion;
                 $response['billing_add'] = $this->addDeliveryPackageToBillingCart($request, $billingSuggestion);
+                $selection[$code]['billing_suggestion'] = $billingSuggestion;
+                $selection[$code]['billing_add'] = $response['billing_add'];
+                $request->session()->put($key, $selection);
             }
 
             return response()->json($response);
@@ -1848,6 +1877,8 @@ class PaquetesIpsController extends Controller
             if ($billingSuggestion !== null) {
                 $result['billing_suggestion'] = $billingSuggestion;
                 $result['billing_add'] = $this->addDeliveryPackageToBillingCart($request, $billingSuggestion);
+                $selection[$code]['billing_suggestion'] = $billingSuggestion;
+                $selection[$code]['billing_add'] = $result['billing_add'];
             }
         }
         if (($requiredAction === 'EMG' || $destinationReceiveAction || $destinationCustomsStep) && ($result['status'] ?? null) === 'succeeded') {
@@ -1972,12 +2003,24 @@ class PaquetesIpsController extends Controller
                 'status' => 'added',
                 'message' => 'Paquete agregado al borrador de Facturación con precio pendiente.',
             ];
+        } catch (\App\Exceptions\FacturacionSolicitudConfirmationRequired $e) {
+            return [
+                'status' => 'requires_review',
+                'message' => 'Facturación encontró un pago o una factura anterior para este paquete y detuvo el alta para evitar duplicarlo. Revisa el historial antes de volver a facturarlo.',
+            ];
+        } catch (\App\Exceptions\FacturacionCartRemoteException $e) {
+            report($e);
+
+            return [
+                'status' => 'failed',
+                'message' => 'No se pudo guardar el paquete en el borrador de Facturación. La baja sí quedó registrada en IPS; puedes reintentar el alta desde aquí.',
+            ];
         } catch (\Throwable $e) {
             report($e);
 
             return [
                 'status' => 'failed',
-                'message' => 'La baja quedó registrada, pero no se pudo agregar el paquete al borrador de Facturación.',
+                'message' => 'No se pudo guardar el paquete en el borrador de Facturación. La baja sí quedó registrada en IPS; puedes reintentar el alta desde aquí.',
             ];
         }
     }

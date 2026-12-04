@@ -38,10 +38,12 @@
                     @if($hasSearch)<a href="{{ $listingClearUrl ?? $listingUrl ?? route('ips.index', \App\Support\IpsOfficeContext::parameters(request(), [])) }}" class="btn btn-light" @if($pendingDelivery) data-clear-after-selection @endif>Limpiar</a>@endif
                     @if($officeListing)
                         <p id="ips-search-help">
-                            @if($readOnly)
+                            @if($officeSearchRequired ?? false)
+                                {{ $pendingDelivery ? 'Los envíos se cargan cuando buscas por código, destinatario, dirección o bandeja.' : 'Los paquetes se consultan en IPS cuando escribes o escaneas un código.' }}
+                            @elseif($readOnly)
                                 {{ $pendingDelivery ? 'Puedes combinar la búsqueda con el filtro de bandeja.' : 'Escribe o escanea un código para consultar su estado.' }}
                             @elseif($pendingDelivery)
-                                Al agregar un paquete, volverás al listado de pendientes. Si usas un lector con Enter, el paquete se agrega directamente.
+                                En los resultados, pulsa Agregar a entrega para preparar la baja. Después volverás a los pendientes.
                             @else
                                 Usa el lector o escribe el código y pulsa Enter. Se abrirá la revisión del paquete si IPS habilita un movimiento.
                             @endif
@@ -50,7 +52,7 @@
                 </form>
                 @if($officeListing)
                     <div class="ips-office-results">
-                        <h3>{{ $hasSearch ? 'Resultados de la búsqueda' : ($pendingDelivery ? 'Envíos pendientes' : 'Envíos por recibir') }}</h3>
+                        <h3>{{ $hasSearch ? 'Resultados de la búsqueda' : (($officeSearchRequired ?? false) ? 'Listo para buscar' : ($pendingDelivery ? 'Envíos pendientes' : 'Envíos por recibir')) }}</h3>
                         <span>{{ $error ? 'Consulta no disponible' : trans_choice('{1} :count paquete|[0,*] :count paquetes', $packages->total()) }}</span>
                         @unless($readOnly)<a class="ips-office-tray-link" href="#ips-office-tray"><i class="fas fa-clipboard-list" aria-hidden="true"></i> Ver bandeja</a>@endunless
                     </div>
@@ -158,7 +160,7 @@
                                 </td>
                             </tr>
                         @empty
-                            <tr><td colspan="{{ $officeListing ? ($pendingDelivery ? 6 : 5) : 9 }}" class="ips-empty"><i class="fas fa-{{ $hasSearch ? 'search' : 'inbox' }}" aria-hidden="true"></i><p>{{ $error ? 'Listado no disponible.' : (!$hasSearch && $pendingDelivery ? 'No hay paquetes por entregar en esta oficina.' : ($emptyMessage ?? 'No hay paquetes que coincidan con esta búsqueda y oficina.')) }}</p></td></tr>
+                            <tr><td colspan="{{ $officeListing ? ($pendingDelivery ? 6 : 5) : 9 }}" class="ips-empty"><i class="fas fa-{{ $hasSearch ? 'search' : 'inbox' }}" aria-hidden="true"></i><p>{{ $error ? 'Listado no disponible.' : (($officeSearchRequired ?? false) ? $emptyMessage : (!$hasSearch && $pendingDelivery ? 'No hay paquetes por entregar en esta oficina.' : ($emptyMessage ?? 'No hay paquetes que coincidan con esta búsqueda y oficina.'))) }}</p></td></tr>
                         @endforelse
                         </tbody>
                     </table>

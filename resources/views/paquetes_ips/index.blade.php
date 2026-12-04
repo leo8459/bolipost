@@ -184,7 +184,8 @@
                     @endif
                     @forelse($selection as $code=>$entry)
                         @php($upuFormData = $entry['upu_receipt'] ?? array_replace(['destinatario' => $entry['package']['recipient'] ?? '', 'telefono' => $entry['package']['phone'] ?? '', 'zona' => $entry['package']['address'] ?? '', 'peso' => $entry['package']['weight_kg'] ?? ''], $entry['upu_draft'] ?? []))
-                        <article class="ips-tray-item" data-code="{{ $code }}" data-event="{{ (int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0) }}" data-actions="{{ implode(',', $entry['package']['allowed_actions'] ?? []) }}" data-status="{{ $entry['status'] }}" data-payload-action="{{ $entry['payload']['event'] ?? '' }}" data-customs-return="{{ in_array((int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0), [31, 34, 1251], true) && (int) ($entry['package']['state_cd'] ?? -1) === 1 ? '1' : '0' }}" data-route-mismatch="{{ !empty($entry['route_mismatch_receipt']) ? '1' : '0' }}" data-destination-missing-receipt="{{ !empty($entry['package']['destination_missing_receipt']) ? '1' : '0' }}" data-customs-destination-missing="{{ !empty($entry['package']['legacy_customs_return']) && empty($entry['package']['destination_country']) ? '1' : '0' }}" data-receptacle-pid="{{ $entry['receptacle_pid'] ?? $entry['package']['receptacle_pid'] ?? '' }}" data-same-office-receipt="{{ !empty($entry['package']['same_office_receipt']) ? '1' : '0' }}" data-receipt-offices="{{ json_encode($entry['package']['receipt_office_options'] ?? []) }}" data-receipt-locked-office="{{ $entry['package']['receipt_office_locked_cd'] ?? '' }}" data-workbench-office-cd="{{ $entry['office_cd'] ?? $entry['package']['workbench_office_cd'] ?? '' }}" data-upu-receipt="{{ json_encode($upuFormData) }}">
+                        @php($billingRetryable = in_array($entry['billing_add']['status'] ?? '', ['failed', 'unavailable', 'concept_unavailable'], true))
+                        <article class="ips-tray-item" data-code="{{ $code }}" data-event="{{ (int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0) }}" data-actions="{{ implode(',', $entry['package']['allowed_actions'] ?? []) }}" data-status="{{ $entry['status'] }}" data-payload-action="{{ $entry['payload']['event'] ?? '' }}" data-billing-status="{{ $entry['billing_add']['status'] ?? '' }}" data-customs-return="{{ in_array((int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0), [31, 34, 1251], true) && (int) ($entry['package']['state_cd'] ?? -1) === 1 ? '1' : '0' }}" data-route-mismatch="{{ !empty($entry['route_mismatch_receipt']) ? '1' : '0' }}" data-destination-missing-receipt="{{ !empty($entry['package']['destination_missing_receipt']) ? '1' : '0' }}" data-customs-destination-missing="{{ !empty($entry['package']['legacy_customs_return']) && empty($entry['package']['destination_country']) ? '1' : '0' }}" data-receptacle-pid="{{ $entry['receptacle_pid'] ?? $entry['package']['receptacle_pid'] ?? '' }}" data-same-office-receipt="{{ !empty($entry['package']['same_office_receipt']) ? '1' : '0' }}" data-receipt-offices="{{ json_encode($entry['package']['receipt_office_options'] ?? []) }}" data-receipt-locked-office="{{ $entry['package']['receipt_office_locked_cd'] ?? '' }}" data-workbench-office-cd="{{ $entry['office_cd'] ?? $entry['package']['workbench_office_cd'] ?? '' }}" data-upu-receipt="{{ json_encode($upuFormData) }}">
                             <div class="d-flex align-items-center"><input class="ips-choice mr-2" type="checkbox" aria-label="Seleccionar {{ $code }}" @if($deliveryOnly && !$officeDelivery) hidden @endif><strong>{{ $code }}</strong>
                                 @unless(in_array($entry['status'],['processing','uncertain'],true))<form class="ml-auto ips-selection-remove" method="POST" action="{{ route($selectionRemoveRouteName, \App\Support\IpsOfficeContext::parameters(request(), ($workflowAction ?? null) ? (['section' => $section, 'codigo' => $code] + (($workflowAction === 'CUSTOMS_RETURN' && !empty($entry['receptacle_pid'])) ? ['receptacle_pid' => $entry['receptacle_pid']] : [])) : ['codigo' => $code])) }}">@csrf @method('DELETE')<button type="submit" class="btn btn-sm text-muted" aria-label="Quitar {{ $code }}"><i class="fas fa-times"></i></button></form>@endunless
                             </div>
@@ -210,6 +211,8 @@
                                                         <div class="ips-route-fields mt-2" hidden><label class="ips-field-label">Siguiente oficina de la ruta</label><select class="form-control form-control-sm ips-next-office" @disabled(!empty($entry['payload']))><option value="">Seleccionar oficina</option>@foreach(($entry['package']['next_offices'] ?? []) as $office)<option value="{{ data_get($office, 'OWN_OFFICE_CD') }}" @selected((string) ($entry['payload']['next_office_cd'] ?? '') === (string) data_get($office, 'OWN_OFFICE_CD'))>{{ data_get($office, 'OFFICE_NM') }}{{ data_get($office, 'OFFICE_FCD') ? ' · '.data_get($office, 'OFFICE_FCD') : '' }}</option>@endforeach</select></div>
                             <div class="ips-sack-fields mt-2" hidden><label class="ips-field-label">Saca nacional abierta</label><select class="form-control form-control-sm ips-domestic-receptacle" @disabled(!empty($entry['payload']))><option value="">Seleccionar saca</option>@foreach(($entry['package']['domestic_receptacles'] ?? []) as $receptacle)<option value="{{ data_get($receptacle, 'DOM_REC_PID') }}" @selected((string) ($entry['payload']['domestic_receptacle_pid'] ?? '') === (string) data_get($receptacle, 'DOM_REC_PID'))>{{ data_get($receptacle, 'DOM_REC_FID') }} · destino {{ data_get($receptacle, 'DEST_OWN_OFFICE_CD') }} · {{ data_get($receptacle, 'MAILITEMCNT', 0) }} envíos</option>@endforeach</select></div>
                             <small class="ips-item-message" role="status" @if(empty($entry['message'])) hidden @endif>{{ $entry['message'] }}</small>
+                            @if($deliveryOnly)<small class="ips-billing-feedback d-block mt-1" role="status" @if(empty($entry['billing_add']['message'])) hidden @endif>@if(!empty($entry['billing_add']['message']))Facturación: {{ $entry['billing_add']['message'] }}@endif</small>@endif
+                            @if($deliveryOnly)<button type="button" class="btn btn-sm btn-outline-primary ips-billing-retry mt-2" @if(!$billingRetryable) hidden @endif>Reintentar Facturación</button>@endif
                             <input class="form-control form-control-sm ips-signatory mt-2" maxlength="64" value="{{ $entry['payload']['signatory'] ?? '' }}" placeholder="Persona que recibió (opcional)" aria-label="Receptor real de {{ $code }}" hidden @disabled(!empty($entry['payload']))>
                             <div class="ips-delivery-fields mt-2" hidden><label class="ips-field-label" for="ips-delivery-mode-{{ $code }}">Modalidad de entrega</label>@if($courierOnly)<input type="hidden" class="ips-delivery-mode" value="DOMICILIARIA"><span class="d-block">Cartero · domiciliaria</span>@else<select id="ips-delivery-mode-{{ $code }}" class="form-control form-control-sm ips-delivery-mode" @disabled(!empty($entry['payload']))><option value="">Seleccionar modalidad</option><option value="NO_DOMICILIARIA" @selected(($entry['payload']['delivery_mode'] ?? '') === 'NO_DOMICILIARIA')>Ventanilla · no domiciliaria</option><option value="DOMICILIARIA" @selected(($entry['payload']['delivery_mode'] ?? '') === 'DOMICILIARIA')>Cartero · domiciliaria</option></select>@endif</div>
                             <div class="ips-attempt-fields mt-2" hidden><label class="ips-field-label">Motivo del intento fallido</label><select class="form-control form-control-sm ips-nondelivery-reason" @disabled(!empty($entry['payload']))><option value="">Seleccionar motivo</option>@foreach(($catalog['non_delivery_reasons'] ?? []) as $reason)<option value="{{ data_get($reason, 'NON_DELIVERY_REASON_CD') }}" @selected((string) ($entry['payload']['non_delivery_reason'] ?? '') === (string) data_get($reason, 'NON_DELIVERY_REASON_CD'))>{{ data_get($reason, 'NON_DELIVERY_REASON_NM') }}</option>@endforeach</select><label class="ips-field-label mt-2">Medida aplicada</label><select class="form-control form-control-sm ips-nondelivery-measure" @disabled(!empty($entry['payload']))><option value="">Seleccionar medida</option>@foreach(($catalog['non_delivery_measures'] ?? []) as $measure)<option value="{{ data_get($measure, 'NON_DELIVERY_MEASURE_CD') }}" @selected((string) ($entry['payload']['non_delivery_measure'] ?? '') === (string) data_get($measure, 'NON_DELIVERY_MEASURE_CD'))>{{ data_get($measure, 'NON_DELIVERY_MEASURE_NM') }}</option>@endforeach</select></div>
@@ -960,6 +963,7 @@ document.addEventListener('DOMContentLoaded', () => {
         article.innerHTML = '<div class="d-flex align-items-center"><input class="ips-choice mr-2" type="checkbox" aria-label="Seleccionar '+data.code+'"><strong>'+data.code+'</strong><form class="ml-auto ips-selection-remove" method="POST" action="'+(data.remove_url || '')+'"><input type="hidden" name="_token" value="'+document.querySelector('meta[name="csrf-token"]')?.content+'"><input type="hidden" name="_method" value="DELETE"><button type="submit" class="btn btn-sm text-muted" aria-label="Quitar '+data.code+'"><i class="fas fa-times"></i></button></form></div>'
             + (fixedWorkflow === 'EMG' ? '<div class="ips-upu-zone-fields mt-2"><label class="ips-field-label">Zona / dirección<textarea class="form-control form-control-sm ips-upu-zone" rows="2" maxlength="1000"></textarea></label><small>Dirección de IPS. Puedes editarla para guardarla en Bolipost al recibir.</small></div>' : '')
             + '<small class="ips-item-stage"></small><div class="ips-physical-receipt mt-2" hidden><label class="ips-receipt-confirm-label"><input class="ips-physical-receipt-confirm mr-1" type="checkbox"> Confirmo que el envío llegó físicamente a esta oficina.</label></div><small class="ips-item-message" role="status" hidden></small>'
+            + (workspaceRoot?.dataset.deliveryOnly === '1' ? '<small class="ips-billing-feedback d-block mt-1" role="status" hidden></small><button type="button" class="btn btn-sm btn-outline-primary ips-billing-retry mt-2" hidden>Reintentar Facturación</button>' : '')
             + '<input class="form-control form-control-sm ips-signatory mt-2" maxlength="64" placeholder="Persona que recibió (opcional)" aria-label="Receptor real de '+data.code+'" hidden>'
             + deliveryModeField
             + '<div class="ips-attempt-fields mt-2" hidden><label class="ips-field-label">Motivo del intento fallido</label><select class="form-control form-control-sm ips-nondelivery-reason"><option value="">Seleccionar motivo</option></select><label class="ips-field-label mt-2">Medida aplicada</label><select class="form-control form-control-sm ips-nondelivery-measure"><option value="">Seleccionar medida</option></select></div>'
@@ -1295,12 +1299,17 @@ document.addEventListener('DOMContentLoaded', () => {
                 const billingSuggestion = result.billing_suggestion;
                 if (result.status === 'succeeded' && billingSuggestion) {
                     const billingResult = result.billing_add || {};
-                    row.querySelector('.ips-item-message').textContent = [
-                        result.message || 'Entrega confirmada por IPS.',
-                        billingResult.message || (billingSuggestion.status === 'suggested'
-                            ? 'El paquete no se agregó automáticamente a Facturación.'
-                            : 'El código requiere revisión manual para elegir el concepto de Facturación.'),
-                    ].join(' ');
+                    const billingFeedback = row.querySelector('.ips-billing-feedback');
+                    const retryBillingButton = row.querySelector('.ips-billing-retry');
+                    row.dataset.billingStatus = billingResult.status || '';
+                    row.querySelector('.ips-item-message').textContent = result.message || 'Entrega confirmada por IPS.';
+                    if (billingFeedback) {
+                        billingFeedback.textContent = billingResult.message ? 'Facturación: ' + billingResult.message : '';
+                        billingFeedback.hidden = !billingResult.message;
+                    }
+                    if (retryBillingButton) {
+                        retryBillingButton.hidden = !['failed', 'unavailable', 'concept_unavailable'].includes(row.dataset.billingStatus);
+                    }
                     if (billingResult.status === 'added' && typeof window.syncFacturacionShortcutSections === 'function') {
                         try {
                             await window.syncFacturacionShortcutSections();
@@ -1360,6 +1369,17 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!inline && ['EMG', 'EMI'].includes(chosenAction)) showReceiptSummary(selected, chosenAction);
         return lastResult;
     }
+    document.addEventListener('click', async event => {
+        const button = event.target.closest('.ips-billing-retry');
+        if (!button || running) return;
+        const row = button.closest('.ips-tray-item');
+        if (!row) return;
+        button.disabled = true;
+        action.value = 'EMI';
+        await executeBatch([row], 'EMI', null, true);
+        button.disabled = false;
+        update();
+    });
     if (smartReception) {
         const receiptFields = dialog.querySelector('#ips-receipt-confirm-fields');
         dialog.addEventListener('cancel', event => { if (running) event.preventDefault(); });
