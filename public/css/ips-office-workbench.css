@@ -195,6 +195,7 @@
 .ips-office-workbench .ips-main { container-type: inline-size; }
 .ips-office-table .ips-code-cell { min-width: 9rem; }
 .ips-office-table .ips-code { color: var(--ips-office-accent); white-space: normal; }
+.ips-office-table .ips-search-match { color: #42688f; font-weight: 700; }
 .ips-office-table td small { min-width: 0; color: var(--ips-office-muted); }
 .ips-office-table tbody tr:hover { background: #fafcfe; }
 .ips-office-table .ips-address-cell { width: 23%; }

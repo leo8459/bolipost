@@ -705,8 +705,9 @@ class PaquetesIpsController extends Controller
         $isInternationalPage = $internationalPage !== null || $internationalWorkflow !== null;
         $courierOnly = $section === 'almacen' && $warehouseView === 'asignados-a-mi';
         $deliveryOnly = $section === 'almacen' && in_array($warehouseView, ['por-entregar', 'asignados-a-mi'], true);
-        $deliveryCodeSearch = $pendingDelivery
-            && preg_match('/^[A-Z]{2}\d/i', $recipientSearch) === 1;
+        $deliveryCodeSearch = $pendingDelivery && $this->isCodeSearchQuery($recipientSearch);
+        $deliveryExactCodeSearch = $deliveryCodeSearch
+            && preg_match('/^[A-Z]{2}\d{9}[A-Z]{2}$/i', $recipientSearch) === 1;
         $localPackageSearch = $pendingDelivery && ($bandejaSearch !== '' || ($recipientSearch !== '' && ! $deliveryCodeSearch));
         $smartReception = $section === 'recepcion-oficina';
         $workbenchActions = $workflowAction ? ($smartReception ? ['EMG', 'CUSTOMS_INFO', 'CUSTOMS_RETURN'] : [$workflowAction])
@@ -785,18 +786,44 @@ class PaquetesIpsController extends Controller
                 abort_unless($openHere, 409, 'La saca vinculada ya no está abierta en esta oficina. Vuelve a Recibir y abrir saca.');
             }
             if ($pendingDelivery && $deliveryCodeSearch) {
-                try {
-                    $package = ($combinedOffices !== []
-                        ? (new IpsCombinedOfficeWorkbench($ips))->package(strtoupper($recipientSearch), $combinedOffices, 'EMI')
-                        : $ips->package(strtoupper($recipientSearch), (int) $link->ips_office_cd))['package'];
-                    $items = collect([$package]);
-                    $total = 1;
-                } catch (RequestException $e) {
-                    if ($e->response->status() !== 404) {
-                        throw $e;
+                if ($deliveryExactCodeSearch) {
+                    try {
+                        $package = ($combinedOffices !== []
+                            ? (new IpsCombinedOfficeWorkbench($ips))->package(strtoupper($recipientSearch), $combinedOffices, 'EMI')
+                            : $ips->package(strtoupper($recipientSearch), (int) $link->ips_office_cd))['package'];
+                        $package['search_match'] = 'Coincidencia exacta';
+                        $items = collect([$package]);
+                        $total = 1;
+                    } catch (RequestException $e) {
+                        if ($e->response->status() !== 404) {
+                            throw $e;
+                        }
+                        $suggestions = $this->searchSimilarPackages($ips, strtoupper($recipientSearch), 'warehouse', $link, $combinedOffices, null, 'EMI');
+                        $items = $suggestions['items'];
+                        $total = $suggestions['total'];
+                        $emptyMessage = $total > 0
+                            ? 'No hubo coincidencia exacta. Revisa estos códigos parecidos antes de agregarlos.'
+                            : 'No aparece este código ni se encontraron similares en los paquetes por entregar de esta oficina.';
                     }
-                    $emptyMessage = 'No aparece este código en IPS. Verifica el marbete y la oficina asociada.';
+                } else {
+                    $suggestions = $this->searchSimilarPackages($ips, strtoupper($recipientSearch), 'warehouse', $link, $combinedOffices, null, 'EMI');
+                    $items = $suggestions['items'];
+                    $total = $suggestions['total'];
+                    $emptyMessage = 'No hubo coincidencia exacta. Revisa los códigos parecidos antes de agregarlos.';
                 }
+            } elseif ($workflowAction && $this->isCodeSearchQuery($search)
+                && preg_match('/^[A-Z]{2}\d{9}[A-Z]{2}$/i', $search) !== 1) {
+                $suggestions = $this->searchSimilarPackages(
+                    $ips,
+                    $search,
+                    $stage,
+                    $link,
+                    $combinedOffices,
+                    $internationalWorkflow['event_cd'] ?? null,
+                );
+                $items = $suggestions['items'];
+                $total = $suggestions['total'];
+                $emptyMessage = 'No hubo coincidencia exacta. Revisa los códigos parecidos antes de agregarlos.';
             } elseif ($workflowAction && $search !== '') {
                 try {
                     $package = ($combinedOffices !== []
@@ -831,7 +858,21 @@ class PaquetesIpsController extends Controller
                     if ($e->response->status() !== 404) {
                         throw $e;
                     }
-                    if ($workflowAction === 'EMR') {
+                    $suggestions = $this->isCodeSearchQuery($search)
+                        ? $this->searchSimilarPackages(
+                            $ips,
+                            $search,
+                            $stage,
+                            $link,
+                            $combinedOffices,
+                            $internationalWorkflow['event_cd'] ?? null,
+                        )
+                        : ['items' => collect(), 'total' => 0];
+                    $items = $suggestions['items'];
+                    $total = $suggestions['total'];
+                    if ($total > 0) {
+                        $emptyMessage = 'No hubo coincidencia exacta. Revisa los códigos parecidos antes de agregarlos.';
+                    } elseif ($workflowAction === 'EMR') {
                         $missingPackageCode = $search;
                     } elseif ($workflowAction === 'EMG') {
                         $emptyMessage = 'Este código no aparece en IPS. Verifica el marbete o consulta el historial con el código correcto.';
@@ -1123,6 +1164,78 @@ class PaquetesIpsController extends Controller
             'event_at_local' => null,
             'allowed_actions' => ['EMI'],
             '_local_recipient_search' => true,
+        ];
+    }
+
+    private function isCodeSearchQuery(string $query): bool
+    {
+        $query = trim($query);
+
+        return strlen($query) >= 4 && preg_match('/^(?=.*\d)[A-Z0-9-]+$/i', $query) === 1;
+    }
+
+    private function searchSimilarPackages(
+        SitraIpsClient $ips,
+        string $query,
+        string $status,
+        object $link,
+        array $combinedOffices = [],
+        array|int|null $eventCodes = null,
+        ?string $action = null,
+    ): array {
+        $query = strtoupper(trim($query));
+        if (strlen($query) < 6 || preg_match('/^[A-Z0-9-]+$/', $query) !== 1) {
+            return ['items' => collect(), 'total' => 0];
+        }
+
+        $filters = [
+            'status' => $status,
+            'office_cd' => (int) $link->ips_office_cd,
+            'q' => $query,
+            'code_search_mode' => 'similar',
+            'page' => 1,
+            'per_page' => 20,
+        ];
+        if ($eventCodes !== null) {
+            $filters['event_cd'] = $eventCodes;
+        }
+        if ($action !== null) {
+            $filters['action_cd'] = $action;
+        }
+
+        $payload = $combinedOffices !== []
+            ? (new IpsCombinedOfficeWorkbench($ips))->packages($filters, $combinedOffices)
+            : $ips->packages($filters);
+        $items = collect($payload['data'] ?? [])
+            ->unique('codigo')
+            ->map(function (array $package) use ($query): array {
+                $code = strtoupper(trim((string) ($package['codigo'] ?? '')));
+                $package['search_match'] = $code === $query
+                    ? 'Coincidencia exacta'
+                    : (str_starts_with($code, $query)
+                        ? 'Empieza con lo escrito'
+                        : (str_contains($code, $query) ? 'Coincidencia parcial' : 'Código similar · revisar'));
+
+                return $package;
+            })
+            ->sort(function (array $left, array $right) use ($query): int {
+                $rank = function (array $package) use ($query): int {
+                    $code = strtoupper(trim((string) ($package['codigo'] ?? '')));
+
+                    return $code === $query ? 0 : (str_starts_with($code, $query) ? 1 : (str_contains($code, $query) ? 2 : 3));
+                };
+                $rankComparison = $rank($left) <=> $rank($right);
+                if ($rankComparison !== 0) {
+                    return $rankComparison;
+                }
+
+                return strcmp((string) ($right['event_at'] ?? ''), (string) ($left['event_at'] ?? ''));
+            })
+            ->values();
+
+        return [
+            'items' => $items,
+            'total' => $items->count(),
         ];
     }
 

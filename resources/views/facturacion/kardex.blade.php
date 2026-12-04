@@ -113,7 +113,7 @@
         @if($isRegionalKardex)
             <p class="text-muted small mt-n2 mb-3">Los movimientos se agrupan automáticamente en Admisiones y Entregas. Incluye {{ number_format(count($selectedCashierIds)) }} de {{ number_format((int) ($availableSucursalCashierCount ?? 0)) }} carteros de {{ $officePostal }} y mantiene separado el detalle de cada persona.</p>
         @else
-            <p class="text-muted small mt-n2 mb-3">Los movimientos se agrupan automáticamente en Admisiones y Entregas.</p>
+            <p class="text-muted small mt-n2 mb-3">Los movimientos se agrupan automáticamente en Admisiones y Entregas. El Kardex contabiliza cobros QR confirmados; los QR pendientes de pago se consultan en Mis ventas.</p>
         @endif
 
         @if(empty($kardexError))
@@ -202,7 +202,10 @@
                                         && $cartId > 0
                                         && $queryReference !== '';
                                     $showQueryAction = $canQuerySale || $canRecoverInvoice;
-                                    $autoEmitInvoice = $isQrPayment && $isQrPaid && $invoiceStatus !== 'FACTURADA' && !$isAnnulledSale;
+                                    $autoEmitInvoice = $isQrPayment
+                                        && $isQrPaid
+                                        && in_array($invoiceStatus, ['', 'NO_APLICA'], true)
+                                        && !$isAnnulledSale;
                                     $retryUncertainPaidQrInvoice = $isQrPayment
                                         && $isQrPaid
                                         && $invoiceStatus === 'EMISION_INCIERTA'
@@ -214,6 +217,7 @@
                                         $isQrPayment && $paymentStatus === 'pendiente' => 'Ver QR',
                                         $autoEmitInvoice => 'Emitir factura',
                                         $invoiceStatus === 'PENDIENTE' && $hasInvoiceNumber => 'Consultar estado fiscal',
+                                        $isQrPayment && $isQrPaid && $invoiceStatus !== 'FACTURADA' => 'Consultar estado',
                                         $isProcessedWithoutInvoice => 'Consultar estado',
                                         $invoiceStatus === 'PENDIENTE' => 'Actualizar estado',
                                         default => 'Consultar',

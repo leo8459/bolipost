@@ -510,8 +510,12 @@
                                 $showEmitQrAction = false;
                                 $showStandardConsultAction = false;
                                 $autoEmitInvoice = false;
+                                $paidQrStates = ['pagado', 'success', 'paid', 'completed', 'approved', 'confirmed'];
+                                $isQrPaid = in_array($estadoPago, $paidQrStates, true);
+                                $canAutoEmitPaidQrInvoice = $isQrPaid
+                                    && in_array($facturaEstado, ['', 'NO_APLICA'], true);
                                 $retryUncertainPaidQrInvoice = $isQrPayment
-                                    && $estadoPago === 'pagado'
+                                    && $isQrPaid
                                     && $facturaEstado === 'EMISION_INCIERTA'
                                     && $qrTransactionId !== ''
                                     && !$isAnnulledSale;
@@ -541,13 +545,15 @@
                                         $actionRoute = route('facturacion.cart.ver-qr');
                                     } elseif (
                                         !$isAnnulledSale
-                                        && in_array($estadoPago, ['pagado', 'success', 'paid', 'completed', 'approved', 'confirmed'], true)
+                                        && $isQrPaid
                                         && $facturaEstado !== 'FACTURADA'
                                     ) {
                                         $showEmitQrAction = true;
-                                        $consultActionLabel = 'Emitir factura';
+                                        $consultActionLabel = $canAutoEmitPaidQrInvoice
+                                            ? 'Emitir factura'
+                                            : 'Consultar estado';
                                         $actionRoute = route('facturacion.cart.consultar');
-                                        $autoEmitInvoice = true;
+                                        $autoEmitInvoice = $canAutoEmitPaidQrInvoice;
                                     }
                                 } elseif ($facturaEstado === 'PENDIENTE' || $esOrdenProcesadaSinFactura) {
                                     $consultActionLabel = $esOrdenProcesadaSinFactura ? 'Consultar estado' : 'Actualizar estado';

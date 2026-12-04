@@ -30,7 +30,7 @@
                             </div>
                         @endif
                     @else
-                        <label for="ips-code" class="{{ $searchPurpose ? 'ips-search-label' : 'sr-only' }}">{{ $searchPurpose ? 'Escanea o escribe el código del paquete para '.$searchPurpose : 'Código de seguimiento o identificador local exacto' }}</label>
+                        <label for="ips-code" class="{{ $searchPurpose ? 'ips-search-label' : 'sr-only' }}">{{ $searchPurpose ? 'Escanea o escribe el código del paquete para '.$searchPurpose : 'Código de seguimiento o parte del código S10' }}</label>
                         <input id="ips-code" type="search" name="q" maxlength="35" value="{{ $search }}" placeholder="Escanea o escribe un código…" class="form-control" autocomplete="off">
                     @endif
                     @if($preferredReceptaclePid ?? null)<input type="hidden" name="receptacle_pid" value="{{ $preferredReceptaclePid }}">@endif
@@ -39,13 +39,13 @@
                     @if($officeListing)
                         <p id="ips-search-help">
                             @if($officeSearchRequired ?? false)
-                                {{ $pendingDelivery ? 'Los envíos se cargan cuando buscas por código, destinatario, dirección o bandeja.' : 'Los paquetes se consultan en IPS cuando escribes o escaneas un código.' }}
+                                {{ $pendingDelivery ? 'Los envíos se consultan cuando buscas por código, destinatario, dirección o bandeja.' : 'Los paquetes se consultan en IPS cuando escribes o escaneas un código; el escaneo no lo agrega.' }}
                             @elseif($readOnly)
-                                {{ $pendingDelivery ? 'Puedes combinar la búsqueda con el filtro de bandeja.' : 'Escribe o escanea un código para consultar su estado.' }}
+                                {{ $pendingDelivery ? 'Puedes combinar la búsqueda con el filtro de bandeja.' : 'Escribe o escanea un código para consultar su estado; al escribir una parte verás coincidencias.' }}
                             @elseif($pendingDelivery)
-                                En los resultados, pulsa Agregar a entrega para preparar la baja. Después volverás a los pendientes.
+                                Revisa el código y su estado y pulsa Agregar a entrega para preparar la baja. Escanear no lo agrega.
                             @else
-                                Usa el lector o escribe el código y pulsa Enter. Se abrirá la revisión del paquete si IPS habilita un movimiento.
+                                Escanea o escribe el código y pulsa Enter para buscar. Revisa el paquete y su estado; solo se agregará cuando pulses «Agregar».
                             @endif
                         </p>
                     @endif
@@ -103,7 +103,7 @@
                                     : $package['stage']['label'];
                             @endphp
                             <tr>
-                                <td class="ips-code-cell"><strong class="ips-code">{{ $package['codigo'] }}</strong>@if(!$officeListing || filled($package['local_id']))<small>{{ $package['local_id'] ?: 'Sin ID local' }}</small>@endif</td>
+                                <td class="ips-code-cell"><strong class="ips-code">{{ $package['codigo'] }}</strong>@if(!empty($package['search_match']))<small class="ips-search-match">{{ $package['search_match'] }}</small>@endif @if(!$officeListing || filled($package['local_id']))<small>{{ $package['local_id'] ?: 'Sin ID local' }}</small>@endif</td>
                                 @if($officeListing)
                                     <td class="ips-recipient-cell">
                                         <strong>{{ $package['recipient'] ?: 'Destinatario sin registrar' }}</strong>
