@@ -43,6 +43,14 @@ $packages = $delivery ? array_map(fn ($code) => [
     'weight_kg' => 0.14, 'mail_class' => 'U', 'bandeja' => 'A-12',
     'stage' => ['label' => 'Recibido en oficina', 'tone' => 'info'], 'allowed_actions' => ['EMI'],
 ], ['RR000000001DE', 'RR000000002DE']) : [];
+if ($delivery) {
+    $packages[0] = array_replace($packages[0], [
+        'event_cd' => 36, 'destination_receipt_confirmed' => true,
+        'stage' => ['label' => 'Intento de entrega fallido', 'tone' => 'warning'],
+        'allowed_actions' => ['HANDOVER_AGENT', 'DELIVER_AFTER_ATTEMPT'],
+    ]);
+    $ips->shouldReceive('package')->andReturnUsing(fn ($code) => ['package' => collect($packages)->firstWhere('codigo', $code)]);
+}
 if (! $delivery && $fragment) {
     foreach ([
         'EX000000001NL' => [1251, ['CUSTOMS_INFO']], 'EX000000002NL' => [1251, ['CUSTOMS_INFO']],

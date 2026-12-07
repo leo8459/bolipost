@@ -35,7 +35,15 @@ class IpsDeliveryReceipt
         return false;
     }
 
-    public static function restrict(array $package, int $office): array
+    public static function canDeliverAfterAttempt(array $package, int $office): bool
+    {
+        return in_array('DELIVER_AFTER_ATTEMPT', $package['allowed_actions'] ?? [], true)
+            && (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0) === 36
+            && (int) ($package['state_cd'] ?? -1) === 0
+            && self::confirmed($package, $office);
+    }
+
+    public static function restrict(array $package, int $office, bool $warehouseDelivery = false): array
     {
         if (! self::confirmed($package, $office)) {
             $package['allowed_actions'] = array_values(array_diff($package['allowed_actions'] ?? [], ['EMI']));
@@ -43,6 +51,8 @@ class IpsDeliveryReceipt
             $package['delivery_block_reason'] = $event === 37
                 ? 'Este paquete ya fue entregado en IPS (evento 37).'
                 : 'Primero debes recibir el paquete en esta oficina (evento 32). Después podrás registrar la baja.';
+        } elseif ($warehouseDelivery && self::canDeliverAfterAttempt($package, $office)) {
+            $package['allowed_actions'] = array_values(array_unique([...$package['allowed_actions'], 'EMI']));
         }
 
         return $package;

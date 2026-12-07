@@ -1237,6 +1237,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     : (action.value === 'CUSTOMS_PRESENT'
                 ? 'Se registrará el envío a Aduana para los paquetes seleccionados.'
                 : (deliveryActionLabels[action.value] || action.options[action.selectedIndex]?.textContent || 'Se registrará el movimiento seleccionado en IPS.'))));
+        if (action.value === 'EMI' && workspaceRoot?.dataset.deliveryOnly === '1' && !courierOnly
+            && selected.some(row => row.dataset.event === '36')) {
+            document.getElementById('ips-confirm-description').textContent = 'Confirma que los paquetes con intento fallido regresaron a la oficina. IPS registrará su retorno al punto de retiro y la entrega en esta misma confirmación.';
+        }
         if (targetDescription) document.getElementById('ips-confirm-description').textContent += targetDescription;
         if (action.value === 'EMG') {
             const sameOfficeRow = selected.find(row => row.dataset.sameOfficeReceipt === '1');

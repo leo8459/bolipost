@@ -971,14 +971,14 @@ class PaquetesIpsController extends Controller
             $deliveryCatalogActions[] = 'CUSTOMS_INFO';
         }
         if ($link?->ips_office_cd !== null) {
-            $items = $items->map(function ($package) use ($link) {
+            $items = $items->map(function ($package) use ($link, $pendingDelivery) {
                 if (! empty($package['_local_recipient_search'])) {
                     unset($package['_local_recipient_search']);
 
                     return $package;
                 }
 
-                return IpsDeliveryReceipt::restrict($package, (int) ($package['workbench_office_cd'] ?? $link->ips_office_cd));
+                return IpsDeliveryReceipt::restrict($package, (int) ($package['workbench_office_cd'] ?? $link->ips_office_cd), warehouseDelivery: $pendingDelivery);
             });
             if ($workbenchActions !== null) {
                 $items = $items->map(function ($package) use ($workbenchActions, $deliveryOnly) {
@@ -1311,7 +1311,7 @@ class PaquetesIpsController extends Controller
             if ($smartReception) {
                 $package = $this->withDestinationReceptionActions($package, $office);
             }
-            $package = IpsDeliveryReceipt::restrict($package, $office);
+            $package = IpsDeliveryReceipt::restrict($package, $office, warehouseDelivery: $workflow === 'delivery');
             $needsReceiptOffice = $requiredAction === 'EMG' && ! $smartReception && ! empty($package['receipt_office_options']) && $receiptOffice === null;
             if ($needsReceiptOffice) {
                 // Prepare the tray with a fixed office; IPS is rechecked on confirmation.
@@ -1839,11 +1839,13 @@ class PaquetesIpsController extends Controller
                 $routeMismatchAttempt = $routeMismatchReceipt
                     && $request->boolean('route_mismatch_confirmed')
                     && $this->isRouteMismatchReceiptCandidate($current, (int) $link->ips_office_cd);
+                $deliveryAfterAttempt = $workflow === 'delivery' && $data['action'] === 'EMI'
+                    && IpsDeliveryReceipt::canDeliverAfterAttempt($current, (int) $link->ips_office_cd);
                 $currentAllowedActions = $smartReception
                     ? $this->destinationReceptionActions($current, (int) $link->ips_office_cd)
                     : ($current['allowed_actions'] ?? []);
                 abort_unless(
-                    in_array($data['action'], $currentAllowedActions, true) || $routeMismatchAttempt,
+                    in_array($data['action'], $currentAllowedActions, true) || $routeMismatchAttempt || $deliveryAfterAttempt,
                     409,
                     'La etapa u oficina ya no permite esta acción. Actualice el paquete.'
                 );
@@ -1936,6 +1938,9 @@ class PaquetesIpsController extends Controller
                 }
                 if ($data['action'] === 'EMI') {
                     $payload['delivery_mode'] = $data['delivery_mode'];
+                    if ($deliveryAfterAttempt) {
+                        $payload['delivery_attempt_return_confirmed'] = true;
+                    }
                 }
                 if ($data['action'] === 'EMH') {
                     $payload['non_delivery_reason'] = (int) $data['non_delivery_reason'];

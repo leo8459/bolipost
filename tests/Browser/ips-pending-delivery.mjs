@@ -46,7 +46,7 @@ try {
             const code = [first, second].find(code => request.postData()?.includes(code));
             if (!code) return request.respond({status: 422});
             selections.push(code);
-            const result = {code, count: selections.length, package: {allowed_actions: ['EMI']}};
+            const result = {code, count: selections.length, package: {event_cd: code === first ? 36 : 32, allowed_actions: ['EMI']}};
             return request.respond({contentType: 'application/json', body: JSON.stringify(result)});
         }
         if (pathname === '/internacional/almacen/operar') {
@@ -70,20 +70,22 @@ try {
     assert.deepEqual(await page.$$eval('.ips-office-table .ips-code', nodes => nodes.map(node => node.textContent)), [first]);
     await page.click(`.ips-selection-add:has([value="${first}"]) button`);
     await page.waitForSelector(`.ips-tray-item[data-code="${first}"]`);
-    await page.waitForFunction(() => document.querySelectorAll('.ips-office-table .ips-code').length === 2);
+    await page.waitForFunction(() => !new URL(location.href).searchParams.has('recipient_address_q'));
     assert.equal(await page.$eval('#ips-code', field => field.value), '');
-    assert.equal(await page.$eval('.ips-action-cell', cell => cell.textContent.trim()), 'En bandeja');
     assert.equal(new URL(page.url()).search, '?office_cd=2');
 
     await page.type('#ips-code', second);
-    await page.click('.ips-search-submit');
-    await page.waitForFunction(second => new URL(location.href).searchParams.get('recipient_address_q') === second, {}, second);
-    await page.$eval('#ips-code', field => { field.focus(); field.select(); });
-    await page.keyboard.type(second);
     await page.keyboard.press('Enter');
+    await page.waitForFunction(second => new URL(location.href).searchParams.get('recipient_address_q') === second, {}, second);
+    await page.click(`.ips-selection-add:has([value="${second}"]) button`);
     await page.waitForSelector(`.ips-tray-item[data-code="${second}"]`);
-    await page.waitForFunction(() => document.querySelectorAll('.ips-office-table .ips-code').length === 2);
+    await page.waitForFunction(() => !new URL(location.href).searchParams.has('recipient_address_q'));
     assert.deepEqual(selections, [first, second]);
+
+    await page.type('#ips-code', first);
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(first => new URL(location.href).searchParams.get('recipient_address_q') === first, {}, first);
+    assert.equal(await page.$eval('.ips-action-cell', cell => cell.textContent.trim()), 'En bandeja');
 
     const checks = await page.$$eval('.ips-tray-item .ips-choice', nodes => nodes.map(node => [node.checked, node.hidden]));
     assert.deepEqual(checks, [[true, false], [true, false]]);
@@ -98,6 +100,7 @@ try {
     await page.click('#ips-process');
     await page.waitForSelector('#ips-confirm[open]');
     assert.equal(await page.$eval('#ips-confirm-codes', node => node.textContent), first);
+    assert.match(await page.$eval('#ips-confirm-description', node => node.textContent), /retorno al punto de retiro y la entrega/);
     await page.click('#ips-confirm-submit');
     await page.waitForSelector('#ips-receipt-summary[open]');
     assert.equal(await page.$eval('.ips-action-cell', node => node.textContent.trim()), 'Entrega registrada');
@@ -105,7 +108,7 @@ try {
         {codigo: first, action: 'EMI', delivery_mode: 'NO_DOMICILIARIA'},
     ]);
     assert.deepEqual(errors, []);
-    console.log('Verified search resets after selection and scanning, mobile delivery and delivery confirmation in Chrome.');
+    console.log('Verified mobile search, selection and one delivery confirmation for a package with a failed attempt.');
 } finally {
     await browser.close();
 }

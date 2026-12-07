@@ -503,7 +503,8 @@ class IpsReceptionAuthorizationTest extends TestCase
         $ips->shouldReceive('package')->times(3)->andReturn(['package' => $this->package('EMG')], ['package' => $received], ['package' => $received]);
         $ips->shouldReceive('event')->once()->with('PACKAGE01', Mockery::on(fn ($payload) => $payload['event'] === 'EMG'))
             ->andReturn(['status' => 'succeeded']);
-        $ips->shouldReceive('deliver')->once()->with('PACKAGE01', Mockery::on(fn ($payload) => $payload['event'] === 'EMI'))
+        $ips->shouldReceive('deliver')->once()->with('PACKAGE01', Mockery::on(fn ($payload) =>
+            $payload['event'] === 'EMI' && ! array_key_exists('delivery_attempt_return_confirmed', $payload)))
             ->andReturn(['status' => 'succeeded']);
         $tracking = Mockery::mock(SitraTrackingEventsClient::class);
         $tracking->shouldReceive('forget')->twice()->with('PACKAGE01');
@@ -524,9 +525,38 @@ class IpsReceptionAuthorizationTest extends TestCase
         $this->assertDatabaseCount('paquetes_upu', 1);
     }
 
+    public function test_warehouse_delivery_after_a_failed_attempt_reuses_one_ips_operation(): void
+    {
+        $request = $this->operationRequest(18, 'EMI');
+        $package = array_replace($this->package('EMI'), [
+            'event_cd' => 36, 'destination_receipt_confirmed' => true,
+            'allowed_actions' => ['HANDOVER_AGENT', 'DELIVER_AFTER_ATTEMPT'],
+        ]);
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('user')->once()->andReturn($this->snapshot());
+        $ips->shouldReceive('package')->twice()->with('PACKAGE01', 18)->andReturn(['package' => $package]);
+        $ips->shouldNotReceive('event');
+        $ips->shouldReceive('deliver')->once()->ordered()->with('PACKAGE01', Mockery::on(fn ($payload) =>
+            $payload['event'] === 'EMI' && $payload['expected_event_cd'] === 36
+            && $payload['delivery_attempt_return_confirmed'] === true && $payload['delivery_mode'] === 'NO_DOMICILIARIA'
+        ))->andReturn(['status' => 'processing']);
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $tracking->shouldReceive('forget')->once()->with('PACKAGE01');
+        $controller = app(PaquetesIpsController::class);
+
+        $selection = $controller->addDeliverySelection($request, $ips)->getData(true);
+        $this->assertSame(['EMI'], $selection['package']['allowed_actions']);
+        $result = $controller->operateDelivery($request, $ips, $tracking)->getData(true);
+        $this->assertSame('processing', $result['status']);
+
+        $payload = $request->session()->get('ips_delivery_workbench.7001_office_18')['PACKAGE01']['payload'];
+        $ips->shouldReceive('deliver')->once()->ordered()->with('PACKAGE01', $payload)->andReturn(['status' => 'succeeded']);
+        $this->assertSame('succeeded', $controller->operateDelivery($request, $ips, $tracking)->getData(true)['status']);
+    }
+
     public static function unreceivedDeliveryPackages(): array
     {
-        return [[35, 0, 18], [31, 1, 18], [34, 1, 18], [38, 0, 18], [75, 0, 18], [74, 0, 18], [32, 0, 17]];
+        return [[35, 0, 18], [31, 1, 18], [34, 1, 18], [38, 0, 18], [75, 0, 18], [74, 0, 18], [36, 0, 18], [32, 0, 17]];
     }
 
     #[DataProvider('unreceivedDeliveryPackages')]
