@@ -457,8 +457,7 @@ class PaquetesIpsController extends Controller
             && in_array('CUSTOMS_INFO', $allowed, true)) {
             return ['CUSTOMS_INFO'];
         }
-        if ($event === 34 && $state === 1
-            && (! empty($package['destination_customs_route']) || ! empty($package['legacy_customs_return']))
+        if ($event === 34 && $state === 1 && $currentOffice === $officeCd
             && in_array('CUSTOMS_RETURN', $allowed, true)) {
             return ['CUSTOMS_RETURN'];
         }
@@ -978,7 +977,10 @@ class PaquetesIpsController extends Controller
                 return IpsDeliveryReceipt::restrict($package, (int) ($package['workbench_office_cd'] ?? $link->ips_office_cd));
             });
             if ($workbenchActions !== null) {
-                $items = $items->map(function ($package) use ($workbenchActions) {
+                $items = $items->map(function ($package) use ($workbenchActions, $deliveryOnly) {
+                    if ($deliveryOnly) {
+                        $package['customs_return_available'] = in_array('CUSTOMS_RETURN', $package['allowed_actions'] ?? [], true);
+                    }
                     $package['allowed_actions'] = array_values(array_intersect($package['allowed_actions'] ?? [], $workbenchActions));
 
                     return $package;
