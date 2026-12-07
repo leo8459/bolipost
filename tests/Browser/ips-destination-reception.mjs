@@ -19,6 +19,7 @@ const sameOfficeCode = 'UU007266073DE';
 const nextCode = 'LX000000004NL';
 const ineligibleCode = 'EX000000005NL';
 const receivedCode = 'RX000000006NL';
+const unavailableCode = 'RX000000007NL';
 const actions = {[customsCode]: 'CUSTOMS_INFO', [blockedCode]: 'CUSTOMS_INFO', [normalCode]: 'EMG', [sameOfficeCode]: 'EMG', [nextCode]: 'EMG'};
 const receptacle = '0c1f439a-c4be-4a45-9d19-d3c540ae116a';
 const browser = await puppeteer.launch({headless: true, ...(executablePath ? {executablePath} : {})});
@@ -29,6 +30,9 @@ try {
     const writes = [];
     const selectedCodes = new Set();
     const selectionPosts = [];
+    let releaseLookup, releaseSelection;
+    const lookupPending = new Promise(resolve => { releaseLookup = resolve; });
+    const selectionPending = new Promise(resolve => { releaseSelection = resolve; });
     page.on('pageerror', error => errors.push(error.message));
     await page.setRequestInterception(true);
     page.on('request', request => {
@@ -37,13 +41,20 @@ try {
         if (pathname === route) {
             if (request.headers().accept?.includes('application/json')) {
                 const query = url.searchParams.get('q') || '';
+                if (query === unavailableCode) return request.respond({status: 503, contentType: 'application/json', body: '{}'});
                 const fragment = execFileSync('php', ['tests/Browser/fixtures/ips-destination-reception.php', 'reception', 'listing', query, ...selectedCodes], {encoding: 'utf8'});
+                if (query === ineligibleCode) {
+                    return lookupPending.then(() => request.respond({contentType: 'application/json; charset=utf-8', body: fragment}));
+                }
                 return request.respond({contentType: 'application/json; charset=utf-8', body: fragment});
             }
             return request.respond({contentType: 'text/html; charset=utf-8', body: html});
         }
         if (/^\/js\/ips-(listing|receipt-confirmation)\.js$/.test(pathname)) {
             return request.respond({contentType: 'text/javascript; charset=utf-8', body: readFileSync('public' + pathname)});
+        }
+        if (['/css/search-loading.css', '/css/ips-office-workbench.css'].includes(pathname)) {
+            return request.respond({contentType: 'text/css; charset=utf-8', body: readFileSync('public' + pathname)});
         }
         if (pathname === route + '/seleccionados') {
             const code = Object.keys(actions).find(code => request.postData()?.includes(code));
@@ -56,6 +67,9 @@ try {
             };
             if (code === sameOfficeCode) {
                 Object.assign(data.package, {event_cd: 13, same_office_receipt: true, workbench_office_name: 'LA PAZ LC/AO', workbench_office_cd: 1});
+            }
+            if (code === customsCode) {
+                return selectionPending.then(() => request.respond({contentType: 'application/json', body: JSON.stringify(data)}));
             }
             return request.respond({contentType: 'application/json', body: JSON.stringify(data)});
         }
@@ -106,8 +120,16 @@ try {
 
     assert.equal(await page.$('.ips-tray, .ips-office-tray-link'), null);
     await scan(ineligibleCode);
+    await page.waitForSelector('#ips-search-loading[open]', {visible: true});
+    assert.equal(await page.$eval('#ips-search-loading-title', title => title.textContent), 'Buscando paquete…');
+    assert.equal(await page.$eval('.search-loading-spinner', spinner => getComputedStyle(spinner).animationName), 'searchSpin');
+    releaseLookup();
     await page.waitForFunction(() => document.querySelector('.ips-action-cell')?.textContent.includes('No recepcionable'));
+    await page.waitForSelector('#ips-search-loading[open]', {hidden: true});
     assert.deepEqual(selectionPosts, []);
+    await scan(unavailableCode);
+    await page.waitForFunction(() => document.querySelector('#ips-listing-status').textContent.includes('No se pudo consultar IPS'));
+    assert.equal(await page.$('#ips-search-loading[open]'), null);
     await scan('EX0000000');
     await page.waitForFunction(() => document.querySelector('.ips-code')?.textContent === 'EX000000001NL');
     assert.equal(await page.$eval('#ips-confirm', dialog => dialog.open), false);
@@ -122,7 +144,10 @@ try {
     await page.waitForSelector('.ips-selection-add');
     assert.equal(await page.$eval('#ips-confirm', dialog => dialog.open), false);
     await page.keyboard.press('Enter');
+    await page.waitForSelector('#ips-search-loading[open]', {visible: true});
+    releaseSelection();
     await checkModal(customsCode, 'Registrar resultado de Aduana');
+    assert.equal(await page.$('#ips-search-loading[open]'), null);
     assert.deepEqual(selectionPosts, [customsCode]);
     assert.equal(await page.$eval('#ips-next-receipt-form', node => node.hidden), true);
     assert.equal(await page.$eval('#ips-confirm-customs-office', node => node.textContent), 'LA PAZ EMS');

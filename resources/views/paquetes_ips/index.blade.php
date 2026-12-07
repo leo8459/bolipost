@@ -279,6 +279,12 @@
     @endif
 </div>
 @unless($readOnly)
+@if(!empty($smartReception))
+<dialog id="ips-search-loading" class="search-loading-card" aria-labelledby="ips-search-loading-title">
+    <div class="search-loading-spinner" aria-hidden="true"></div>
+    <h3 id="ips-search-loading-title">Buscando paquete…</h3>
+</dialog>
+@endif
 <dialog id="ips-already-received" aria-labelledby="ips-already-received-title" aria-describedby="ips-already-received-message">
     <form method="dialog">
         <div class="ips-received-alert-heading">
@@ -503,6 +509,9 @@
 .ips-tray-item small[hidden]{display:none!important}
 @media(max-width:1100px){.ips-layout{grid-template-columns:minmax(0,1fr)}.ips-tray{position:static}.ips-tray-items{max-height:300px}}@media(max-width:600px){.ips-heading{display:block}.ips-identity{margin-top:12px}.ips-search{flex-wrap:wrap}.ips-journey{gap:12px}.ips-operation-groups a,.ips-operation-tabs a,.ips-warehouse-nav a{font-size:.75rem;padding:7px 9px}}
 </style>
+@if(!empty($smartReception) && !$readOnly)
+    <link rel="stylesheet" href="{{ asset('css/search-loading.css') }}?v={{ filemtime(public_path('css/search-loading.css')) }}">
+@endif
 @if($officeWorkbench)
     <link rel="stylesheet" href="{{ asset('css/ips-office-workbench.css') }}?v={{ filemtime(public_path('css/ips-office-workbench.css')) }}">
 @endif

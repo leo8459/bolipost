@@ -14,6 +14,11 @@
     --ips-office-soft: #ebf6f2;
 }
 
+#ips-search-loading::backdrop {
+    background: rgba(8, 24, 48, .42);
+    backdrop-filter: blur(3px);
+}
+
 .ips-office-workbench .ips-workbench-heading {
     gap: 16px;
     margin-bottom: 12px;

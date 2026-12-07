@@ -9,15 +9,28 @@
     const officeTray = document.getElementById('ips-office-tray');
     const fixedWorkflow = workspace?.dataset.workflowAction || '';
     const directReception = workspace?.dataset.smartReception === '1' && workspace.dataset.scanEnabled === '1';
+    const searchLoading = document.getElementById('ips-search-loading');
+    searchLoading?.addEventListener('cancel', event => event.preventDefault());
     let suggestionTimer;
     const setScanPlaceholder = () => {
         if (fixedWorkflow) listing.querySelector('#ips-code')?.setAttribute('placeholder', 'Escanea un c\u00f3digo para buscar');
     };
     setScanPlaceholder();
 
+    async function withSearchLoading(show, work) {
+        const opened = show && searchLoading && !document.querySelector('dialog[open]');
+        if (opened) searchLoading.showModal();
+        try {
+            return await work();
+        } finally {
+            if (opened && searchLoading.open) searchLoading.close();
+        }
+    }
+
     function showAlreadyReceived(code) {
         const dialog = document.getElementById('ips-already-received');
         if (!dialog) return;
+        if (searchLoading?.open) searchLoading.close();
         document.getElementById('ips-already-received-code').textContent = code;
         if (!dialog.open) dialog.showModal();
     }
@@ -205,7 +218,7 @@
         }
     }
 
-    function reviewExactReception(code) {
+    async function reviewExactReception(code) {
         const cell = packageActionCell(code);
         const review = cell?.querySelector('.ips-review-reception, .ips-already-received');
         if (review) {
@@ -214,7 +227,7 @@
         }
         const exactMatch = cell?.querySelector('.ips-selection-add');
         if (!exactMatch) return false;
-        addSelectionForm(exactMatch, true);
+        await addSelectionForm(exactMatch, true);
         return true;
     }
 
@@ -227,19 +240,23 @@
                 status.textContent = 'Actualiza la búsqueda antes de agregar paquetes; la lista visible puede estar desactualizada.';
                 return;
             }
-            addSelectionForm(addForm);
+            if (!searchLoading?.open) await withSearchLoading(directReception, () => addSelectionForm(addForm));
             return;
         }
         const form = event.target.closest('.ips-search');
         if (!form) return;
         event.preventDefault();
+        if (searchLoading?.open) return;
         window.clearTimeout(suggestionTimer);
         const url = searchUrl(form);
         const code = directReception ? url.searchParams.get('q')?.trim().toUpperCase() : '';
-        if (code && url.href === renderedUrl && !listing.classList.contains('is-stale') && !listing.hasAttribute('aria-busy')
-            && reviewExactReception(code)) return;
-        if (!await load(url)) return;
-        if (code && reviewExactReception(code)) return;
+        const focusSearch = await withSearchLoading(Boolean(code), async () => {
+            if (code && url.href === renderedUrl && !listing.classList.contains('is-stale') && !listing.hasAttribute('aria-busy')
+                && await reviewExactReception(code)) return false;
+            if (!await load(url)) return false;
+            return !code || !await reviewExactReception(code);
+        });
+        if (!focusSearch) return;
         const nextInput = listing.querySelector('#ips-code');
         nextInput?.focus({preventScroll: true});
         if (nextInput) nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
