@@ -18,6 +18,8 @@ use App\Http\Controllers\CodigoEmpresaController;
 use App\Http\Controllers\ConceptoFacturacionController;
 use App\Http\Controllers\ConciliacionEmpresaController;
 use App\Http\Controllers\ContractExpirationEmailController;
+use App\Http\Controllers\CarteroPendingEmailController;
+use App\Http\Controllers\PendingBitacoraEmailController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DeliveryImageController;
 use App\Http\Controllers\DeliveryExpressControlController;
@@ -459,6 +461,26 @@ Route::middleware(['auth', 'internal.only', 'route.permission'])->group(function
                 Route::post('/enviar', 'sendDailyDeliveries')->name('send');
                 Route::post('/destinatarios', 'addDailyDeliveriesRecipient')->name('recipients.store');
                 Route::delete('/destinatarios', 'removeDailyDeliveriesRecipient')->name('recipients.destroy');
+            });
+        Route::prefix('/administrador/correo-electronico/bitacoras-pendientes')
+            ->name('pending-bitacora-email.')
+            ->controller(PendingBitacoraEmailController::class)
+            ->group(function () {
+                Route::get('/', 'index')->name('index');
+                Route::get('/informe-nacional/imagen', 'nationalPreview')->name('national.preview');
+                Route::post('/enviar', 'sendNational')->name('send');
+                Route::post('/destinatarios', 'storeRecipient')->name('recipients.store');
+                Route::delete('/destinatarios', 'destroyRecipient')->name('recipients.destroy');
+            });
+        Route::prefix('/administrador/correo-electronico/cartero-pendientes')
+            ->name('pending-cartero-email.')
+            ->controller(CarteroPendingEmailController::class)
+            ->group(function () {
+                Route::get('/', 'index')->name('index');
+                Route::get('/informe-nacional/imagen', 'preview')->name('national.preview');
+                Route::post('/enviar', 'send')->name('send');
+                Route::post('/destinatarios', 'storeRecipient')->name('recipients.store');
+                Route::delete('/destinatarios', 'destroyRecipient')->name('recipients.destroy');
             });
     });
 

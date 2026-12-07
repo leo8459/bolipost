@@ -5,11 +5,11 @@ namespace App\Http\Controllers;
 use App\Exports\DashboardReportExport;
 use App\Exports\DashboardEntregasWorkbookExport;
 use App\Exports\DashboardRankingDepartamentosExport;
-use App\Models\Cartero;
 use App\Models\Estado;
 use App\Models\Recojo;
 use App\Models\SolicitudCliente;
 use App\Models\User;
+use App\Services\CarteroPendingReport;
 use App\Support\BitacoraCn33Service;
 use App\Support\BoliviaBusinessCalendar;
 use App\Support\CarteroEvent;
@@ -31,7 +31,8 @@ class DashboardController extends Controller
 {
     public function __construct(
         private readonly BitacoraCn33Service $cn33Service,
-        private readonly BoliviaBusinessCalendar $businessCalendar
+        private readonly BoliviaBusinessCalendar $businessCalendar,
+        private readonly CarteroPendingReport $carteroPendingReport,
     ) {
     }
 
@@ -60,17 +61,7 @@ class DashboardController extends Controller
         'TRINIDAD',
         'TARIJA',
     ];
-    private const DESTINOS_BASE = [
-        'LA PAZ',
-        'COCHABAMBA',
-        'SANTA CRUZ',
-        'ORURO',
-        'POTOSI',
-        'TARIJA',
-        'SUCRE',
-        'TRINIDAD',
-        'COBIJA',
-    ];
+    private const DESTINOS_BASE = CarteroPendingReport::DEPARTMENTS;
     private const DESTINOS_CAPITALES = [
         'LA PAZ',
         'COCHABAMBA',
@@ -340,7 +331,7 @@ class DashboardController extends Controller
             (string) $request->query('department', '')
         ) ?? ''));
         $department = $type === 'pending'
-            ? $this->normalizePendingAlertDepartment($requestedDepartment)
+            ? CarteroPendingReport::normalizeDepartment($requestedDepartment)
             : $requestedDepartment;
         $allowedDepartments = array_merge(
             self::DESTINOS_BASE,
@@ -351,10 +342,10 @@ class DashboardController extends Controller
         $authUser = $request->user();
         $hasGlobalDepartmentAccess = (bool) ($authUser?->hasGlobalDepartmentAccess() ?? false);
         $userCity = strtoupper(trim((string) ($authUser?->ciudad ?? '')));
-        $departmentScope = $this->normalizePendingAlertDepartment($department);
+        $departmentScope = CarteroPendingReport::normalizeDepartment($department);
         abort_unless(
             $hasGlobalDepartmentAccess
-                || ($userCity !== '' && $departmentScope === $this->normalizePendingAlertDepartment($userCity)),
+                || ($userCity !== '' && $departmentScope === CarteroPendingReport::normalizeDepartment($userCity)),
             403
         );
 
@@ -1243,7 +1234,7 @@ class DashboardController extends Controller
                     $pendingCount += $total;
 
                     if ($hasGlobalDepartmentAccess) {
-                        $department = $this->normalizePendingAlertDepartment(
+                        $department = CarteroPendingReport::normalizeDepartment(
                             (string) ($row->departamento ?? '')
                         );
                         $pendingByDepartment[$department] = ($pendingByDepartment[$department] ?? 0) + $total;
@@ -1533,19 +1524,6 @@ class DashboardController extends Controller
         ];
     }
 
-    private function normalizePendingAlertDepartment(string $department): string
-    {
-        $department = strtoupper(trim($department));
-
-        return match ($department) {
-            'CHUQUISACA' => 'SUCRE',
-            'BENI', 'RURRENABAQUE' => 'TRINIDAD',
-            'PANDO' => 'COBIJA',
-            '' => 'SIN DEPARTAMENTO',
-            default => $department,
-        };
-    }
-
     private function buildCarteroPendingAlert($authUser, array $userRoles, ?array $moduleKeys = null): array
     {
         $isCartero = collect($userRoles)->contains(fn ($role) => str_contains((string) $role, 'cartero'));
@@ -1564,13 +1542,9 @@ class DashboardController extends Controller
             ];
         }
 
-        $query = Cartero::query()
-            ->where('id_user', $authUser->id)
-            ->where('id_estados', $estadoCarteroId);
-
-        $this->constrainActiveCarteroAssignments($query, $estadoCarteroId, $moduleKeys);
-
-        $count = (int) $query->count();
+        $count = (int) $this->carteroPendingReport->assignments($estadoCarteroId, $moduleKeys)
+            ->where('cartero.id_user', $authUser->id)
+            ->count();
 
         return [
             'count' => $count,
@@ -1607,45 +1581,20 @@ class DashboardController extends Controller
             ];
         }
 
-        $query = Cartero::query()
-            ->join('users', 'users.id', '=', 'cartero.id_user')
-            ->where('cartero.id_estados', $estadoCarteroId)
-            ->whereNotNull('cartero.id_user')
-            ->selectRaw('users.id, users.name, users.ciudad, count(*) as pendientes')
-            ->groupBy('users.id', 'users.name', 'users.ciudad')
-            ->havingRaw('count(*) > 0')
-            ->orderByDesc('pendientes')
-            ->orderBy('users.name');
-
-        $this->constrainActiveCarteroAssignments($query, $estadoCarteroId, $moduleKeys);
-
-        if (!$hasGlobalDepartmentAccess) {
-            if ($userCity === '') {
-                return [
-                    'enabled' => false,
-                    'scope' => '',
-                    'rows' => collect(),
-                    'departments' => collect(),
-                ];
-            }
-
-            $query->whereRaw('trim(upper(users.ciudad)) = ?', [$userCity]);
+        if (! $hasGlobalDepartmentAccess && $userCity === '') {
+            return [
+                'enabled' => false,
+                'scope' => '',
+                'rows' => collect(),
+                'departments' => collect(),
+            ];
         }
 
-        $rows = $query->get()->map(function ($row) {
-            $row->pendientes = (int) ($row->pendientes ?? 0);
-            $row->name = (string) ($row->name ?? 'Sin nombre');
-            $row->ciudad = strtoupper(trim((string) ($row->ciudad ?? '')));
-
-            return $row;
-        })->values();
-
-        return [
-            'enabled' => $rows->isNotEmpty(),
-            'scope' => $hasGlobalDepartmentAccess ? 'nacional' : 'regional',
-            'rows' => $rows,
-            'departments' => $this->completeDepartmentPendingSummary($rows, $hasGlobalDepartmentAccess),
-        ];
+        return $this->carteroPendingReport->summary(
+            $estadoCarteroId,
+            $hasGlobalDepartmentAccess ? null : $userCity,
+            $moduleKeys
+        );
     }
 
     private function buildCarteroPendingDetails(array $userIds, int $estadoCarteroId, ?array $moduleKeys = null)
@@ -1714,72 +1663,6 @@ class DashboardController extends Controller
         }
 
         return $details->sortBy('assigned_at')->groupBy('id_user');
-    }
-
-    /**
-     * Excluye asignaciones huerfanas o cuyo paquete ya dejo el estado CARTERO.
-     * La tabla cartero puede conservar historial, pero no debe inflar pendientes.
-     */
-    private function constrainActiveCarteroAssignments($query, int $estadoCarteroId, ?array $moduleKeys = null): void
-    {
-        $packageTypes = [
-            'ems' => ['assignment' => 'id_paquetes_ems', 'table' => 'paquetes_ems', 'state' => 'estado_id'],
-            'certi' => ['assignment' => 'id_paquetes_certi', 'table' => 'paquetes_certi', 'state' => 'fk_estado'],
-            'ordi' => ['assignment' => 'id_paquetes_ordi', 'table' => 'paquetes_ordi', 'state' => 'fk_estado'],
-            'contrato' => ['assignment' => 'id_paquetes_contrato', 'table' => 'paquetes_contrato', 'state' => 'estados_id'],
-            'solicitud' => ['assignment' => 'id_solicitud_cliente', 'table' => 'solicitud_clientes', 'state' => 'estado_id'],
-        ];
-
-        if ($moduleKeys !== null) {
-            $packageTypes = array_intersect_key($packageTypes, array_flip($moduleKeys));
-        }
-
-        $query->where(function ($assignments) use ($packageTypes, $estadoCarteroId) {
-            foreach ($packageTypes as $type) {
-                $assignments->orWhere(function ($assignment) use ($type, $estadoCarteroId) {
-                    $assignment
-                        ->whereNotNull('cartero.'.$type['assignment'])
-                        ->whereExists(function ($package) use ($type, $estadoCarteroId) {
-                            $package
-                                ->selectRaw('1')
-                                ->from($type['table'])
-                                ->whereColumn($type['table'].'.id', 'cartero.'.$type['assignment'])
-                                ->where($type['table'].'.'.$type['state'], $estadoCarteroId);
-                        });
-                });
-            }
-        });
-    }
-
-    private function completeDepartmentPendingSummary($rows, bool $national = true)
-    {
-        $grouped = collect($rows)
-            ->groupBy(fn ($row) => $national
-                ? $this->normalizePendingAlertDepartment($row->ciudad)
-                : ($row->ciudad ?: 'SIN DEPARTAMENTO'))
-            ->map(function ($departmentRows, $department) {
-                return (object) [
-                    'department' => (string) $department,
-                    'total_carteros' => $departmentRows->count(),
-                    'total_pendientes' => (int) $departmentRows->sum(fn ($row) => (int) ($row->pendientes ?? 0)),
-                    'rows' => $departmentRows->sortByDesc(fn ($row) => (int) ($row->pendientes ?? 0))->values(),
-                ];
-            });
-
-        if (! $national) {
-            return $grouped->sortByDesc('total_pendientes')->values();
-        }
-
-        return collect(self::DESTINOS_BASE)
-            ->map(function ($department) use ($grouped) {
-                return $grouped->get($department, (object) [
-                    'department' => $department,
-                    'total_carteros' => 0,
-                    'total_pendientes' => 0,
-                    'rows' => collect(),
-                ]);
-            })
-            ->values();
     }
 
     private function hasExceededBusinessHours($startAt, int $hours): bool
