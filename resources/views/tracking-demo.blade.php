@@ -639,6 +639,28 @@
             && $origenIso2 !== 'BO'
             && $destinoIso2DesdePayload === null
             && $destinoNombreDesdePayload === '';
+        $destinoIso2Explicito = $destinoIso2DesdePayload
+            ?? $iso2DesdeNombrePais($destinoNombreDesdePayload);
+        $destinoEsBolivia = $destinoIso2Explicito === 'BO'
+            || $destinoIso2DesdeCiudad === 'BO'
+            || ($destinoIso2 === 'BO' && !$destinoIso2Raw->contains(fn ($iso) => strtoupper((string) $iso) !== 'BO'))
+            || ($esDestinoNacional && $destinoIso2Explicito === null)
+            || $esIngresoInternacionalSinDestinoExplicito;
+        $tieneEventosEntradaInternacional = $eventos->contains(function ($evento) {
+            $codigoEvento = is_numeric($evento->codigo_evento ?? null) ? (int) $evento->codigo_evento : null;
+            $nombreEvento = mb_strtolower((string) ($evento->nombre_evento ?? ''));
+            $codigoTag = strtoupper(trim((string) ($evento->event_tag ?? $evento->eventTag ?? $evento->event_code ?? $evento->eventCode ?? '')));
+
+            return in_array($codigoEvento, [31, 34, 38, 76], true)
+                || $codigoTag === 'EME'
+                || str_contains($nombreEvento, '(inb)')
+                || str_contains($nombreEvento, '(entrada)');
+        });
+        $esIngresoInternacionalBolivia = !is_array($rutaInternacionalSaliente)
+            && ($forzarInternacional
+                || (!$esCodigoBoliviano
+                    && (($origenIso2 !== null && $origenIso2 !== 'BO' && $destinoEsBolivia)
+                        || $tieneEventosEntradaInternacional)));
         $destinoCiudadEspecifica = $ciudadDestinoLocal !== ''
             && !in_array(mb_strtolower(trim($ciudadDestinoLocal)), ['bo', 'bolivia', 'plurinational state of bolivia'], true);
         if ($destinoCiudadEspecifica) {
@@ -695,6 +717,153 @@
         $historial = $eventos->groupBy(fn($item) => \Illuminate\Support\Carbon::parse($item->created_at)->format('Y-m-d'));
         $historialLocal = $eventosLocalesBolivia->groupBy(fn($item) => \Illuminate\Support\Carbon::parse($item->created_at)->format('Y-m-d'));
         $historialInternacional = $eventosInternacionales->groupBy(fn($item) => \Illuminate\Support\Carbon::parse($item->created_at)->format('Y-m-d'));
+
+        if ($esIngresoInternacionalBolivia) {
+            $ultimoEventoInternacional = $eventos->first();
+            $codigoUltimoEventoInternacional = is_numeric($ultimoEventoInternacional->codigo_evento ?? null)
+                ? (int) $ultimoEventoInternacional->codigo_evento
+                : null;
+            $textoUltimoEventoInternacional = mb_strtolower((string) ($ultimoEventoInternacional->nombre_evento ?? ''));
+            $oficinaUltimoEventoInternacional = trim((string) ($ultimoEventoInternacional->office ?? ''));
+            $ubicacionUltimoEventoIso2 = $oficinaUltimoEventoInternacional !== ''
+                ? $iso2DesdeOficina($oficinaUltimoEventoInternacional)
+                : null;
+            // `ciudad_destino` identifica el destino del paquete, no dónde ocurrió
+            // el último evento. Para esta decisión usamos su oficina real.
+            $ultimoEventoOcurrioEnBolivia = str_starts_with(
+                mb_strtolower((string) ($ultimoEventoInternacional->tabla_origen ?? '')),
+                'eventos_'
+            ) || $detectarDepartamentoBolivia($oficinaUltimoEventoInternacional) !== null
+                || $ubicacionUltimoEventoIso2 === 'BO'
+                || ($oficinaUltimoEventoInternacional === ''
+                    && $detectarDepartamentoBolivia($ultimoEventoInternacional->ciudad_evento ?? '') !== null);
+            $tieneEventoAduanaEntrante = $tramoAduanaVentanilla
+                || $eventos->contains(function ($evento) {
+                    $codigo = is_numeric($evento->codigo_evento ?? null) ? (int) $evento->codigo_evento : null;
+                    $texto = mb_strtolower((string) ($evento->nombre_evento ?? ''));
+
+                    return in_array($codigo, [31, 34, 38, 76], true)
+                        || (str_contains($texto, 'customs') && (str_contains($texto, 'inb') || str_contains($texto, 'entrada')))
+                        || (str_contains($texto, 'aduana') && (str_contains($texto, 'entrada') || str_contains($texto, 'ingreso')));
+                });
+            $tieneLlegadaABolivia = $eventos->contains(function ($evento) use ($detectarDepartamentoBolivia, $iso2DesdeOficina) {
+                $tabla = mb_strtolower((string) ($evento->tabla_origen ?? ''));
+                $oficina = trim((string) ($evento->office ?? ''));
+                $ciudadEvento = trim((string) ($evento->ciudad_evento ?? ''));
+
+                return str_starts_with($tabla, 'eventos_')
+                    || $detectarDepartamentoBolivia($oficina) !== null
+                    || ($oficina !== '' && $iso2DesdeOficina($oficina) === 'BO')
+                    || ($oficina === '' && $detectarDepartamentoBolivia($ciudadEvento) !== null);
+            }) || $tieneEventoAduanaEntrante;
+            $pasoOriginalActual = $pasosOriginales[$pasoActualOriginal] ?? '';
+            $tienePasoCartero = in_array('Cartero', $pasosOriginales, true);
+
+            $pasos = ['Origen internacional', 'Tránsito internacional', 'Llegada a Bolivia'];
+            if ($envioCancelado) {
+                $pasos[] = 'Cancelado';
+                $pasoActualInternacional = 'Cancelado';
+            } else {
+                if ($tieneEventoAduanaEntrante) {
+                    $pasos[] = 'Aduana';
+                    $pasos[] = 'Retorno a Correos';
+                }
+                $pasos[] = 'Tránsito nacional';
+
+                if ($envioEnDevolucion) {
+                    if ($tienePasoCartero) {
+                        $pasos[] = 'Cartero';
+                    }
+                    $pasos[] = 'Devolución';
+                    $pasos[] = 'Retorno recibido';
+                    $pasos[] = 'Devuelto al remitente';
+                    $pasoActualInternacional = $devolucionCompletada
+                        ? 'Devuelto al remitente'
+                        : 'Devolución';
+                } else {
+                    $pasos[] = 'Ventanilla';
+                    if ($tienePasoCartero) {
+                        $pasos[] = 'Cartero';
+                    }
+                    $pasos[] = 'Entregado';
+
+                    if ($entregaConfirmada) {
+                        $pasoActualInternacional = 'Entregado';
+                    } elseif ($codigoUltimoEventoInternacional === 38) {
+                        $pasoActualInternacional = 'Retorno a Correos';
+                    } elseif ($tieneEventoAduanaEntrante
+                        && !$aduanaDevueltaAlFlujoPostal
+                        && ($envioEnAduana || in_array($codigoUltimoEventoInternacional, [31, 34, 76], true))) {
+                        $pasoActualInternacional = 'Aduana';
+                    } elseif ($disponibleParaRecojo || in_array($pasoOriginalActual, ['Ventanilla', 'Ventanilla = Aduana'], true)) {
+                        $pasoActualInternacional = 'Ventanilla';
+                    } elseif ($pasoOriginalActual === 'Cartero' && $tienePasoCartero) {
+                        $pasoActualInternacional = 'Cartero';
+                    } elseif ($ultimoEventoOcurrioEnBolivia || $tieneLlegadaABolivia) {
+                        $pasoActualInternacional = in_array($pasoOriginalActual, ['Despacho', 'Expedicion'], true)
+                            ? 'Tránsito nacional'
+                            : 'Llegada a Bolivia';
+                    } elseif (in_array($pasoOriginalActual, ['Despacho', 'Expedicion'], true)
+                        || str_contains($textoUltimoEventoInternacional, 'transit')
+                        || str_contains($textoUltimoEventoInternacional, 'transito')
+                        || str_contains($textoUltimoEventoInternacional, 'dispatch')) {
+                        $pasoActualInternacional = 'Tránsito internacional';
+                    } else {
+                        $pasoActualInternacional = 'Origen internacional';
+                    }
+                }
+            }
+
+            $pasoActual = array_search($pasoActualInternacional, $pasos, true);
+            $pasoActual = $pasoActual === false ? 0 : $pasoActual;
+            $pasoActualOriginal = $pasoActual;
+            $idxEntregado = count($pasos) - 1;
+            $agregarVentanillaPendiente = false;
+            $imagenesPasos = [
+                'Origen internacional' => [
+                    'active' => 'Paquete postal de origen internacional-3',
+                    'pending' => 'Paquete postal global en escala de grises-4',
+                ],
+                'Tránsito internacional' => [
+                    'active' => 'Avión postal en tránsito internacional-1',
+                    'pending' => 'Paquete global en escala de grises-5',
+                ],
+                'Llegada a Bolivia' => [
+                    'active' => 'Paquete recibido en Correos de Bolivia-2',
+                    'pending' => 'Paquete postal global en tonos grises-6',
+                ],
+                'Aduana' => [
+                    'active' => 'aduana',
+                    'pending' => 'aduana',
+                ],
+                'Retorno a Correos' => [
+                    'active' => 'Paquete recibido en Correos de Bolivia-2',
+                    'pending' => 'Paquete postal global en tonos grises-6',
+                ],
+                'Tránsito nacional' => 'expedision',
+                'Ventanilla' => 'ventanilla',
+                'Cartero' => 'cartero',
+                'Entregado' => 'entregado',
+                'Devolución' => 'expedision',
+                'Retorno recibido' => 'ventanilla',
+                'Devuelto al remitente' => 'entregado',
+            ];
+            $ayudasPasos = [
+                'Origen internacional' => 'El envío fue registrado por el correo del país de origen.',
+                'Tránsito internacional' => 'El envío viaja por la red postal internacional rumbo a Bolivia.',
+                'Llegada a Bolivia' => 'El envío llegó a la red postal de Correos de Bolivia.',
+                'Aduana' => 'El envío está en el proceso de control aduanero.',
+                'Retorno a Correos' => 'Aduana devolvió el envío al flujo postal.',
+                'Tránsito nacional' => 'El envío continúa su recorrido dentro de Bolivia.',
+                'Ventanilla' => 'Tu envío está disponible para recoger en Ventanilla.',
+                'Cartero' => 'El envío está con el cartero para su entrega.',
+                'Entregado' => 'La entrega fue confirmada.',
+                'Devolución' => 'El envío está regresando al remitente.',
+                'Retorno recibido' => 'La oficina de origen recibió el retorno.',
+                'Devuelto al remitente' => 'La devolución al remitente fue completada.',
+                'Cancelado' => 'El envío fue cancelado.',
+            ];
+        }
 
         $contactosRegional = [
             'La Paz' => [
@@ -946,10 +1115,16 @@
                                 $cancelledCurrent = $envioCancelado && $current;
                                 $deliveredCurrent = $entregaConfirmada && $current;
                                 $returningCurrent = $envioEnDevolucion && $current;
-                                $imagenPaso = $imagenesPasos[$paso] ?? null;
-                                $imagenPendiente = $imagenPaso && !$done && !$current
-                                    ? $imagenPaso . '-blanco'
-                                    : $imagenPaso;
+                                $imagenConfig = $imagenesPasos[$paso] ?? null;
+                                if (is_array($imagenConfig)) {
+                                    $imagenPendiente = $done || $current
+                                        ? ($imagenConfig['active'] ?? null)
+                                        : ($imagenConfig['pending'] ?? null);
+                                } else {
+                                    $imagenPendiente = $imagenConfig && !$done && !$current
+                                        ? $imagenConfig . '-blanco'
+                                        : $imagenConfig;
+                                }
                                 $ayudaPaso = $ayudasPasos[$paso] ?? $paso;
                                 $estadoPaso = $cancelledCurrent
                                     ? 'Cancelado'
@@ -960,7 +1135,7 @@
                                 <span class="step-tooltip" id="progreso-ayuda-{{ $index }}" role="tooltip">{{ $ayudaPaso }}</span>
                                 <button class="step-dot" type="button" aria-describedby="progreso-ayuda-{{ $index }}" aria-expanded="false" aria-label="{{ $paso }}. {{ $ayudaPaso }}. Estado: {{ $estadoPaso }}">
                                     @if ($imagenPendiente)
-                                        <img src="{{ asset('images/eventos/' . $imagenPendiente . '.png') }}" alt="" aria-hidden="true">
+                                        <img src="{{ asset('images/eventos/' . rawurlencode($imagenPendiente) . '.png') }}" alt="" aria-hidden="true">
                                     @else
                                         {!! $cancelledCurrent ? '!' : '&#9675;' !!}
                                     @endif
