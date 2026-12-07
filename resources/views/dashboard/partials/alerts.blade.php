@@ -460,11 +460,18 @@
             </div>
         @endif
     </div>
-    @can('feature.bitacoras.index.create')
-        <a href="{{ route('bitacoras.create') }}" class="btn btn-sm btn-outline-dark mt-2 mt-md-0">
-            Registrar bitacora
-        </a>
-    @endcan
+    <div class="d-flex flex-wrap flex-md-nowrap ml-md-3">
+        @can('admin-only-menu')
+            <a href="{{ route('pending-bitacora-email.index') }}" class="btn btn-sm btn-light text-nowrap mt-2 mt-md-0 mr-2">
+                <i class="fas fa-envelope mr-1" aria-hidden="true"></i> Avisos por correo
+            </a>
+        @endcan
+        @can('feature.bitacoras.index.create')
+            <a href="{{ route('bitacoras.create') }}" class="btn btn-sm btn-outline-dark text-nowrap mt-2 mt-md-0">
+                Registrar bitacora
+            </a>
+        @endcan
+    </div>
 </div>
 
 @foreach($dashboardPendingCn33Departments as $index => $department)
@@ -557,6 +564,11 @@
                 {{ $carteroPendingDepartments->count() }} departamento(s) con paquetes en CARTERO.
             @endif
         </div>
+        @can('admin-only-menu')
+            <a href="{{ route('pending-cartero-email.index') }}" class="btn btn-sm btn-light text-nowrap mt-2 mt-md-0 ml-md-3">
+                <i class="fas fa-envelope mr-1" aria-hidden="true"></i> Informe nacional por correo
+            </a>
+        @endcan
     </div>
     <div class="mt-2 d-flex flex-wrap">
         @foreach($carteroPendingDepartments as $department)

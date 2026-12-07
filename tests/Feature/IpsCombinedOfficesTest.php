@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\PaquetesIpsController;
+use App\Models\PaqueteUpu;
 use App\Models\User;
 use App\Models\UserIpsLink;
 use App\Services\IpsCombinedOfficeWorkbench;
@@ -115,6 +116,64 @@ class IpsCombinedOfficesTest extends TestCase
         $this->assertDatabaseHas('paquetes_upu', ['codigo' => 'UU007266073DE']);
     }
 
+    public function test_same_office_customs_return_enables_receipt_and_updates_only_the_local_address(): void
+    {
+        $code = 'CI000000001DE';
+        $receptacle = '0c1f439a-c4be-4a45-9d19-d3c540ae116a';
+        $observed = array_replace($this->package(19), [
+            'codigo' => $code, 'event_cd' => 1251, 'state_cd' => 1, 'office_cd' => 19,
+            'receptacle_pid' => $receptacle, 'allowed_actions' => ['CUSTOMS_RETURN'],
+        ]);
+        $returned = array_replace($observed, ['event_cd' => 38, 'state_cd' => 0, 'allowed_actions' => ['EMG']]);
+        PaqueteUpu::create([
+            'codigo' => $code, 'destino' => 'LA PAZ', 'zona' => 'Dirección local anterior', 'destinatario' => 'Destinatario local',
+        ]);
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('package')->twice()->with($code, 18)->andReturn(['package' => array_replace($observed, ['allowed_actions' => []])]);
+        $ips->shouldReceive('package')->times(5)->with($code, 19)->andReturn(
+            ['package' => $observed], ['package' => $observed], ['package' => $observed],
+            ['package' => $returned], ['package' => $returned],
+        );
+        $ips->shouldReceive('deliveryCatalog')->andReturn([]);
+        $ips->shouldReceive('user')->once()->with(73)->andReturn($this->snapshot());
+        foreach (['CUSTOMS_RETURN' => 1251, 'EMG' => 38] as $action => $event) {
+            $ips->shouldReceive('event')->once()->ordered()->with($code, Mockery::on(fn ($payload) =>
+                $payload['event'] === $action && $payload['expected_event_cd'] === $event
+                && $payload['office_cd'] === 19 && $payload['physical_receipt_confirmed'] === true
+                && ! array_key_exists('zona', $payload) && ! array_key_exists('upu_receipt', $payload)
+                && ($action !== 'CUSTOMS_RETURN' || $payload['receptacle_pid'] === $receptacle)
+            ))->andReturn(['status' => 'succeeded']);
+        }
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $tracking->shouldReceive('forget')->twice()->with($code);
+
+        $controller = app(PaquetesIpsController::class);
+        $lookup = $this->request(['q' => $code]);
+        $lookup->headers->set('Accept', 'text/html');
+        $listing = $controller->index($lookup, $ips, 'recepcion-oficina')->getData()['packages']->items()[0];
+        $this->assertSame(['CUSTOMS_RETURN'], $listing['allowed_actions']);
+        $this->assertArrayNotHasKey('reception_block_reason', $listing);
+
+        $request = $this->request(['codigo' => $code]);
+        $selection = $controller->addInternationalSelection($request, $ips, 'recepcion-oficina')->getData(true);
+        $this->assertSame(19, $selection['package']['workbench_office_cd']);
+        $this->assertSame('Dirección local anterior', $selection['package']['address']);
+
+        $request->merge(['action' => 'CUSTOMS_RETURN', 'confirmed' => true, 'physical_receipt_confirmed' => true, 'upu_receipt' => ['zona' => 'Dirección corregida']]);
+        $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+        $this->assertSame(['EMG'], $result['reception_next']['package']['allowed_actions']);
+        $this->assertSame('Dirección local anterior', PaqueteUpu::sole()->zona);
+
+        $request->merge(['action' => 'EMG', 'upu_receipt' => [
+            'zona' => 'Dirección corregida', 'destinatario' => 'Destinatario IPS', 'peso' => '0.140',
+        ]]);
+        $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+        $this->assertTrue($result['selection_removed']);
+        $this->assertDatabaseHas('paquetes_upu', [
+            'codigo' => $code, 'zona' => 'Dirección corregida', 'destinatario' => 'Destinatario local',
+        ]);
+    }
+
     public function test_a_self_routed_letter_is_included_in_the_table_via_the_pending_sack_queue(): void
     {
         $request = $this->request();
@@ -138,7 +197,7 @@ class IpsCombinedOfficesTest extends TestCase
         $html = view('paquetes_ips.partials.listing', $view->getData())->render();
         $this->assertStringContainsString('LW545318163DE', $html);
         $this->assertStringNotContainsString('name="receipt_office_cd"', $html);
-        $this->assertStringContainsString('Agregar a recepción', $html);
+        $this->assertStringContainsString('Revisar recepción', $html);
         $this->assertStringContainsString('en el modal', $html);
     }
 

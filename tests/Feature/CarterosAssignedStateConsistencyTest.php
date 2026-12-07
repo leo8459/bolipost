@@ -6,11 +6,22 @@ use App\Http\Controllers\CarterosController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\TodosPaquetesController;
 use App\Models\User;
+use App\Services\CarteroPendingReport;
+use App\Services\PendingBitacoraMailService;
+use App\Services\ReportMailRecipients;
+use App\Support\BitacoraCn33Service;
+use Carbon\Carbon;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Request;
+use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Event;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schedule;
 use Illuminate\Support\Facades\Schema;
 use ReflectionMethod;
+use RuntimeException;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 class CarterosAssignedStateConsistencyTest extends TestCase
@@ -151,6 +162,136 @@ class CarterosAssignedStateConsistencyTest extends TestCase
         } finally {
             $this->travelBack();
         }
+    }
+
+    public function test_national_cartero_email_embeds_the_live_dashboard_counts_in_the_png(): void
+    {
+        config(['acl.route_permission.enabled' => false, 'mail.default' => 'array']);
+        $this->travelTo(now('America/La_Paz')->startOfMinute());
+        (require database_path('migrations/0001_01_01_000001_create_cache_table.php'))->up();
+        (require database_path('migrations/2025_06_11_195557_create_permission_tables.php'))->up();
+        (require database_path('migrations/2026_05_07_090000_create_app_settings_table.php'))->up();
+        DB::table('users')->insert(['id' => 39, 'name' => 'Cartero de Beni', 'ciudad' => 'BENI']);
+        DB::table('paquetes_contrato')->insert([
+            $this->contractRow(1, 'ACTIVO-LA-PAZ', 13),
+            $this->contractRow(2, 'ACTIVO-BENI', 13),
+            $this->contractRow(3, 'ENTREGADO', 27),
+            $this->contractRow(4, 'CAMBIA-ANTES-DE-ENVIAR', 13),
+        ]);
+        DB::table('cartero')->insert([
+            $this->assignmentRow(1, 1, 13),
+            array_replace($this->assignmentRow(2, 2, 13), ['id_user' => 39]),
+            $this->assignmentRow(3, 3, 13),
+            $this->assignmentRow(4, 4, 13),
+        ]);
+
+        $user = new User(['name' => 'Operador']);
+        $user->id = 50;
+        $user->setRelation('roles', collect());
+        $user->setRelation('permissions', collect());
+        $index = route('pending-cartero-email.index');
+        $preview = route('pending-cartero-email.national.preview');
+        $send = route('pending-cartero-email.send');
+        $this->actingAs($user)->get($index)->assertForbidden();
+        $this->get($preview)->assertForbidden();
+        $this->post($send)->assertForbidden();
+        $user->setRelation('roles', collect([new Role(['name' => config('acl.super_admin_role'), 'guard_name' => 'web'])]));
+
+        app(ReportMailRecipients::class)->add(PendingBitacoraMailService::RECIPIENTS_SETTING, ReportMailRecipients::NATIONAL, 'bitacoras@example.com', 'Bitácoras');
+        $email = 'cartero@example.com';
+        $this->post(route('pending-cartero-email.recipients.store'), ['name' => 'Operaciones', 'email' => $email])
+            ->assertRedirect($index)
+            ->assertSessionHas('pending_cartero_status');
+
+        $this->get($index)->assertOk()
+            ->assertSee('9 departamentos supervisados · 2 con paquetes en CARTERO.')
+            ->assertSee('Beni (Trinidad)')
+            ->assertSee('Chuquisaca (Sucre)')
+            ->assertSee($email)
+            ->assertDontSee('bitacoras@example.com');
+
+        $transport = Mail::mailer('array')->getSymfonyTransport();
+        $this->post($send, ['email' => 'bitacoras@example.com'])->assertSessionHas('pending_cartero_warning');
+        $this->assertCount(0, $transport->messages());
+
+        DB::table('paquetes_contrato')->where('id', 4)->update(['estados_id' => 27]);
+        $png = $this->get($preview)->assertOk()->assertHeader('Content-Type', 'image/png')->getContent();
+        $this->assertSame([1536, 1024, IMAGETYPE_PNG], array_slice(getimagesizefromstring($png), 0, 3));
+        $this->post($send, ['email' => $email])->assertRedirect($index)->assertSessionHas('pending_cartero_status');
+        $this->assertCount(1, $transport->messages());
+        $message = $transport->messages()->first()->getOriginalMessage();
+        $this->assertSame($email, $message->getTo()[0]->getAddress());
+        $this->assertStringContainsString('Envíos pendientes en CARTERO | Nivel nacional', $message->getSubject());
+        $this->assertStringContainsString('La Paz — 1 — 1', $message->getTextBody());
+        $this->assertStringContainsString('Beni (Trinidad) — 1 — 1', $message->getTextBody());
+        $this->assertStringContainsString('Chuquisaca (Sucre) — 0 — 0', $message->getTextBody());
+        $this->assertStringContainsString('Total nacional de paquetes pendientes en CARTERO: 2', $message->getTextBody());
+        [$image] = $message->getAttachments();
+        $this->assertSame('inline', $image->getDisposition());
+        $this->assertStringContainsString('src="cid:'.$image->getContentId().'"', $message->getHtmlBody());
+        $this->assertSame($png, $image->getBody());
+    }
+
+    public function test_national_pending_reports_are_scheduled_at_eight_and_retry_only_failed_recipients(): void
+    {
+        config(['mail.default' => 'array']);
+        $this->travelTo(Carbon::parse('2026-12-07 19:59:00', 'America/La_Paz'));
+        (require database_path('migrations/0001_01_01_000001_create_cache_table.php'))->up();
+        (require database_path('migrations/2026_05_07_090000_create_app_settings_table.php'))->up();
+        $this->mock(BitacoraCn33Service::class)->shouldReceive('getPendingRegistrationAlert')->andReturn([
+            'rows' => collect([(object) ['regional' => 'LA PAZ']]),
+            'count' => 1,
+            'grace_hours' => 24,
+            'alert_start_date' => Carbon::parse('2026-07-17'),
+        ]);
+        DB::table('paquetes_contrato')->insert($this->contractRow(1, 'PENDIENTE-CARTERO', 13));
+        DB::table('cartero')->insert($this->assignmentRow(1, 1, 13));
+        $recipients = app(ReportMailRecipients::class);
+        $recipients->add(PendingBitacoraMailService::RECIPIENTS_SETTING, 'LA PAZ', 'regional@example.com', 'Responsable');
+        $recipients->add(PendingBitacoraMailService::RECIPIENTS_SETTING, ReportMailRecipients::NATIONAL, 'shared@example.com', 'Operaciones');
+        $recipients->add(PendingBitacoraMailService::RECIPIENTS_SETTING, ReportMailRecipients::NATIONAL, 'retry@example.com', 'Control');
+        $recipients->add(CarteroPendingReport::RECIPIENTS_SETTING, ReportMailRecipients::NATIONAL, 'shared@example.com', 'Operaciones');
+
+        $command = 'operations:send-national-pending-reports';
+        $event = collect(Schedule::events())->first(fn ($event) => str_contains($event->command ?? '', $command));
+        $this->assertSame('0 20 * * *', $event->expression);
+        $this->assertSame('America/La_Paz', $event->timezone);
+        $this->assertFalse($event->isDue($this->app));
+
+        $transport = Mail::mailer('array')->getSymfonyTransport();
+        $this->artisan($command)->assertSuccessful();
+        $this->assertCount(0, $transport->messages());
+
+        $shouldFail = true;
+        Event::listen(MessageSending::class, function (MessageSending $event) use (&$shouldFail): void {
+            if ($shouldFail && $event->message->getTo()[0]->getAddress() === 'retry@example.com') {
+                throw new RuntimeException('Fallo de correo simulado.');
+            }
+        });
+
+        $this->travel(1)->minute();
+        $this->assertTrue($event->isDue($this->app));
+        $this->artisan($command)->assertFailed();
+        $this->assertCount(2, $transport->messages());
+
+        $shouldFail = false;
+        $this->artisan($command)->assertSuccessful();
+        $this->artisan($command)->assertSuccessful();
+        $messages = $transport->messages()->map(fn ($sent) => $sent->getOriginalMessage());
+        $this->assertSame(['shared@example.com', 'shared@example.com', 'retry@example.com'], $messages
+            ->map(fn ($message) => $message->getTo()[0]->getAddress())->all());
+        $this->assertStringContainsString('Bitácoras de las regionales', $messages[0]->getSubject());
+        $this->assertStringContainsString('Envíos pendientes en CARTERO', $messages[1]->getSubject());
+        $this->assertStringContainsString('Total nacional de CN-33 pendientes: 1', $messages[2]->getTextBody());
+        foreach ($messages as $message) {
+            [$image] = $message->getAttachments();
+            $this->assertSame('image/png', $image->getContentType());
+            $this->assertSame('inline', $image->getDisposition());
+        }
+
+        $this->travel(1)->day();
+        $this->artisan($command)->assertSuccessful();
+        $this->assertCount(6, $transport->messages());
     }
 
     public function test_changing_package_state_from_all_packages_synchronizes_cartero_assignment(): void

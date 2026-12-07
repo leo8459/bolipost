@@ -4,22 +4,33 @@
     const status = document.getElementById('ips-listing-status');
     if (!listing || !status) return;
     let activeRequest;
+    let renderedUrl = location.href;
     const workspace = document.querySelector('.ips-workspace');
     const officeTray = document.getElementById('ips-office-tray');
     const fixedWorkflow = workspace?.dataset.workflowAction || '';
+    const directReception = workspace?.dataset.smartReception === '1' && workspace.dataset.scanEnabled === '1';
+    const searchLoading = document.getElementById('ips-search-loading');
+    searchLoading?.addEventListener('cancel', event => event.preventDefault());
     let suggestionTimer;
     const setScanPlaceholder = () => {
-        if (fixedWorkflow === 'EMG') {
-            listing.querySelector('#ips-code')?.setAttribute('placeholder', 'Escanea un c\u00f3digo para buscar');
-            return;
-        }
         if (fixedWorkflow) listing.querySelector('#ips-code')?.setAttribute('placeholder', 'Escanea un c\u00f3digo para buscar');
     };
     setScanPlaceholder();
 
+    async function withSearchLoading(show, work) {
+        const opened = show && searchLoading && !document.querySelector('dialog[open]');
+        if (opened) searchLoading.showModal();
+        try {
+            return await work();
+        } finally {
+            if (opened && searchLoading.open) searchLoading.close();
+        }
+    }
+
     function showAlreadyReceived(code) {
         const dialog = document.getElementById('ips-already-received');
         if (!dialog) return;
+        if (searchLoading?.open) searchLoading.close();
         document.getElementById('ips-already-received-code').textContent = code;
         if (!dialog.open) dialog.showModal();
     }
@@ -33,7 +44,7 @@
     function packageActionCell(code) {
         const codeCell = [...listing.querySelectorAll('.ips-code')]
             .find(node => node.textContent.trim().toUpperCase() === code.toUpperCase());
-        return codeCell?.closest('tr')?.querySelector('td:last-child');
+        return codeCell?.closest('tr')?.querySelector('.ips-action-cell');
     }
 
     function showDeliveryRegistered(code) {
@@ -81,6 +92,7 @@
             // Server-rendered, escaped Blade markup from this authenticated same-origin route.
             listing.classList.remove('is-stale');
             listing.innerHTML = result.html;
+            renderedUrl = url.href;
             setScanPlaceholder();
             if (restoreSearchFocus) {
                 const nextSearchInput = listing.querySelector('#' + previousSearchInput.id);
@@ -158,6 +170,7 @@
     async function addSelectionForm(addForm, scanned = false) {
         const deliverySearch = deliverySearchToClear();
         const button = addForm.querySelector('button');
+        if (button.disabled) return false;
         button.disabled = true;
         button.textContent = 'Guardando...';
         try {
@@ -171,13 +184,22 @@
             if (result.error_code === 'already_received') showAlreadyReceived(result.code);
             if (!response.ok || !result.code) throw new Error(result.message || 'No se pudo guardar el paquete.');
             const actionCell = packageActionCell(result.code);
-            if (actionCell) actionCell.innerHTML = '<span class="text-success"><i class="fas fa-check"></i> En bandeja</span>';
+            if (actionCell && directReception) {
+                const review = document.createElement('button');
+                review.type = 'button';
+                review.className = 'btn btn-sm btn-outline-primary ips-review-reception';
+                review.dataset.code = result.code;
+                review.textContent = 'Revisar recepción';
+                actionCell.replaceChildren(review);
+            } else if (actionCell) {
+                actionCell.innerHTML = '<span class="text-success"><i class="fas fa-check"></i> En bandeja</span>';
+            }
             const trayCount = document.getElementById('ips-tray-count');
             if (trayCount) trayCount.textContent = result.count + '/50 paquetes';
             window.dispatchEvent(new CustomEvent('ips:selection-added', {detail: {...result, scanned}}));
             if (restorePendingListing(deliverySearch, 'Paquete agregado a la bandeja. Puedes buscar o seleccionar otro.')) return true;
             status.hidden = false;
-            status.textContent = workspace?.dataset.smartReception === '1'
+            status.textContent = directReception
                 ? 'Revisa en el modal el paso habilitado por IPS para este paquete.'
                 : fixedWorkflow === 'EMG'
                 ? 'Revisa los datos UPU y confirma la llegada f\u00edsica en el modal de recepci\u00f3n.'
@@ -196,7 +218,20 @@
         }
     }
 
-    listing.addEventListener('submit', event => {
+    async function reviewExactReception(code) {
+        const cell = packageActionCell(code);
+        const review = cell?.querySelector('.ips-review-reception, .ips-already-received');
+        if (review) {
+            review.click();
+            return true;
+        }
+        const exactMatch = cell?.querySelector('.ips-selection-add');
+        if (!exactMatch) return false;
+        await addSelectionForm(exactMatch, true);
+        return true;
+    }
+
+    listing.addEventListener('submit', async event => {
         const addForm = event.target.closest('.ips-selection-add');
         if (addForm) {
             event.preventDefault();
@@ -205,19 +240,26 @@
                 status.textContent = 'Actualiza la búsqueda antes de agregar paquetes; la lista visible puede estar desactualizada.';
                 return;
             }
-            addSelectionForm(addForm);
+            if (!searchLoading?.open) await withSearchLoading(directReception, () => addSelectionForm(addForm));
             return;
         }
         const form = event.target.closest('.ips-search');
         if (!form) return;
         event.preventDefault();
+        if (searchLoading?.open) return;
         window.clearTimeout(suggestionTimer);
-        load(searchUrl(form)).then(loaded => {
-            if (!loaded) return;
-            const nextInput = listing.querySelector('#ips-code');
-            nextInput?.focus({preventScroll: true});
-            if (nextInput) nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
+        const url = searchUrl(form);
+        const code = directReception ? url.searchParams.get('q')?.trim().toUpperCase() : '';
+        const focusSearch = await withSearchLoading(Boolean(code), async () => {
+            if (code && url.href === renderedUrl && !listing.classList.contains('is-stale') && !listing.hasAttribute('aria-busy')
+                && await reviewExactReception(code)) return false;
+            if (!await load(url)) return false;
+            return !code || !await reviewExactReception(code);
         });
+        if (!focusSearch) return;
+        const nextInput = listing.querySelector('#ips-code');
+        nextInput?.focus({preventScroll: true});
+        if (nextInput) nextInput.setSelectionRange(nextInput.value.length, nextInput.value.length);
     });
     listing.addEventListener('paste', event => {
         const input = event.target.closest('#ips-code[data-search-on-paste]');
@@ -253,6 +295,11 @@
         const receivedButton = event.target.closest('.ips-already-received');
         if (receivedButton) {
             showAlreadyReceived(receivedButton.dataset.code);
+            return;
+        }
+        const reviewButton = event.target.closest('.ips-review-reception');
+        if (reviewButton && !listing.classList.contains('is-stale')) {
+            window.dispatchEvent(new CustomEvent('ips:receipt-requested', {detail: {code: reviewButton.dataset.code}}));
             return;
         }
         const link = event.target.closest('.ips-tabs a, .ips-pagination a, .ips-search a');

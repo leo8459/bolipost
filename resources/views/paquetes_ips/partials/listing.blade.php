@@ -2,10 +2,11 @@
 @php
     $pendingDelivery = ($warehouseView ?? null) === 'por-entregar';
     $officeReception = ($workflowAction ?? '') === 'EMG';
+    $directReception = !empty($smartReception) && !$readOnly;
     $officeListing = $pendingDelivery || $officeReception;
     $hasSearch = $pendingDelivery ? (filled($recipientSearch ?? null) || filled($bandejaSearch ?? null) || filled($search)) : filled($search);
     $searchPurpose = ($deliveryOnly ?? false) ? 'entregar' : (in_array($workflowAction ?? '', ['EMR', 'EMG', 'CUSTOMS_RETURN'], true) ? 'recibir' : '');
-    $addLabel = $officeReception ? 'Agregar a recepción' : (($workflowAction ?? null) ? 'Agregar al paso' : (($deliveryOnly ?? false) ? 'Agregar a entrega' : 'Agregar'));
+    $addLabel = $directReception ? 'Revisar recepción' : ($officeReception ? 'Agregar a recepción' : (($workflowAction ?? null) ? 'Agregar al paso' : (($deliveryOnly ?? false) ? 'Agregar a entrega' : 'Agregar')));
 @endphp
 <section class="ips-panel">
                 <div class="ips-panel-header">
@@ -34,11 +35,13 @@
                         <input id="ips-code" type="search" name="q" maxlength="35" value="{{ $search }}" placeholder="Escanea o escribe un código…" class="form-control" autocomplete="off">
                     @endif
                     @if($preferredReceptaclePid ?? null)<input type="hidden" name="receptacle_pid" value="{{ $preferredReceptaclePid }}">@endif
-                    <button type="submit" class="btn btn-primary ips-search-submit"><i @class(['fas fa-search', 'mr-2' => !$officeListing]) aria-hidden="true"></i><span>{{ $officeListing ? ($officeReception && !$readOnly ? 'Consultar código' : 'Buscar') : ($searchPurpose ? 'Buscar para '.$searchPurpose : 'Buscar') }}</span></button>
+                    <button type="submit" class="btn btn-primary ips-search-submit"><i @class(['fas fa-search', 'mr-2' => !$officeListing]) aria-hidden="true"></i><span>{{ $directReception ? 'Buscar y revisar' : ($officeListing ? ($officeReception && !$readOnly ? 'Consultar código' : 'Buscar') : ($searchPurpose ? 'Buscar para '.$searchPurpose : 'Buscar')) }}</span></button>
                     @if($hasSearch)<a href="{{ $listingClearUrl ?? $listingUrl ?? route('ips.index', \App\Support\IpsOfficeContext::parameters(request(), [])) }}" class="btn btn-light" @if($pendingDelivery) data-clear-after-selection @endif>Limpiar</a>@endif
                     @if($officeListing)
                         <p id="ips-search-help">
-                            @if($officeSearchRequired ?? false)
+                            @if($directReception)
+                                Escanea o escribe el código y pulsa Enter para revisar la recepción.
+                            @elseif($officeSearchRequired ?? false)
                                 {{ $pendingDelivery ? 'Los envíos se consultan cuando buscas por código, destinatario, dirección o bandeja.' : 'Los paquetes se consultan en IPS cuando escribes o escaneas un código; el escaneo no lo agrega.' }}
                             @elseif($readOnly)
                                 {{ $pendingDelivery ? 'Puedes combinar la búsqueda con el filtro de bandeja.' : 'Escribe o escanea un código para consultar su estado; al escribir una parte verás coincidencias.' }}
@@ -54,7 +57,7 @@
                     <div class="ips-office-results">
                         <h3>{{ $hasSearch ? 'Resultados de la búsqueda' : (($officeSearchRequired ?? false) ? 'Listo para buscar' : ($pendingDelivery ? 'Envíos pendientes' : 'Envíos por recibir')) }}</h3>
                         <span>{{ $error ? 'Consulta no disponible' : trans_choice('{1} :count paquete|[0,*] :count paquetes', $packages->total()) }}</span>
-                        @unless($readOnly)<a class="ips-office-tray-link" href="#ips-office-tray"><i class="fas fa-clipboard-list" aria-hidden="true"></i> Ver bandeja</a>@endunless
+                        @if(!$readOnly && !$directReception)<a class="ips-office-tray-link" href="#ips-office-tray"><i class="fas fa-clipboard-list" aria-hidden="true"></i> Ver bandeja</a>@endif
                     </div>
                 @endif
                 @if(!$officeListing && ($workflowHint ?? null))<p class="ips-footnote px-3 pt-0" role="note">{{ $workflowHint }}</p>@endif
@@ -94,6 +97,7 @@
                             @php
                                 $address = $package['address'] ?? null;
                                 $packageEvent = (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0);
+                                $selectionStatus = $selection[$package['codigo']]['status'] ?? null;
                                 $displayStageLabel = ($workflowAction ?? '') === 'EMG'
                                     ? match ($packageEvent) {
                                         13 => 'En saca nacional · en tránsito',
@@ -142,12 +146,14 @@
                                 @endif
                                 <td class="ips-action-cell">
                                     @if($readOnly ?? false)<span class="text-muted">Solo consulta</span>
+                                    @elseif($directReception && (in_array($selectionStatus, ['processing', 'uncertain'], true) || ($selectionStatus === 'ready' && $packageEvent !== 32)))
+                                        <button type="button" class="btn btn-sm btn-outline-primary ips-review-reception" data-code="{{ $package['codigo'] }}">Revisar recepción</button>
                                     @elseif(($workflowAction ?? '') === 'EMG' && $packageEvent === 32)<button type="button" class="btn btn-sm btn-outline-success ips-already-received" data-code="{{ $package['codigo'] }}"><i class="fas fa-check"></i> Ya recibido</button>
-                                    @elseif(isset($selection[$package['codigo']]))<span class="text-success"><i class="fas fa-check" aria-hidden="true"></i> {{ $pendingDelivery && ($selection[$package['codigo']]['status'] ?? '') === 'succeeded' ? 'Entrega registrada' : 'En bandeja' }}</span>
+                                    @elseif(!$directReception && isset($selection[$package['codigo']]))<span class="text-success"><i class="fas fa-check" aria-hidden="true"></i> {{ $pendingDelivery && $selectionStatus === 'succeeded' ? 'Entrega registrada' : 'En bandeja' }}</span>
                                     @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['receipt_office_options']))
                                         <form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl }}">@csrf
                                             <input type="hidden" name="codigo" value="{{ $package['codigo'] }}">
-                                            <button class="btn btn-sm btn-outline-primary">Agregar a recepción</button>
+                                            <button class="btn btn-sm btn-outline-primary">{{ $addLabel }}</button>
                                         </form>
                                         <small class="text-warning">{{ $package['receipt_office_note'] }}</small>
                                     @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['reception_block_reason']))<span class="text-muted">No recepcionable en esta oficina</span><small class="text-warning" role="status">{{ $package['reception_block_reason'] }}</small>

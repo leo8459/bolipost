@@ -8,7 +8,7 @@
 @endunless
 @php($workbenchMode = $deliveryOnly ? 'delivery' : (in_array($workflowAction ?? '', ['EMR', 'EMG', 'CUSTOMS_RETURN'], true) ? 'reception' : ''))
 @php($receiptPreferredOffice = collect($combinedOffices ?? [])->firstWhere('office_fcd', 'BOLPBB'))
-<div class="ips-workspace {{ $officeWorkbench ? 'ips-office-workbench' : '' }}" data-mode="{{ $workbenchMode }}" data-smart-reception="{{ !empty($smartReception) ? '1' : '0' }}" data-receipt-preferred-office="{{ $receiptPreferredOffice['office_cd'] ?? ($link?->ips_office_cd ?? '') }}" data-upu-destination="{{ auth()->user()?->ciudad ?? '' }}" data-combined-offices="{{ empty($combinedOffices) ? '' : implode('_', array_column($combinedOffices, 'office_cd')) }}" data-delivery-only="{{ $deliveryOnly ? '1' : '0' }}" data-courier-only="{{ $courierOnly ? '1' : '0' }}" data-workflow-action="{{ $workflowAction ?? '' }}" data-scan-enabled="{{ $readOnly ? '0' : '1' }}" data-preferred-receptacle="{{ $preferredReceptaclePid ?? '' }}" data-add-label="{{ ($workflowAction ?? null) === 'EMG' ? 'Agregar a recepción' : (($workflowAction ?? null) ? 'Agregar al paso' : ($deliveryOnly ? 'Agregar a entrega' : 'Agregar')) }}" data-selection-add-url="{{ $selectionAddUrl }}" data-operate-url="{{ $operateUrl }}">
+<div class="ips-workspace {{ $officeWorkbench ? 'ips-office-workbench' : '' }}" data-mode="{{ $workbenchMode }}" data-smart-reception="{{ !empty($smartReception) ? '1' : '0' }}" data-receipt-preferred-office="{{ $receiptPreferredOffice['office_cd'] ?? ($link?->ips_office_cd ?? '') }}" data-upu-destination="{{ auth()->user()?->ciudad ?? '' }}" data-combined-offices="{{ empty($combinedOffices) ? '' : implode('_', array_column($combinedOffices, 'office_cd')) }}" data-delivery-only="{{ $deliveryOnly ? '1' : '0' }}" data-courier-only="{{ $courierOnly ? '1' : '0' }}" data-workflow-action="{{ $workflowAction ?? '' }}" data-scan-enabled="{{ $readOnly ? '0' : '1' }}" data-preferred-receptacle="{{ $preferredReceptaclePid ?? '' }}" data-add-label="{{ !empty($smartReception) ? 'Revisar recepción' : (($workflowAction ?? null) === 'EMG' ? 'Agregar a recepción' : (($workflowAction ?? null) ? 'Agregar al paso' : ($deliveryOnly ? 'Agregar a entrega' : 'Agregar'))) }}" data-selection-add-url="{{ $selectionAddUrl }}" data-operate-url="{{ $operateUrl }}">
     @if($workbenchMode)
         @include('paquetes_ips.partials.workbench-heading')
     @elseif(!$warehouseView && ($workflowAction ?? null) !== 'EDN')
@@ -96,13 +96,17 @@
             </div>
         </section>
     @else
-    <div class="ips-layout {{ $readOnly ? 'ips-layout--readonly' : '' }}">
+    <div @class(['ips-layout', 'ips-layout--single-column' => $readOnly || !empty($smartReception)])>
         <main class="ips-main" id="ips-listing">
             @include('paquetes_ips.partials.listing')
         </main>
         @unless($readOnly)
-        <aside class="ips-panel ips-tray" @if($officeWorkbench) id="ips-office-tray" tabindex="-1" @endif aria-labelledby="ips-tray-title">
-            <div class="ips-panel-header"><h2><i class="fas fa-clipboard-list mr-2" aria-hidden="true"></i><span id="ips-tray-title">{{ $officeWorkbench ? ($officeDelivery ? 'Bandeja de entrega' : 'Bandeja de recepción') : ($courierOnly ? 'Mi reparto' : ($deliveryOnly ? 'Procesar entregas' : (($workflowAction ?? null) ? $operationLabel.' · por registrar' : 'Tu bandeja'))) }}</span></h2><span id="ips-tray-count" @if($officeWorkbench) title="Capacidad de la bandeja" @endif>{{ count($selection) }}/50{{ $officeWorkbench ? '' : ' en bandeja' }}</span></div>
+        @if(!empty($smartReception))
+            <div hidden>
+        @else
+            <aside class="ips-panel ips-tray" @if($officeWorkbench) id="ips-office-tray" tabindex="-1" @endif aria-labelledby="ips-tray-title">
+            <div class="ips-panel-header"><h2><i class="fas fa-clipboard-list mr-2" aria-hidden="true"></i><span id="ips-tray-title">{{ $officeWorkbench ? 'Bandeja de entrega' : ($courierOnly ? 'Mi reparto' : ($deliveryOnly ? 'Procesar entregas' : (($workflowAction ?? null) ? $operationLabel.' · por registrar' : 'Tu bandeja'))) }}</span></h2><span id="ips-tray-count" @if($officeWorkbench) title="Capacidad de la bandeja" @endif>{{ count($selection) }}/50{{ $officeWorkbench ? '' : ' en bandeja' }}</span></div>
+        @endif
             <div class="ips-tray-body">
                 @if($officeDelivery)
                     <p id="ips-delivery-instructions" @if(!$selection) hidden @endif>Marca los paquetes que vas a entregar y elige una modalidad para cada uno.</p>
@@ -134,7 +138,7 @@
                         </div>
                     </section>
                 @else
-                    @if($officeWorkbench)
+                    @if($officeWorkbench && empty($smartReception))
                         <label for="ips-action" class="sr-only">Movimiento a registrar</label>
                     @elseif(in_array($operationGroup ?? '', ['recepcion', 'ruta'], true))
                         <h3 class="ips-action-heading">Paquetes del lote</h3>
@@ -176,10 +180,10 @@
                     </div>
                 @endif
                 <div class="ips-tray-items">
-                    @if($officeWorkbench)
+                    @if($officeWorkbench && empty($smartReception))
                         <div class="ips-empty" id="ips-office-tray-empty" @if(count($selection)) hidden @endif>
                             <i class="fas fa-inbox" aria-hidden="true"></i>
-                            <p><strong>La bandeja está vacía</strong><br>{{ $officeDelivery ? 'Busca un envío y agrégalo para preparar la entrega.' : 'Escanea un paquete o agrégalo desde la lista para revisar su recepción.' }}</p>
+                            <p><strong>La bandeja está vacía</strong><br>Busca un envío y agrégalo para preparar la entrega.</p>
                         </div>
                     @endif
                     @forelse($selection as $code=>$entry)
@@ -265,12 +269,22 @@
                 <button id="ips-receipt-summary-open" class="btn btn-outline-primary btn-block" type="button" hidden>{{ $deliveryOnly ? 'Ver resumen de entrega' : 'Ver resumen de recepción' }}</button>
                 <button id="ips-refresh" class="btn btn-outline-primary btn-block" hidden onclick="location.reload()">Actualizar resultados</button>
             </div>
-        </aside>
+        @if(!empty($smartReception))
+            </div>
+        @else
+            </aside>
+        @endif
         @endunless
     </div>
     @endif
 </div>
 @unless($readOnly)
+@if(!empty($smartReception))
+<dialog id="ips-search-loading" class="search-loading-card" aria-labelledby="ips-search-loading-title">
+    <div class="search-loading-spinner" aria-hidden="true"></div>
+    <h3 id="ips-search-loading-title">Buscando paquete…</h3>
+</dialog>
+@endif
 <dialog id="ips-already-received" aria-labelledby="ips-already-received-title" aria-describedby="ips-already-received-message">
     <form method="dialog">
         <div class="ips-received-alert-heading">
@@ -331,7 +345,7 @@
             <div id="ips-confirm-receipt-offices"></div>
             <section class="ips-upu-confirm-section" aria-labelledby="ips-upu-confirm-title">
                 <h4 id="ips-upu-confirm-title">Registro de paquetes UPU</h4>
-                <p class="small text-muted">Revisa y completa estos datos. Bolipost los guarda en UPU al confirmar la recepción en destino.</p>
+                <p class="small text-muted">Puedes corregir la zona o dirección. El cambio se guarda solo en Bolipost al confirmar la recepción en destino.</p>
                 <div id="ips-confirm-upu-fields"></div>
             </section>
             <label id="ips-confirm-physical-label" class="d-block mb-3"><input id="ips-confirm-physical-receipt" type="checkbox" class="mr-2" required> <span id="ips-confirm-physical-text">Confirmo la recepción física del paquete.</span></label>
@@ -490,11 +504,14 @@
 #ips-receipt-summary[data-needs-review="true"] .ips-receipt-summary-eyebrow,#ips-receipt-summary[data-needs-review="true"] .ips-receipt-summary-close{color:#825308}
 @media(max-width:600px){.ips-receipt-summary-heading{padding:28px 24px 24px}.ips-receipt-summary-heading h3{font-size:1.65rem}.ips-receipt-summary-icon{width:72px;height:72px;font-size:2.2rem}.ips-receipt-summary-body{padding:24px 20px}.ips-receipt-summary-counts{gap:7px}.ips-receipt-summary-counts>div{padding:14px 4px}.ips-receipt-summary-counts dd{font-size:2rem}.ips-receipt-summary-counts dt{font-size:.75rem}#ips-receipt-summary-description{font-size:1.2rem}.ips-receipt-summary-help{font-size:1rem}.ips-receipt-summary-actions{flex-direction:column}}
 .ips-batch-fields .ips-help{display:block;margin:6px 0 0}
-.ips-layout--readonly{grid-template-columns:minmax(0,1fr)}
+.ips-layout--single-column{grid-template-columns:minmax(0,1fr)}
 #ips-action[hidden]{display:none!important}
 .ips-tray-item small[hidden]{display:none!important}
 @media(max-width:1100px){.ips-layout{grid-template-columns:minmax(0,1fr)}.ips-tray{position:static}.ips-tray-items{max-height:300px}}@media(max-width:600px){.ips-heading{display:block}.ips-identity{margin-top:12px}.ips-search{flex-wrap:wrap}.ips-journey{gap:12px}.ips-operation-groups a,.ips-operation-tabs a,.ips-warehouse-nav a{font-size:.75rem;padding:7px 9px}}
 </style>
+@if(!empty($smartReception) && !$readOnly)
+    <link rel="stylesheet" href="{{ asset('css/search-loading.css') }}?v={{ filemtime(public_path('css/search-loading.css')) }}">
+@endif
 @if($officeWorkbench)
     <link rel="stylesheet" href="{{ asset('css/ips-office-workbench.css') }}?v={{ filemtime(public_path('css/ips-office-workbench.css')) }}">
 @endif
@@ -670,7 +687,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 : isReadyForWorkflow(row) || (['processing', 'uncertain'].includes(row.dataset.status) && row.dataset.payloadAction === action.value))),
         isBlocked: () => running || confirmationRows.length > 0 || Boolean(document.querySelector('dialog[open]')),
         open: row => openOperationConfirmation([row]),
-        onIdle: () => { if (fixedWorkflow === 'EMG' || smartReception) document.getElementById('ips-code')?.focus(); },
+        onIdle: () => {
+            if (fixedWorkflow !== 'EMG') return;
+            const input = document.getElementById('ips-code');
+            input?.focus();
+            if (smartReception) input?.select();
+        },
     });
     window.addEventListener('ips:receipt-requested', event => {
         if (fixedWorkflow === 'EMG' || smartReception) receiptSearchQueue.request(event.detail?.code);
@@ -953,6 +975,10 @@ document.addEventListener('DOMContentLoaded', () => {
     window.addEventListener('ips:selection-added', event => {
         const data = event.detail || {}, packageData = data.package || {}, tray = document.querySelector('.ips-tray-items');
         if (!tray || !data.code) return;
+        if (data.discarded_code) {
+            rows.find(row => row.dataset.code === data.discarded_code)?.remove();
+            rows = rows.filter(row => row.dataset.code !== data.discarded_code);
+        }
         if (rows.some(row => row.dataset.code === data.code)) {
             if (fixedWorkflow === 'EMG') receiptSearchQueue.request(data.code);
             return;
@@ -1357,6 +1383,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     row.remove();
                     if (trayCount) trayCount.textContent = rows.length + '/50 en bandeja';
                     window.dispatchEvent(new CustomEvent('ips:selection-removed', {detail: {...result, received: chosenAction === 'EMG'}}));
+                } else if (smartReception && row.dataset.status === 'rejected') {
+                    rows = rows.filter(candidate => candidate !== row);
+                    row.remove();
+                    window.dispatchEvent(new CustomEvent('ips:selection-removed', {detail: {code: row.dataset.code}}));
                 }
             } catch(e) {
                 row.dataset.status = 'uncertain'; row.dataset.payloadAction = chosenAction;

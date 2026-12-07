@@ -19,7 +19,8 @@
         rel="stylesheet" media="print" onload="this.media='all'">
     <noscript><link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Sora:wght@600;700;800&display=swap" rel="stylesheet"></noscript>
     <link rel="stylesheet" href="{{ asset('css/landing-shared.css') }}">
-    <link rel="stylesheet" href="{{ asset('css/welcome.css') }}">
+    <link rel="stylesheet" href="{{ asset('css/search-loading.css') }}?v={{ filemtime(public_path('css/search-loading.css')) }}">
+    <link rel="stylesheet" href="{{ asset('css/welcome.css') }}?v={{ filemtime(public_path('css/welcome.css')) }}">
     <link rel="stylesheet" href="{{ asset('css/pdf-generation-modal.css') }}">
 </head>
 

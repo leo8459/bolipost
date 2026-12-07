@@ -2,17 +2,14 @@
 
 namespace Tests\Unit;
 
-use App\Http\Controllers\DashboardController;
-use ReflectionMethod;
+use App\Services\CarteroPendingReport;
 use Tests\TestCase;
 
 class DashboardDepartmentCoverageTest extends TestCase
 {
     public function test_national_pending_summary_always_contains_sucre_trinidad_and_all_nine_departments(): void
     {
-        $method = new ReflectionMethod(DashboardController::class, 'completeDepartmentPendingSummary');
-
-        $departments = $method->invoke(app(DashboardController::class), collect([
+        $departments = app(CarteroPendingReport::class)->departmentsFor(collect([
             (object) ['ciudad' => 'LA PAZ', 'pendientes' => 3],
         ]));
 

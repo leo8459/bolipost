@@ -743,6 +743,20 @@ $config = [
                             'icon' => 'fas fa-truck',
                             'active' => ['administrador/correo-electronico/entregas-diarias'],
                         ],
+                        [
+                            'text' => 'Bitácoras pendientes',
+                            'can' => 'admin-only-menu',
+                            'route' => 'pending-bitacora-email.index',
+                            'icon' => 'fas fa-clipboard-check',
+                            'active' => ['administrador/correo-electronico/bitacoras-pendientes'],
+                        ],
+                        [
+                            'text' => 'Pendientes en CARTERO',
+                            'can' => 'admin-only-menu',
+                            'route' => 'pending-cartero-email.index',
+                            'icon' => 'fas fa-box',
+                            'active' => ['administrador/correo-electronico/cartero-pendientes'],
+                        ],
                     ],
                 ],
                 [

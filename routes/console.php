@@ -1,5 +1,6 @@
 <?php
 
+use App\Console\Commands\SendNationalPendingReports;
 use App\Services\DailyDeliveryMailService;
 use App\Services\DailyDeliveryReport;
 use Illuminate\Foundation\Inspiring;
@@ -10,6 +11,12 @@ use Illuminate\Support\Facades\Schedule;
 Artisan::command('inspire', function () {
     $this->comment(Inspiring::quote());
 })->purpose('Display an inspiring quote');
+
+Schedule::command(SendNationalPendingReports::class)
+    ->dailyAt(SendNationalPendingReports::SEND_AT)
+    ->timezone(SendNationalPendingReports::TIMEZONE)
+    ->withoutOverlapping(60)
+    ->runInBackground();
 
 Schedule::command('bitacora:reconcile-activity-logs')
     ->everyFifteenMinutes()

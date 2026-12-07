@@ -20,7 +20,8 @@ $user->setRelation('ipsLink', new App\Models\UserIpsLink([
 ]));
 auth()->setUser($user);
 $delivery = ($argv[1] ?? null) === 'delivery';
-if ($delivery) {
+$fragment = ($argv[2] ?? null) === 'listing';
+if ($delivery || $fragment) {
     Illuminate\Support\Facades\Schema::create('paquetes_upu', function (Illuminate\Database\Schema\Blueprint $table) {
         foreach (['codigo', 'destinatario', 'telefono', 'zona', 'bandeja'] as $column) {
             $table->string($column)->nullable();
@@ -28,8 +29,7 @@ if ($delivery) {
     });
 }
 $path = $delivery ? '/internacional/almacen/por-entregar' : '/internacional/recepcion-oficina';
-$fragment = $delivery && ($argv[2] ?? null) === 'listing';
-$query = $fragment ? ['office_cd' => 2, 'recipient_address_q' => ($argv[3] ?? '') ?: null] : [];
+$query = $fragment ? ['office_cd' => 2, ($delivery ? 'recipient_address_q' : 'q') => ($argv[3] ?? '') ?: null] : [];
 $request = Illuminate\Http\Request::create('http://bolipost.test'.$path, 'GET', $query);
 $request->setUserResolver(fn () => $user);
 $request->setLaravelSession(app('session')->driver());
@@ -43,15 +43,33 @@ $packages = $delivery ? array_map(fn ($code) => [
     'weight_kg' => 0.14, 'mail_class' => 'U', 'bandeja' => 'A-12',
     'stage' => ['label' => 'Recibido en oficina', 'tone' => 'info'], 'allowed_actions' => ['EMI'],
 ], ['RR000000001DE', 'RR000000002DE']) : [];
+if (! $delivery && $fragment) {
+    foreach ([
+        'EX000000001NL' => [1251, ['CUSTOMS_INFO']], 'EX000000002NL' => [1251, ['CUSTOMS_INFO']],
+        'RX000000003NL' => [35, ['EMG']], 'UU007266073DE' => [13, ['EMG']],
+        'LX000000004NL' => [35, ['EMG']], 'EX000000005NL' => [1251, []], 'RX000000006NL' => [32, []],
+    ] as $code => [$event, $actions]) {
+        $packages[] = [
+            'codigo' => $code, 'event_cd' => $event, 'office_cd' => $event === 32 ? 2 : 1,
+            'next_office_cd' => 2, 'next_office_name' => 'LA PAZ EMS', 'state_cd' => $event === 1251 ? 1 : 0,
+            'destination_country' => 'BO', 'local_id' => '', 'recipient' => 'Persona de prueba', 'phone' => null,
+            'city' => 'La Paz', 'address' => 'Calle de prueba', 'office_name' => 'Oficina IPS',
+            'weight_kg' => 0.21, 'mail_class' => 'U', 'dutiable_ind' => null,
+            'stage' => ['label' => 'Paquete IPS', 'tone' => 'info'], 'allowed_actions' => $actions,
+        ];
+    }
+    $ips->shouldReceive('package')->andReturnUsing(fn ($code) => ['package' => collect($packages)->firstWhere('codigo', $code)]);
+}
 if ($fragment) {
     $request->headers->set('Accept', 'application/json');
     $selectedCodes = array_slice($argv, 4);
     $selection = collect($packages)->whereIn('codigo', $selectedCodes)
         ->mapWithKeys(fn ($package) => [$package['codigo'] => ['status' => 'ready', 'package' => $package]])->all();
-    $request->session()->put('ips_delivery_workbench.'.$user->id.$user->ipsLink->officeSessionSuffix(), $selection);
+    $workflow = $delivery ? 'delivery' : 'international_emg';
+    $request->session()->put('ips_'.$workflow.'_workbench.'.$user->id.$user->ipsLink->officeSessionSuffix(), $selection);
 }
 $ips->shouldReceive('packages')->andReturnUsing(function (array $filters) use ($packages) {
-    $rows = array_values(array_filter($packages, fn ($package) => $filters['q'] === '' || $package['codigo'] === $filters['q']));
+    $rows = array_values(array_filter($packages, fn ($package) => str_contains($package['codigo'], $filters['q'])));
 
     return ['data' => $rows, 'meta' => ['total' => count($rows)]];
 });

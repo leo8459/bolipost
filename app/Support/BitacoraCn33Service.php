@@ -80,7 +80,7 @@ class BitacoraCn33Service
 
     public function getPendingRegistrationAlert(
         int $graceHours = 24,
-        int $previewLimit = 5000,
+        ?int $previewLimit = 5000,
         ?string $regional = null,
         bool $includePackages = true
     ): array {
@@ -119,8 +119,8 @@ class BitacoraCn33Service
             ->havingRaw('coalesce(min(cn33_source.dispatch_created_at), min(cn33_source.created_at)) <= ?', [now()->subHours($graceHours)])
             ->orderByRaw('coalesce(min(cn33_source.dispatch_created_at), min(cn33_source.created_at)) asc');
 
-        $rows = (clone $pendingBaseQuery)
-            ->limit($previewLimit)
+        $rows = $pendingBaseQuery
+            ->when($previewLimit !== null, fn (Builder $query) => $query->limit($previewLimit))
             ->get()
             ->map(function ($row) {
                 $firstCreatedAt = Carbon::parse($row->first_created_at);
