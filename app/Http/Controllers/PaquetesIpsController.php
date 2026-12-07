@@ -382,7 +382,11 @@ class PaquetesIpsController extends Controller
         $currentOffice = (int) ($package['operational_office_cd'] ?? $package['office_cd'] ?? -1);
         $nextOffice = isset($package['next_office_cd']) ? (int) $package['next_office_cd'] : null;
         if ($event === 1251 && $state === 1 && $currentOffice === $officeCd) {
-            return 'El envío aún está registrado en la oficina de origen. Regístralo desde la oficina de destino indicada por IPS.';
+            if ($nextOffice !== null && $nextOffice !== $officeCd) {
+                return 'El envío aún está registrado en la oficina de origen. Regístralo desde la oficina de destino indicada por IPS.';
+            }
+
+            return 'IPS aún no habilita el retorno de Aduana en esta oficina. Verifica que Aduana haya devuelto el envío y que su saca esté recibida y abierta en IPS.';
         }
         if ($event === 1251 && $state === 1 && $nextOffice !== null && $nextOffice !== $officeCd) {
             return 'IPS indica otra oficina como destino. Este envío no corresponde a la oficina seleccionada.';
@@ -457,7 +461,7 @@ class PaquetesIpsController extends Controller
             && in_array('CUSTOMS_INFO', $allowed, true)) {
             return ['CUSTOMS_INFO'];
         }
-        if ($event === 34 && $state === 1 && $currentOffice === $officeCd
+        if (in_array($event, [34, 1251], true) && $state === 1 && $currentOffice === $officeCd
             && in_array('CUSTOMS_RETURN', $allowed, true)) {
             return ['CUSTOMS_RETURN'];
         }
@@ -947,7 +951,7 @@ class PaquetesIpsController extends Controller
             report($e);
             $error = 'No se pudo consultar IPS. Intente actualizar; no se modificó ningún paquete.';
         }
-        if ($pendingDelivery && ! $localPackageSearch && $items->isNotEmpty()) {
+        if (($pendingDelivery || $smartReception) && ! $localPackageSearch && $items->isNotEmpty()) {
             $items = collect($this->withUpuRecipientData($items->all()));
         }
         if ($smartReception) {
@@ -1115,7 +1119,7 @@ class PaquetesIpsController extends Controller
         return $this->index($request, $ips, 'almacen', $warehouseView);
     }
 
-    private function withUpuRecipientData(array $packages): array
+    private function withUpuRecipientData(array $packages, bool $forReception = false): array
     {
         $codes = collect($packages)->pluck('codigo')->filter()->unique()->values();
         if ($codes->isEmpty()) {
@@ -1124,7 +1128,7 @@ class PaquetesIpsController extends Controller
         $localPackages = PaqueteUpu::query()->whereIn('codigo', $codes)
             ->get(['codigo', 'destinatario', 'telefono', 'zona', 'bandeja'])->keyBy('codigo');
 
-        return array_map(function (array $package) use ($localPackages): array {
+        return array_map(function (array $package) use ($localPackages, $forReception): array {
             $local = $localPackages->get($package['codigo']);
             if (! $local) {
                 return $package;
@@ -1138,6 +1142,9 @@ class PaquetesIpsController extends Controller
             }
             if (filled($local->zona)) {
                 $package['address'] = $local->zona;
+            }
+            if ($forReception) {
+                $package['upu_original_address'] = $local->zona;
             }
             if (filled($local->bandeja)) {
                 $package['bandeja'] = $local->bandeja;
@@ -1380,9 +1387,12 @@ class PaquetesIpsController extends Controller
             if ($selectionActions !== null) {
                 $package['allowed_actions'] = array_values(array_intersect($package['allowed_actions'] ?? [], $selectionActions));
             }
+            if ($smartReception) {
+                [$package] = $this->withUpuRecipientData([$package], forReception: true);
+            }
             $selection = $request->session()->get($key, []);
             $code = $package['codigo'];
-            if (isset($selection[$code])) {
+            if (isset($selection[$code]) && ! ($smartReception && $selection[$code]['status'] === 'rejected')) {
                 if ($requiredAction === 'CUSTOMS_RETURN'
                     && strtolower((string) ($selection[$code]['receptacle_pid'] ?? '')) !== $receptaclePid) {
                     abort(409, 'Este paquete ya está en la bandeja asociado a otra saca. Retíralo y vuelve a escanearlo desde la saca correcta.');
@@ -1403,7 +1413,18 @@ class PaquetesIpsController extends Controller
                 }
                 return back()->with('success', 'El paquete ya está en la bandeja.');
             }
-            abort_if(count($selection) >= 50, 422, 'La bandeja admite hasta 50 paquetes.');
+            $discardedCode = null;
+            if ($smartReception && count($selection) >= 50 && ! isset($selection[$code])) {
+                // The reception screen keeps drafts for rescanning, but never discards an unconfirmed write.
+                $oldDraft = collect($selection)->search(fn ($entry) => in_array($entry['status'], ['ready', 'rejected'], true));
+                if ($oldDraft !== false) {
+                    unset($selection[$oldDraft]);
+                    $discardedCode = (string) $oldDraft;
+                }
+            }
+            abort_if(! isset($selection[$code]) && count($selection) >= 50, 422, $smartReception
+                ? 'Reintenta una recepción pendiente antes de consultar otro paquete.'
+                : 'La bandeja admite hasta 50 paquetes.');
             $selection[$code] = ['package' => $package, 'office_cd' => (int) $link->ips_office_cd, 'needs_receipt_office' => $needsReceiptOffice, 'receptacle_pid' => $receptaclePid, 'route_mismatch_receipt' => $routeMismatchReceipt, 'status' => 'ready', 'message' => null, 'payload' => null];
             $request->session()->put($key, $selection);
 
@@ -1412,7 +1433,8 @@ class PaquetesIpsController extends Controller
                     ? route('internacional.workflow.selection.remove', IpsOfficeContext::parameters($request, ['section' => $section, 'codigo' => $code] + ($requiredAction === 'CUSTOMS_RETURN' ? ['receptacle_pid' => $receptaclePid] : [])))
                     : route($workflow === 'my_delivery' ? 'internacional.my-delivery.selection.remove' : ($workflow === 'delivery' ? 'internacional.selection.remove' : 'ips.selection.remove'), IpsOfficeContext::parameters($request, ['codigo' => $code]));
 
-                return response()->json(['code' => $code, 'package' => $package, 'receptacle_pid' => $receptaclePid, 'route_mismatch_receipt' => $routeMismatchReceipt, 'count' => count($selection), 'remove_url' => $removeRoute]);
+                return response()->json(['code' => $code, 'package' => $package, 'receptacle_pid' => $receptaclePid, 'route_mismatch_receipt' => $routeMismatchReceipt, 'count' => count($selection), 'remove_url' => $removeRoute]
+                    + ($discardedCode !== null ? ['discarded_code' => $discardedCode] : []));
             }
 
             return back()->with('success', 'Paquete guardado en la bandeja.');
@@ -1772,7 +1794,7 @@ class PaquetesIpsController extends Controller
         }
         if ($entry['status'] === 'succeeded') {
             if ($requiredAction === 'EMG' || $destinationReceiveAction) {
-                $this->recordUpuReceipt($code, $entry['upu_receipt']);
+                $this->recordUpuReceipt($code, $entry['upu_receipt'], $entry['upu_address_edit'] ?? []);
                 unset($selection[$code]);
                 $request->session()->put($key, $selection);
 
@@ -1921,12 +1943,18 @@ class PaquetesIpsController extends Controller
                 }
                 $selection[$code]['payload'] = $payload;
                 if ($requiredAction === 'EMG' || $destinationReceiveAction) {
-                    $selection[$code]['upu_receipt'] = $this->upuReceiptData($code, $current, $selection[$code]['upu_receipt']['destino']);
+                    $receipt = $this->upuReceiptData($code, $current, $selection[$code]['upu_receipt']['destino']);
                     if (array_key_exists('zona', $data)) {
-                        $selection[$code]['upu_receipt']['zona'] = $data['zona'];
+                        $receipt['zona'] = $data['zona'];
                     }
-                    $selection[$code]['upu_receipt'] = array_replace($selection[$code]['upu_receipt'],
+                    $receipt = array_replace($receipt,
                         array_intersect_key($data['upu_receipt'] ?? [], array_flip(['destinatario', 'telefono', 'zona', 'bandeja', 'peso'])));
+                    $selection[$code]['upu_receipt'] = $receipt;
+                    if ($destinationReceiveAction && array_key_exists('upu_original_address', $entry['package'])
+                        && (array_key_exists('zona', $data) || array_key_exists('zona', $data['upu_receipt'] ?? []))
+                        && trim((string) $receipt['zona']) !== trim((string) ($entry['package']['address'] ?? ''))) {
+                        $selection[$code]['upu_address_edit'] = ['original' => $entry['package']['upu_original_address']];
+                    }
                 }
                 if ($destinationCustomsStep && isset($data['upu_receipt'])) {
                     $selection[$code]['upu_draft'] = $data['upu_receipt'];
@@ -1964,7 +1992,7 @@ class PaquetesIpsController extends Controller
         }
         if (($requiredAction === 'EMG' || $destinationReceiveAction) && ($result['status'] ?? null) === 'succeeded') {
             try {
-                $this->recordUpuReceipt($code, $selection[$code]['upu_receipt']);
+                $this->recordUpuReceipt($code, $selection[$code]['upu_receipt'], $selection[$code]['upu_address_edit'] ?? []);
                 $result['upu_saved'] = true;
             } catch (\Throwable $e) {
                 report($e);
@@ -2033,6 +2061,7 @@ class PaquetesIpsController extends Controller
     {
         try {
             $package = $ips->package($code, $office)['package'];
+            [$package] = $this->withUpuRecipientData([$package], forReception: true);
         } catch (\Throwable $e) {
             report($e);
 
@@ -2155,9 +2184,14 @@ class PaquetesIpsController extends Controller
         ];
     }
 
-    private function recordUpuReceipt(string $code, array $receipt): void
+    private function recordUpuReceipt(string $code, array $receipt, array $addressEdit = []): void
     {
         $package = PaqueteUpu::firstOrCreate(['codigo' => $code], $receipt);
+        if ($addressEdit !== [] && ! $package->wasRecentlyCreated) {
+            PaqueteUpu::query()->whereKey($package->getKey())->where('zona', $addressEdit['original'])->update([
+                'zona' => $receipt['zona'],
+            ]);
+        }
         if ($package->bandeja === null && filled($receipt['bandeja'] ?? null)) {
             PaqueteUpu::query()->whereKey($package->getKey())->whereNull('bandeja')->update([
                 'bandeja' => $receipt['bandeja'],

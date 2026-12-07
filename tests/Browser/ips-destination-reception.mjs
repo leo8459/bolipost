@@ -17,6 +17,8 @@ const blockedCode = 'EX000000002NL';
 const normalCode = 'RX000000003NL';
 const sameOfficeCode = 'UU007266073DE';
 const nextCode = 'LX000000004NL';
+const ineligibleCode = 'EX000000005NL';
+const receivedCode = 'RX000000006NL';
 const actions = {[customsCode]: 'CUSTOMS_INFO', [blockedCode]: 'CUSTOMS_INFO', [normalCode]: 'EMG', [sameOfficeCode]: 'EMG', [nextCode]: 'EMG'};
 const receptacle = '0c1f439a-c4be-4a45-9d19-d3c540ae116a';
 const browser = await puppeteer.launch({headless: true, ...(executablePath ? {executablePath} : {})});
@@ -25,16 +27,28 @@ try {
     const page = await browser.newPage();
     const errors = [];
     const writes = [];
+    const selectedCodes = new Set();
+    const selectionPosts = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.setRequestInterception(true);
     page.on('request', request => {
-        const pathname = new URL(request.url()).pathname;
-        if (pathname === route) return request.respond({contentType: 'text/html; charset=utf-8', body: html});
+        const url = new URL(request.url());
+        const pathname = url.pathname;
+        if (pathname === route) {
+            if (request.headers().accept?.includes('application/json')) {
+                const query = url.searchParams.get('q') || '';
+                const fragment = execFileSync('php', ['tests/Browser/fixtures/ips-destination-reception.php', 'reception', 'listing', query, ...selectedCodes], {encoding: 'utf8'});
+                return request.respond({contentType: 'application/json; charset=utf-8', body: fragment});
+            }
+            return request.respond({contentType: 'text/html; charset=utf-8', body: html});
+        }
         if (/^\/js\/ips-(listing|receipt-confirmation)\.js$/.test(pathname)) {
             return request.respond({contentType: 'text/javascript; charset=utf-8', body: readFileSync('public' + pathname)});
         }
         if (pathname === route + '/seleccionados') {
             const code = Object.keys(actions).find(code => request.postData()?.includes(code));
+            selectionPosts.push(code);
+            selectedCodes.add(code);
             const data = {
                 code, count: 1, remove_url: origin + route + '/seleccionados/' + code,
                 receptacle_pid: receptacle,
@@ -56,6 +70,7 @@ try {
                 result.selection_removed = false;
                 result.reception_next = {package: {allowed_actions: [action]}, receptacle_pid: action === 'CUSTOMS_RETURN' ? receptacle : null};
             }
+            if (result.selection_removed) selectedCodes.delete(payload.codigo);
             return request.respond({contentType: 'application/json', body: JSON.stringify(result)});
         }
         return request.respond({status: 204});
@@ -89,8 +104,26 @@ try {
     const zone = 'Zona Central, calle 1';
     const nextReceiptCode = '#ips-next-receipt-code';
 
-    await scan(customsCode);
+    assert.equal(await page.$('.ips-tray, .ips-office-tray-link'), null);
+    await scan(ineligibleCode);
+    await page.waitForFunction(() => document.querySelector('.ips-action-cell')?.textContent.includes('No recepcionable'));
+    assert.deepEqual(selectionPosts, []);
+    await scan('EX0000000');
+    await page.waitForFunction(() => document.querySelector('.ips-code')?.textContent === 'EX000000001NL');
+    assert.equal(await page.$eval('#ips-confirm', dialog => dialog.open), false);
+    assert.deepEqual(selectionPosts, []);
+    await scan(receivedCode);
+    await page.waitForSelector('#ips-already-received[open]');
+    assert.deepEqual(selectionPosts, []);
+    await submit('.ips-received-alert-done');
+
+    await page.$eval('#ips-code', input => { input.value = ''; input.focus(); });
+    await page.type('#ips-code', customsCode);
+    await page.waitForSelector('.ips-selection-add');
+    assert.equal(await page.$eval('#ips-confirm', dialog => dialog.open), false);
+    await page.keyboard.press('Enter');
     await checkModal(customsCode, 'Registrar resultado de Aduana');
+    assert.deepEqual(selectionPosts, [customsCode]);
     assert.equal(await page.$eval('#ips-next-receipt-form', node => node.hidden), true);
     assert.equal(await page.$eval('#ips-confirm-customs-office', node => node.textContent), 'LA PAZ EMS');
     assert.equal(await page.$eval('#ips-confirm-customs-release', node => node.value), '');
@@ -112,7 +145,9 @@ try {
         dialog.addEventListener('close', () => { dialog.dataset.closed = '1'; });
     });
     await scan(normalCode);
+    await page.waitForSelector(`.ips-tray-item[data-code="${normalCode}"]`);
     await scan(blockedCode);
+    await page.waitForSelector(`.ips-tray-item[data-code="${blockedCode}"]`);
     await submit('#ips-confirm-customs-physical');
     await submit('#ips-confirm-submit');
     await checkModal(customsCode, 'Confirmar devolución física de Aduana');
@@ -142,6 +177,7 @@ try {
     await checkModal(normalCode, 'Confirmar recepción de paquetes');
     assert.equal(await page.$eval('#ips-next-receipt-form', node => node.hidden), true);
     assert.equal(writes.length, 3);
+    assert.equal(selectionPosts.filter(code => code === normalCode).length, 1);
     await submit('#ips-confirm button[value="cancel"]');
     await checkModal(blockedCode, 'Registrar resultado de Aduana');
     await page.select('#ips-confirm-customs-release', 'R');
