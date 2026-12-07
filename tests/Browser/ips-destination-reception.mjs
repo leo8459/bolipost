@@ -20,6 +20,7 @@ const nextCode = 'LX000000004NL';
 const ineligibleCode = 'EX000000005NL';
 const receivedCode = 'RX000000006NL';
 const unavailableCode = 'RX000000007NL';
+const awaitingCustomsReturnCode = 'LP000000008MY';
 const actions = {[customsCode]: 'CUSTOMS_INFO', [blockedCode]: 'CUSTOMS_INFO', [normalCode]: 'EMG', [sameOfficeCode]: 'EMG', [nextCode]: 'EMG'};
 const receptacle = '0c1f439a-c4be-4a45-9d19-d3c540ae116a';
 const browser = await puppeteer.launch({headless: true, ...(executablePath ? {executablePath} : {})});
@@ -119,6 +120,15 @@ try {
     const nextReceiptCode = '#ips-next-receipt-code';
 
     assert.equal(await page.$('.ips-tray, .ips-office-tray-link'), null);
+    await scan(awaitingCustomsReturnCode);
+    await page.waitForSelector('#ips-reception-next-title', {visible: true});
+    assert.equal(await page.$eval('#ips-reception-next-title', title => title.textContent), `Pasos para recibir ${awaitingCustomsReturnCode}`);
+    const customsSteps = await page.$$eval('section[aria-labelledby="ips-reception-next-title"] li', rows => rows.map(row => row.textContent));
+    assert.deepEqual(customsSteps.map(step => step.match(/evento (\d+)/)[1]), ['38', '35', '32']);
+    assert.deepEqual(selectionPosts, []);
+    assert.deepEqual(writes, []);
+    await page.waitForSelector('#ips-search-loading[open]', {hidden: true});
+
     await scan(ineligibleCode);
     await page.waitForSelector('#ips-search-loading[open]', {visible: true});
     assert.equal(await page.$eval('#ips-search-loading-title', title => title.textContent), 'Buscando paquete…');
@@ -143,7 +153,7 @@ try {
     await page.type('#ips-code', customsCode);
     await page.waitForSelector('.ips-selection-add');
     assert.equal(await page.$eval('#ips-confirm', dialog => dialog.open), false);
-    await page.keyboard.press('Enter');
+    await scan(customsCode);
     await page.waitForSelector('#ips-search-loading[open]', {visible: true});
     releaseSelection();
     await checkModal(customsCode, 'Registrar resultado de Aduana');

@@ -414,6 +414,44 @@ class PaquetesIpsController extends Controller
         return $this->receptionBlockReason($package, $officeCd);
     }
 
+    private function destinationReceptionNextStep(array $package, Request $request, bool $readOnly): ?array
+    {
+        $event = (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0);
+        $state = (int) ($package['state_cd'] ?? -1);
+        $office = (int) ($package['operational_office_cd'] ?? $package['office_cd'] ?? 0);
+        $section = match ([$event, $state]) {
+            [31, 1] => 'devolucion-aduana',
+            [38, 0] => 'despacho-nacional',
+            default => null,
+        };
+        if ($section === null || $office < 1 || ($package['destination_country'] ?? '') !== 'BO' || ! empty($package['terminal'])) {
+            return null;
+        }
+
+        $step = [
+            'action' => $section,
+            'office' => trim((string) ($package['office_name'] ?? '')) ?: 'la oficina IPS '.$office,
+            'url' => null,
+        ];
+        $user = $request->user();
+        if ($readOnly || ! InternationalMenuAcl::userCanAccess($user, InternationalMenuAcl::permissionForSection($section))
+            || ! collect($user->ipsLink?->offices() ?? [])->contains('office_cd', $office)) {
+            return $step;
+        }
+
+        $parameters = ['section' => $section, 'office_cd' => $office, 'q' => $package['codigo']];
+        if ($section === 'devolucion-aduana') {
+            $receptacle = strtolower(trim((string) ($package['receptacle_pid'] ?? '')));
+            if (! Str::isUuid($receptacle) || ! in_array($office, array_map('intval', $package['customs_return_office_cds'] ?? []), true)) {
+                return $step;
+            }
+            $parameters['receptacle_pid'] = $receptacle;
+        }
+        $step['url'] = route('internacional.section', $parameters);
+
+        return $step;
+    }
+
     private function isUnregisteredDestinationReceiptCandidate(array $package): bool
     {
         $event = (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0);
@@ -956,11 +994,12 @@ class PaquetesIpsController extends Controller
         }
         if ($smartReception) {
             $receptionOffice = (int) ($link->ips_office_cd ?? 0);
-            $items = $items->map(function ($package) use ($receptionOffice) {
+            $items = $items->map(function ($package) use ($receptionOffice, $request, $readOnly) {
                 $officeCd = (int) ($package['workbench_office_cd'] ?? $receptionOffice);
                 $package = $this->withDestinationReceptionActions($package, $officeCd);
                 if ($package['allowed_actions'] === []) {
                     $package['reception_block_reason'] = $this->destinationReceptionBlockReason($package, $officeCd);
+                    $package['reception_next_step'] = $this->destinationReceptionNextStep($package, $request, $readOnly);
                 }
 
                 return $package;

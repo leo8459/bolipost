@@ -7,6 +7,9 @@
     $hasSearch = $pendingDelivery ? (filled($recipientSearch ?? null) || filled($bandejaSearch ?? null) || filled($search)) : filled($search);
     $searchPurpose = ($deliveryOnly ?? false) ? 'entregar' : (in_array($workflowAction ?? '', ['EMR', 'EMG', 'CUSTOMS_RETURN'], true) ? 'recibir' : '');
     $addLabel = $directReception ? 'Revisar recepción' : ($officeReception ? 'Agregar a recepción' : (($workflowAction ?? null) ? 'Agregar al paso' : (($deliveryOnly ?? false) ? 'Agregar a entrega' : 'Agregar')));
+    $receptionPackage = !empty($smartReception) && filled($search) ? $packages->firstWhere('codigo', $search) : null;
+    $receptionNextStep = $receptionPackage['reception_next_step'] ?? null;
+    $awaitingCustomsReturn = ($receptionNextStep['action'] ?? null) === 'devolucion-aduana';
 @endphp
 <section class="ips-panel">
                 <div class="ips-panel-header">
@@ -61,6 +64,21 @@
                     </div>
                 @endif
                 @if(!$officeListing && ($workflowHint ?? null))<p class="ips-footnote px-3 pt-0" role="note">{{ $workflowHint }}</p>@endif
+                @if($receptionNextStep)
+                    <section class="alert alert-warning mx-3 mt-3 mb-2" aria-labelledby="ips-reception-next-title">
+                        <h3 id="ips-reception-next-title" class="h6 font-weight-bold">Pasos para recibir {{ $receptionPackage['codigo'] }}</h3>
+                        <ol class="mb-0 pl-4">
+                            @if($awaitingCustomsReturn)
+                                <li>En {{ $receptionNextStep['office'] }}, registra la devolución de Aduana (evento 38) cuando el paquete regrese físicamente a Correo.</li>
+                            @endif
+                            <li>Desde {{ $receptionNextStep['office'] }}, registra el despacho (evento 35) a la oficina de destino indicada en el marbete.</li>
+                            <li>Cuando el paquete llegue a la oficina de destino, búscalo en «Recibir en oficina» y confirma la recepción (evento 32).</li>
+                        </ol>
+                        @if($receptionNextStep['url'])
+                            <a class="btn btn-sm btn-outline-dark mt-2" href="{{ $receptionNextStep['url'] }}">{{ $awaitingCustomsReturn ? 'Abrir devolución de Aduana' : 'Abrir despacho nacional' }}</a>
+                        @endif
+                    </section>
+                @endif
                 @unless($isInternationalPage ?? false)
                 <nav class="ips-tabs" aria-label="Filtrar paquetes">
                     @foreach(['all'=>'Todos', 'reception'=>'Por recibir', 'pending'=>'Para retiro / reparto', 'returns'=>'Devoluciones IPS', 'delivered'=>'Entregados'] as $value=>$label)
@@ -156,6 +174,8 @@
                                             <button class="btn btn-sm btn-outline-primary">{{ $addLabel }}</button>
                                         </form>
                                         <small class="text-warning">{{ $package['receipt_office_note'] }}</small>
+                                    @elseif($receptionNextStep && $receptionPackage['codigo'] === $package['codigo'])
+                                        <span class="text-muted">{{ $awaitingCustomsReturn ? 'Pendiente de devolución de Aduana' : 'Pendiente de despacho' }}</span>
                                     @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['reception_block_reason']))<span class="text-muted">No recepcionable en esta oficina</span><small class="text-warning" role="status">{{ $package['reception_block_reason'] }}</small>
                                     @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['route_mismatch_receipt']))<form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl ?? route('ips.selection.add', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">@csrf<input type="hidden" name="codigo" value="{{ $package['codigo'] }}"><button class="btn btn-sm btn-outline-warning"><i class="fas fa-exclamation-triangle"></i> Revisar recepción aquí</button></form><small class="text-warning" role="status">{{ $package['route_mismatch_note'] }}</small>
                                     @elseif(($deliveryOnly ?? false) && !empty($package['customs_return_available']))<a class="btn btn-sm btn-outline-warning" href="{{ route('internacional.section', \App\Support\IpsOfficeContext::parameters(request(), ['section' => 'recepcion-oficina', 'q' => strtoupper($package['codigo'])])) }}"><i class="fas fa-undo mr-1" aria-hidden="true"></i>Registrar retorno de Aduana (38)</a><small>Usa esta opción solo si Aduana ya lo devolvió físicamente.</small>

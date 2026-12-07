@@ -14,6 +14,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use Mockery;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 class IpsDestinationCreateTest extends TestCase
@@ -50,6 +51,73 @@ class IpsDestinationCreateTest extends TestCase
             'sender' => ['name' => 'Remitente', 'address' => 'Calle 1', 'city' => 'Berlin', 'country' => 'DE'],
             'recipient' => ['name' => 'Destinatario', 'address' => 'Calle 2', 'city' => 'La Paz', 'country' => 'BO'],
         ];
+    }
+
+    public static function customsHandoffCases(): array
+    {
+        return [
+            'destination office only' => [31, false, true, null],
+            'return available in source office' => [31, true, true, 'devolucion-aduana'],
+            'sack still closed' => [31, true, false, null],
+            'returned and ready for dispatch' => [38, true, true, 'despacho-nacional'],
+            'dispatched and eligible for destination reception' => [35, false, true, null],
+        ];
+    }
+
+    #[DataProvider('customsHandoffCases')]
+    public function test_exact_search_points_to_the_pending_customs_or_dispatch_step(int $event, bool $assignedToSource, bool $sackOpen, ?string $nextSection): void
+    {
+        $code = 'LP000000001MY';
+        $sack = '69fc6183-79ac-4111-a021-aad776620f2f';
+        $request = $this->request(['q' => $code, 'office_cd' => 14]);
+        $request->user()->ipsLink->fill([
+            'ips_office_cd' => 14,
+            'last_snapshot' => ['office_cd' => 14, 'offices' => $assignedToSource ? [['office_cd' => 6]] : []],
+        ]);
+        $this->actingAs($request->user());
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('package')->once()->with($code, 14)->andReturn(['package' => [
+            'codigo' => $code, 'event_cd' => $event, 'office_cd' => 6, 'office_name' => 'SANTA CRUZ',
+            'state_cd' => $event === 31 ? 1 : 0, 'destination_country' => 'BO',
+            'receptacle_pid' => $sack, 'customs_return_office_cds' => $sackOpen ? [6] : [],
+            'next_office_cd' => $event === 35 ? 14 : null, 'next_office_name' => $event === 35 ? 'SUCRE' : '',
+            'local_id' => '', 'recipient' => null, 'phone' => null, 'city' => null, 'address' => null,
+            'weight_kg' => 0.070, 'mail_class' => 'U', 'stage' => ['label' => 'Envío IPS', 'tone' => 'info'],
+            'allowed_actions' => $event === 35 ? ['EMG'] : [],
+        ]]);
+        $ips->shouldReceive('deliveryCatalog')->andReturn([]);
+        $ips->shouldNotReceive('event');
+
+        $view = app(PaquetesIpsController::class)->index($request, $ips, 'recepcion-oficina');
+        $data = $view->getData();
+        $html = view('paquetes_ips.partials.listing', $data)->render();
+        $package = $data['packages']->items()[0];
+        $step = $package['reception_next_step'] ?? null;
+
+        if ($event === 35) {
+            $this->assertNull($step);
+            $this->assertSame(['EMG'], $package['allowed_actions']);
+            $this->assertStringContainsString('class="ips-selection-add"', $html);
+
+            return;
+        }
+
+        $this->assertSame([], $package['allowed_actions']);
+        $this->assertStringContainsString('Pasos para recibir '.$code, $html);
+        $this->assertStringNotContainsString('class="ips-selection-add"', $html);
+        $this->assertSame('SANTA CRUZ', $step['office']);
+        if ($nextSection === null) {
+            $this->assertNull($step['url']);
+
+            return;
+        }
+
+        $parameters = ['section' => $nextSection, 'office_cd' => 6, 'q' => $code];
+        if ($nextSection === 'devolucion-aduana') {
+            $parameters['receptacle_pid'] = $sack;
+        }
+        $this->assertSame(route('internacional.section', $parameters), $step['url']);
+        $this->assertStringContainsString(e($step['url']), $html);
     }
 
     public function test_reception_and_delivery_views_show_only_their_own_actions(): void

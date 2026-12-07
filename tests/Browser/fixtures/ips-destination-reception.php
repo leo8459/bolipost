@@ -56,10 +56,12 @@ if (! $delivery && $fragment) {
         'EX000000001NL' => [1251, ['CUSTOMS_INFO']], 'EX000000002NL' => [1251, ['CUSTOMS_INFO']],
         'RX000000003NL' => [35, ['EMG']], 'UU007266073DE' => [13, ['EMG']],
         'LX000000004NL' => [35, ['EMG']], 'EX000000005NL' => [1251, []], 'RX000000006NL' => [32, []],
+        'LP000000008MY' => [31, []],
     ] as $code => [$event, $actions]) {
         $packages[] = [
             'codigo' => $code, 'event_cd' => $event, 'office_cd' => $event === 32 ? 2 : 1,
-            'next_office_cd' => 2, 'next_office_name' => 'LA PAZ EMS', 'state_cd' => $event === 1251 ? 1 : 0,
+            'next_office_cd' => $event === 31 ? null : 2, 'next_office_name' => $event === 31 ? '' : 'LA PAZ EMS',
+            'state_cd' => in_array($event, [31, 1251], true) ? 1 : 0,
             'destination_country' => 'BO', 'local_id' => '', 'recipient' => 'Persona de prueba', 'phone' => null,
             'city' => 'La Paz', 'address' => 'Calle de prueba', 'office_name' => 'Oficina IPS',
             'weight_kg' => 0.21, 'mail_class' => 'U', 'dutiable_ind' => null,
