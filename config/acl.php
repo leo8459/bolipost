@@ -95,6 +95,8 @@ return [
         'tarifario.global-excel',
         'despachos.expedicion.pdf',
         'ventas-sucursal.export.pdf',
+        'reportes.operacion-regional.pdf',
+        'reportes.operacion-regional.excel',
     ],
 
     /*
@@ -106,6 +108,9 @@ return [
     |
     */
     'custom_permissions' => [
+        'feature.reportes.operacion-regional.search',
+        'feature.reportes.operacion-regional.export-pdf',
+        'feature.reportes.operacion-regional.export-excel',
         'internacional.menu',
         'internacional.menu.mi-almacen.recibir-destino',
         'internacional.menu.mi-almacen.por-entregar',
@@ -428,6 +433,7 @@ return [
         'dashboard.marbetes' => 'Dir. Operaciones - Marbetes CN 35',
         'dashboard.comercial.rendimiento-servicios' => 'Dir. Comercial - Rendimiento Servicios',
         'reportes' => 'Reportes',
+        'reportes.operacion-regional' => 'Operación regional',
         'malencaminados' => 'Malencaminados',
         'bastiones' => 'Bastiones',
         'mis-ventas' => 'Kardex',

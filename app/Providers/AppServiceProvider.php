@@ -72,6 +72,16 @@ class AppServiceProvider extends ServiceProvider
             return null;
         });
 
+        // Keep the regional report available to administrators before its role permissions are synchronized.
+        foreach ([
+            'reportes.operacion-regional',
+            'feature.reportes.operacion-regional.search',
+            'feature.reportes.operacion-regional.export-pdf',
+            'feature.reportes.operacion-regional.export-excel',
+        ] as $permission) {
+            Gate::define($permission, fn ($user): bool => $user instanceof User && $user->isSuperAdmin());
+        }
+
         Gate::define('cliente-panel', function (): bool {
             return auth('cliente')->check();
         });

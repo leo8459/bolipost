@@ -85,6 +85,9 @@ class IpsCombinedOfficeWorkbench
                 ? (int) ($package['next_office_cd'] ?? -1)
                 : (int) ($package['operational_office_cd'] ?? $package['office_cd'] ?? -1));
         $office = collect($offices)->firstWhere('office_cd', $officeCd);
+        if (! $office && $action === 'SMART_RECEPTION' && $event === 31 && (int) ($package['state_cd'] ?? -1) === 1) {
+            $office = collect($offices)->firstWhere('office_cd', (int) ($package['next_office_cd'] ?? 0)) ?? $first;
+        }
         abort_unless($office, 409, 'El paquete no está encaminado ni recibido en ninguna de tus oficinas de La Paz. Revisa su ruta en IPS.');
         $package = $this->withReceiptOptions($package, $offices);
         if ($receiptOffice !== null) {

@@ -789,6 +789,11 @@ $config = [
                     'can' => 'dashboard.flujo-paqueteria',
                 ],
                 [
+                    'text' => 'Operación regional',
+                    'url' => '/reportes/operacion-regional',
+                    'icon' => 'fas fa-truck-loading',
+                ],
+                [
                     'text' => 'Entregas',
                     'required_parent_can' => 'dashboard.dir-operaciones',
                     'url' => '/entregas',
