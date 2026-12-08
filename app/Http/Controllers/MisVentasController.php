@@ -859,11 +859,12 @@ class MisVentasController extends Controller
             if ((bool) data_get($row, 'es_casilla') && $detalleCasilla !== '') {
                 $tipoCorrespondencia .= ' - ' . $detalleCasilla;
             }
-            $ubicacion = (bool) data_get($row, 'es_casilla')
+            $ubicacionValue = trim((string) data_get($row, 'pais_ciudad', '-'));
+            $ubicacion = (bool) data_get($row, 'es_casilla') || $ubicacionValue === ''
                 ? ''
-                : ((string) data_get($row, 'pais_ciudad', '-') === '-'
+                : ($ubicacionValue === '-'
                     ? '-'
-                    : strtoupper((string) data_get($row, 'ubicacion_tipo', 'DESTINO')).': '.data_get($row, 'pais_ciudad'));
+                    : strtoupper((string) data_get($row, 'ubicacion_tipo', 'DESTINO')).': '.$ubicacionValue);
             $operacion = trim((string) data_get($row, 'modalidad_entrega', '-'))
                 .(trim((string) data_get($row, 'operacion_detalle', '')) !== ''
                     ? ' · '.trim((string) data_get($row, 'operacion_detalle'))
@@ -3188,14 +3189,21 @@ class MisVentasController extends Controller
             })->filter();
         })->unique(fn (array $entry) => $entry['codigo'].'|'.$this->normalizeKardexText($entry['servicio']))->values();
 
-        $allCodes = $destinationEntries->pluck('codigo')->unique()->values();
         $trackingCodes = $destinationEntries
             ->filter(fn (array $entry) => $this->isKardexInternationalService($entry['servicio'])
                 || $this->isKardexUpuTrackingCode($entry['codigo']))
             ->pluck('codigo')
             ->unique()
             ->values();
-        $localDestinations = $this->lookupKardexDestinationsInBatch($allCodes);
+        // International destinations must come from IPS/tracking. Local
+        // package records can contain operational areas, not postal destinations.
+        $localDestinationCodes = $destinationEntries
+            ->reject(fn (array $entry) => $this->isKardexInternationalService($entry['servicio'])
+                || $this->isKardexUpuTrackingCode($entry['codigo']))
+            ->pluck('codigo')
+            ->unique()
+            ->values();
+        $localDestinations = $this->lookupKardexDestinationsInBatch($localDestinationCodes);
         $trackingDestinations = $destinationClient->destinations($trackingCodes->all());
         $trackingEvents = $eventsClient->events($trackingCodes->all(), ! $fastRegionalMode);
         foreach ($this->lookupKardexDestinationsFromTrackingEvents($trackingEvents) as $code => $destination) {
@@ -4148,6 +4156,15 @@ class MisVentasController extends Controller
             $guiaCasilla = trim((string) ($row['codigo_referencia'] ?? ''));
         }
         $regional = $this->resolveKardexRegional($row);
+        $isInternationalKardexRow = $this->isKardexInternationalService($tipoServicio)
+            || $detalleCodigos->contains(function ($entry) use ($tipoServicio): bool {
+                $entry = (array) $entry;
+                $service = trim((string) ($entry['servicio'] ?? '')) ?: $tipoServicio;
+                $code = $this->normalizeKardexPackageLookupCode((string) ($entry['codigo'] ?? ''));
+
+                return $this->isKardexInternationalService($service)
+                    || $this->isKardexUpuTrackingCode($code);
+            });
         $esCasilla = $this->isKardexCasillaService($tipoServicio, $guiaCasilla);
         $tipoCorrespondencia = $esCasilla
             ? $this->formatKardexCasillaLabel($tipoServicio, $guiaCasilla)
@@ -4195,6 +4212,8 @@ class MisVentasController extends Controller
             ? ''
             : $this->resolveKardexOriginFromBatch($row, $trackingOrigins);
         $ubicacion = $esEntrega ? $origen : $destino;
+        $ubicacionNormalizada = trim((string) $ubicacion);
+        $tieneUbicacion = $ubicacionNormalizada !== '' && $ubicacionNormalizada !== '-';
         $detalleCasilla = '';
         if ($esCasilla) {
             $detalleCasilla = trim((string) ($row['detalle_items'] ?? ''));
@@ -4218,8 +4237,10 @@ class MisVentasController extends Controller
             'detalle_casilla' => $detalleCasilla,
             'guia_casilla' => $esCasilla ? '' : ($guiaCasilla !== '' ? $guiaCasilla : '-'),
             'peso' => $esCasilla ? null : (float) ($row['peso'] ?? 0),
-            'pais_ciudad' => $ubicacion !== '' ? $ubicacion : '-',
-            'ubicacion_tipo' => $esEntrega ? 'ORIGEN' : 'DESTINO',
+            'pais_ciudad' => $tieneUbicacion ? $ubicacionNormalizada : ($isInternationalKardexRow ? '' : '-'),
+            'ubicacion_tipo' => $isInternationalKardexRow && ! $tieneUbicacion
+                ? ''
+                : ($esEntrega ? 'ORIGEN' : 'DESTINO'),
             'modalidad_entrega' => $operacion,
             'operacion_subgrupo' => $operacionSubgrupo,
             'numero_factura' => trim((string) ($row['numero_factura'] ?? '-')) ?: '-',
@@ -4583,25 +4604,31 @@ class MisVentasController extends Controller
                 $destinationHint = $this->cleanKardexReportText((string) ($entry['destino_hint'] ?? ''));
                 $service = trim((string) ($entry['servicio'] ?? '')) ?: (string) ($row['tipo_envio'] ?? '');
                 $isInternational = $this->isKardexInternationalService($service) || $this->isKardexUpuTrackingCode($code);
-                if ($code === '') {
-                    return $isInternational ? $this->formatKardexDestinationLocation($destinationHint) : $destinationHint;
-                }
 
                 if ($isInternational) {
-                    $trackingDestination = $this->cleanKardexReportText((string) ($trackingDestinations[$code] ?? ''));
-                    if ($trackingDestination !== '') {
-                        return $this->formatKardexDestinationLocation($trackingDestination);
+                    if ($code === '') {
+                        return '';
                     }
+
+                    $trackingDestination = $this->cleanKardexReportText((string) ($trackingDestinations[$code] ?? ''));
+
+                    return $trackingDestination !== ''
+                        ? $this->formatKardexDestinationLocation($trackingDestination)
+                        : '';
+                }
+
+                if ($code === '') {
+                    return $destinationHint;
                 }
 
                 foreach ($this->kardexDestinationLookupOrder($code, $service) as $lookup) {
                     $destination = $this->cleanKardexReportText((string) data_get($localDestinations, $code.'.'.$lookup, ''));
                     if ($destination !== '') {
-                        return $isInternational ? $this->formatKardexDestinationLocation($destination) : $destination;
+                        return $destination;
                     }
                 }
 
-                return $isInternational ? $this->formatKardexDestinationLocation($destinationHint) : $destinationHint;
+                return $destinationHint;
             })
             ->filter()
             ->unique()
@@ -4611,12 +4638,18 @@ class MisVentasController extends Controller
             return $destinations->implode(', ');
         }
 
-        $fallback = $this->cleanKardexReportText($this->resolveKardexDestination($row, 'place'));
         $isInternationalRow = $this->isKardexInternationalService((string) ($row['tipo_envio'] ?? ''))
-            || collect($row['detalle_codigos'] ?? [])->contains(fn (array $entry) => $this->isKardexUpuTrackingCode((string) ($entry['codigo'] ?? '')));
-        if ($fallback !== '' && $isInternationalRow) {
-            $fallback = $this->formatKardexDestinationLocation($fallback);
+            || collect($row['detalle_codigos'] ?? [])->contains(function (array $entry): bool {
+                $code = $this->normalizeKardexPackageLookupCode((string) ($entry['codigo'] ?? ''));
+
+                return $this->isKardexInternationalService((string) ($entry['servicio'] ?? ''))
+                    || $this->isKardexUpuTrackingCode($code);
+            });
+        if ($isInternationalRow) {
+            return '';
         }
+
+        $fallback = $this->cleanKardexReportText($this->resolveKardexDestination($row, 'place'));
 
         return $fallback !== '' ? $fallback : '-';
     }
@@ -4740,7 +4773,6 @@ class MisVentasController extends Controller
         $destinations = [];
         $models = [
             'ems' => [PaqueteEms::class, ['ciudad']],
-            'int' => [PaqueteInt::class, ['destino']],
             'ordi' => [PaqueteOrdi::class, ['pais', 'ciudad']],
             'certi' => [PaqueteCerti::class, ['cuidad']],
         ];
