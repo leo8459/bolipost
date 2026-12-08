@@ -9,20 +9,11 @@
         @livewire('eventos-tabla', ['tipo' => 'contrato'])
     </div>
 
-    <dialog id="contrato-buscando" class="contrato-dialog contrato-buscando" aria-labelledby="contrato-buscando-titulo" aria-describedby="contrato-buscando-detalle">
-        <div class="contrato-buscando-ilustracion" aria-hidden="true">
-            <span class="contrato-buscando-sombra"></span>
-            @php($carteroUrl = asset('images/eventos/cartero-buscando.webp') . '?v=' . filemtime(public_path('images/eventos/cartero-buscando.webp')))
-            <img class="contrato-buscando-cartero" src="{{ $carteroUrl }}" width="208" height="208" alt="" draggable="false">
-            <img class="contrato-buscando-paquete" src="{{ $carteroUrl }}" width="208" height="208" alt="" draggable="false">
-            <span class="contrato-buscando-destello"></span>
-        </div>
-        <div class="contrato-buscando-contenido">
-            <h2 id="contrato-buscando-titulo" tabindex="-1" autofocus>Buscando tu paquete</h2>
-            <p id="contrato-buscando-detalle">Consultando los eventos del envío…</p>
-            <div class="contrato-buscando-progreso" aria-hidden="true"></div>
-        </div>
-    </dialog>
+    @include('partials.cartero-loading-dialog', [
+        'id' => 'contrato-buscando',
+        'title' => 'Buscando tu paquete',
+        'message' => 'Consultando los eventos del envío…',
+    ])
 
     <dialog id="contrato-foto" class="contrato-dialog contrato-foto" aria-labelledby="contrato-foto-titulo">
         <header class="contrato-foto-cabecera">

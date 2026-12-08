@@ -63,6 +63,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\QzSecurityController;
 use App\Http\Controllers\RecojoController;
 use App\Http\Controllers\ReportesController;
+use App\Http\Controllers\RegionalOperationsReportController;
 use App\Http\Controllers\RegistroApiController;
 use App\Http\Controllers\RoleController;
 use App\Http\Controllers\RoleHasPermissionController;
@@ -337,6 +338,16 @@ Route::get('/entregas/export/pdf', [DashboardController::class, 'exportEntregasP
 Route::get('/reportes/movimiento-toda-la-vida', [ReportesController::class, 'lifetimeMovements'])
     ->middleware(['auth', 'internal.only', 'verified', 'route.permission'])
     ->name('reportes.lifetime-movements');
+Route::prefix('reportes/operacion-regional')->name('reportes.operacion-regional')
+    ->middleware(['auth', 'internal.only', 'verified'])
+    ->controller(RegionalOperationsReportController::class)
+    ->group(function (): void {
+        Route::get('/', 'index')->middleware('route.permission');
+        Route::get('/excel', 'excel')->name('.excel')
+            ->middleware(['can:reportes.operacion-regional', 'can:feature.reportes.operacion-regional.export-excel']);
+        Route::get('/pdf', 'pdf')->name('.pdf')
+            ->middleware(['can:reportes.operacion-regional', 'can:feature.reportes.operacion-regional.export-pdf']);
+    });
 Route::get('/performance', [PerformanceController::class, 'index'])
     ->middleware(['auth', 'internal.only', 'verified', 'route.permission'])
     ->name('performance.index');
