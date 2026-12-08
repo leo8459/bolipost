@@ -43,8 +43,24 @@ class IpsDeliveryReceipt
             && self::confirmed($package, $office);
     }
 
+    public static function canDeliverAfterCustoms(array $package, int $office): bool
+    {
+        return in_array('DELIVER_AFTER_CUSTOMS', $package['allowed_actions'] ?? [], true)
+            && (int) ($package['operational_office_cd'] ?? $package['office_cd'] ?? 0) === $office
+            && in_array((int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0), [31, 34], true)
+            && (int) ($package['state_cd'] ?? -1) === 1
+            && empty($package['terminal']);
+    }
+
     public static function restrict(array $package, int $office, bool $warehouseDelivery = false): array
     {
+        if ($warehouseDelivery && self::canDeliverAfterCustoms($package, $office)) {
+            $package['customs_counter_delivery'] = true;
+            $package['allowed_actions'] = array_values(array_unique([...$package['allowed_actions'], 'EMI']));
+            unset($package['delivery_block_reason']);
+
+            return $package;
+        }
         if (! self::confirmed($package, $office)) {
             $package['allowed_actions'] = array_values(array_diff($package['allowed_actions'] ?? [], ['EMI']));
             $event = (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0);

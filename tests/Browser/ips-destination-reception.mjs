@@ -21,7 +21,8 @@ const ineligibleCode = 'EX000000005NL';
 const receivedCode = 'RX000000006NL';
 const unavailableCode = 'RX000000007NL';
 const awaitingCustomsReturnCode = 'LP000000008MY';
-const actions = {[customsCode]: 'CUSTOMS_INFO', [blockedCode]: 'CUSTOMS_INFO', [normalCode]: 'EMG', [sameOfficeCode]: 'EMG', [nextCode]: 'EMG'};
+const retainedCode = 'LX088737892NL';
+const actions = {[customsCode]: 'CUSTOMS_INFO', [blockedCode]: 'CUSTOMS_INFO', [normalCode]: 'EMG', [sameOfficeCode]: 'EMG', [nextCode]: 'EMG', [retainedCode]: 'CUSTOMS_HOLD'};
 const receptacle = '0c1f439a-c4be-4a45-9d19-d3c540ae116a';
 const browser = await puppeteer.launch({headless: true, ...(executablePath ? {executablePath} : {})});
 
@@ -31,6 +32,7 @@ try {
     const writes = [];
     const selectedCodes = new Set();
     const selectionPosts = [];
+    let customsHoldRecorded = false;
     let releaseLookup, releaseSelection;
     const lookupPending = new Promise(resolve => { releaseLookup = resolve; });
     const selectionPending = new Promise(resolve => { releaseSelection = resolve; });
@@ -43,7 +45,9 @@ try {
             if (request.headers().accept?.includes('application/json')) {
                 const query = url.searchParams.get('q') || '';
                 if (query === unavailableCode) return request.respond({status: 503, contentType: 'application/json', body: '{}'});
-                const fragment = execFileSync('php', ['tests/Browser/fixtures/ips-destination-reception.php', 'reception', 'listing', query, ...selectedCodes], {encoding: 'utf8'});
+                const fixtureArgs = ['tests/Browser/fixtures/ips-destination-reception.php', 'reception', 'listing', query, ...selectedCodes];
+                if (customsHoldRecorded) fixtureArgs.push('--customs-hold-recorded');
+                const fragment = execFileSync('php', fixtureArgs, {encoding: 'utf8'});
                 if (query === ineligibleCode) {
                     return lookupPending.then(() => request.respond({contentType: 'application/json; charset=utf-8', body: fragment}));
                 }
@@ -80,6 +84,9 @@ try {
             const result = {status: 'succeeded', selection_removed: true, code: payload.codigo, count: 0, message: 'Simulado'};
             if (payload.codigo === blockedCode) {
                 result.reception_next = {message: 'El resultado aduanero no habilita la devolución local.'};
+            } else if (payload.action === 'CUSTOMS_HOLD') {
+                customsHoldRecorded = true;
+                result.message = 'Recepción registrada en IPS (evento 34, motivo de retención 65). El envío permanece en Aduana.';
             } else if (payload.action !== 'EMG') {
                 const action = payload.action === 'CUSTOMS_INFO' ? 'CUSTOMS_RETURN' : 'EMG';
                 result.selection_removed = false;
@@ -250,6 +257,24 @@ try {
         [blockedCode, 'CUSTOMS_INFO', true, undefined, null],
         [sameOfficeCode, 'EMG', true, undefined, null],
     ]);
+    await submit('#ips-confirm button[value="cancel"]');
+    await scan(retainedCode);
+    await checkModal(retainedCode, 'Recibir y mantener en Aduana');
+    assert.equal(await page.$eval('#ips-confirm-customs-release', node => node.disabled), true);
+    await submit('#ips-confirm-submit');
+    assert.equal(writes.length, 5);
+    await submit('#ips-confirm-customs-physical');
+    await submit('#ips-confirm-submit');
+    await checkModal(retainedCode, 'Recepción registrada en Aduana');
+    assert.match(await page.$eval('#ips-confirm-feedback', node => node.textContent), /evento 34, motivo de retención 65/);
+    assert.deepEqual(writes.filter(payload => payload.codigo === retainedCode), [
+        {codigo: retainedCode, action: 'CUSTOMS_HOLD', confirmed: true, signatory: null, physical_receipt_confirmed: true},
+    ]);
+    await submit('#ips-confirm button[value="cancel"]');
+    await scan(retainedCode);
+    await page.waitForFunction(() => document.querySelector('#ips-listing').textContent.includes('Evento 34 registrado en IPS'));
+    assert.equal(await page.$eval('#ips-confirm', dialog => dialog.open), false);
+    assert.equal(selectionPosts.filter(code => code === retainedCode).length, 1);
     assert.deepEqual(errors, []);
     console.log('Verified customs, reception, and scanning the next code from the completed receipt dialog in Chrome.');
 } finally {

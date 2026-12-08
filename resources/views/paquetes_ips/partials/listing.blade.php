@@ -167,6 +167,7 @@
                                     @elseif($directReception && (in_array($selectionStatus, ['processing', 'uncertain'], true) || ($selectionStatus === 'ready' && $packageEvent !== 32)))
                                         <button type="button" class="btn btn-sm btn-outline-primary ips-review-reception" data-code="{{ $package['codigo'] }}">Revisar recepción</button>
                                     @elseif(($workflowAction ?? '') === 'EMG' && $packageEvent === 32)<button type="button" class="btn btn-sm btn-outline-success ips-already-received" data-code="{{ $package['codigo'] }}"><i class="fas fa-check"></i> Ya recibido</button>
+                                    @elseif(!empty($package['customs_hold_recorded']))<span class="text-success">Recepción registrada</span><small role="status">{{ $package['reception_block_reason'] }}</small>
                                     @elseif(!$directReception && isset($selection[$package['codigo']]))<span class="text-success"><i class="fas fa-check" aria-hidden="true"></i> {{ $pendingDelivery && $selectionStatus === 'succeeded' ? 'Entrega registrada' : 'En bandeja' }}</span>
                                     @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['receipt_office_options']))
                                         <form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl }}">@csrf
@@ -180,10 +181,22 @@
                                     @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['route_mismatch_receipt']))<form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl ?? route('ips.selection.add', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">@csrf<input type="hidden" name="codigo" value="{{ $package['codigo'] }}"><button class="btn btn-sm btn-outline-warning"><i class="fas fa-exclamation-triangle"></i> Revisar recepción aquí</button></form><small class="text-warning" role="status">{{ $package['route_mismatch_note'] }}</small>
                                     @elseif(($deliveryOnly ?? false) && !empty($package['customs_return_available']))<a class="btn btn-sm btn-outline-warning" href="{{ route('internacional.section', \App\Support\IpsOfficeContext::parameters(request(), ['section' => 'recepcion-oficina', 'q' => strtoupper($package['codigo'])])) }}"><i class="fas fa-undo mr-1" aria-hidden="true"></i>Registrar retorno de Aduana (38)</a><small>Usa esta opción solo si Aduana ya lo devolvió físicamente.</small>
                                     @elseif(($deliveryOnly ?? false) && empty(array_intersect(array_keys($deliveryActionLabels), $package['allowed_actions'] ?? [])))<span class="text-muted">Sin paso de distribución habilitado</span>@if(!empty($package['delivery_block_reason']))<small class="text-warning">{{ $package['delivery_block_reason'] }}</small>@endif
-                                    @elseif(!empty($smartReception) ? empty(array_intersect(['CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG'], $package['allowed_actions'] ?? [])) : (($workflowAction ?? null) && !in_array($workflowAction, $package['allowed_actions'] ?? [], true)))<span class="text-muted">No habilitado para el siguiente paso</span>
+                                    @elseif(!empty($smartReception) ? empty($package['allowed_actions']) : (($workflowAction ?? null) && !in_array($workflowAction, $package['allowed_actions'] ?? [], true)))<span class="text-muted">No habilitado para el siguiente paso</span>
                                     @elseif(!($workflowAction ?? null) && !($deliveryOnly ?? false) && !empty($package['allowed_actions']) && empty(array_intersect($package['allowed_actions'], array_keys($actions))))<span class="text-muted">Continúa desde Internacional</span>
                                     @elseif(empty($package['allowed_actions']) && strtoupper($search) !== strtoupper($package['codigo']))<span class="text-muted" title="Este paquete no tiene movimientos pendientes">Histórico</span>
-                                    @else<form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl ?? route('ips.selection.add', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">@csrf<input type="hidden" name="codigo" value="{{ $package['codigo'] }}">@if(($workflowAction ?? '') === 'CUSTOMS_RETURN' && $preferredReceptaclePid)<input type="hidden" name="receptacle_pid" value="{{ $preferredReceptaclePid }}">@endif @if($deliveryOnly ?? false)<input type="hidden" name="workflow" value="delivery">@endif<button class="btn btn-sm btn-outline-primary"><i class="fas fa-plus" aria-hidden="true"></i> {{ $addLabel === 'Agregar' && empty($package['allowed_actions']) ? 'Agregar consulta' : $addLabel }}</button></form>@endif
+                                    @else
+                                        <form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl ?? route('ips.selection.add', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">
+                                            @csrf
+                                            <input type="hidden" name="codigo" value="{{ $package['codigo'] }}">
+                                            @if(($workflowAction ?? '') === 'CUSTOMS_RETURN' && $preferredReceptaclePid)<input type="hidden" name="receptacle_pid" value="{{ $preferredReceptaclePid }}">@endif
+                                            @if($deliveryOnly ?? false)<input type="hidden" name="workflow" value="delivery">@endif
+                                            <button class="btn btn-sm btn-outline-primary"><i class="fas fa-plus" aria-hidden="true"></i>
+                                                @if(!empty($package['customs_counter_delivery'])) Agregar devolución y entrega
+                                                @else {{ $addLabel === 'Agregar' && empty($package['allowed_actions']) ? 'Agregar consulta' : $addLabel }}
+                                                @endif
+                                            </button>
+                                        </form>
+                                    @endif
                                 </td>
                             </tr>
                         @empty

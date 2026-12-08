@@ -316,6 +316,15 @@
             return;
         }
         const cell = packageActionCell(code);
+        if (cell && event.detail.customsHoldRecorded) {
+            const label = document.createElement('span');
+            label.className = 'text-success';
+            label.textContent = 'Recepción registrada';
+            const status = document.createElement('small');
+            status.textContent = event.detail.message;
+            cell.replaceChildren(label, status);
+            return;
+        }
         if (cell && event.detail.received) {
             const button = document.createElement('button');
             button.type = 'button';

@@ -42,26 +42,34 @@ $packages = $delivery ? array_map(fn ($code) => [
     'address' => 'Calle de prueba', 'office_name' => 'LA PAZ EMS', 'next_office_name' => '',
     'weight_kg' => 0.14, 'mail_class' => 'U', 'bandeja' => 'A-12',
     'stage' => ['label' => 'Recibido en oficina', 'tone' => 'info'], 'allowed_actions' => ['EMI'],
-], ['RR000000001DE', 'RR000000002DE']) : [];
+], ['RR000000001DE', 'RR000000002DE', 'LX088737892NL']) : [];
 if ($delivery) {
     $packages[0] = array_replace($packages[0], [
         'event_cd' => 36, 'destination_receipt_confirmed' => true,
         'stage' => ['label' => 'Intento de entrega fallido', 'tone' => 'warning'],
         'allowed_actions' => ['HANDOVER_AGENT', 'DELIVER_AFTER_ATTEMPT'],
     ]);
+    $packages[2] = array_replace($packages[2], [
+        'event_cd' => 34, 'state_cd' => 1, 'retention_reason_cd' => 65, 'destination_country' => '',
+        'stage' => ['label' => 'En Aduana', 'tone' => 'warning'],
+        'allowed_actions' => ['CUSTOMS_RETURN', 'DELIVER_AFTER_CUSTOMS'],
+    ]);
     $ips->shouldReceive('package')->andReturnUsing(fn ($code) => ['package' => collect($packages)->firstWhere('codigo', $code)]);
 }
 if (! $delivery && $fragment) {
+    $customsHoldRecorded = in_array('--customs-hold-recorded', $argv, true);
     foreach ([
         'EX000000001NL' => [1251, ['CUSTOMS_INFO']], 'EX000000002NL' => [1251, ['CUSTOMS_INFO']],
         'RX000000003NL' => [35, ['EMG']], 'UU007266073DE' => [13, ['EMG']],
         'LX000000004NL' => [35, ['EMG']], 'EX000000005NL' => [1251, []], 'RX000000006NL' => [32, []],
         'LP000000008MY' => [31, []],
+        'LX088737892NL' => $customsHoldRecorded ? [34, ['CUSTOMS_RETURN']] : [31, ['CUSTOMS_HOLD']],
     ] as $code => [$event, $actions]) {
         $packages[] = [
             'codigo' => $code, 'event_cd' => $event, 'office_cd' => $event === 32 ? 2 : 1,
             'next_office_cd' => $event === 31 ? null : 2, 'next_office_name' => $event === 31 ? '' : 'LA PAZ EMS',
-            'state_cd' => in_array($event, [31, 1251], true) ? 1 : 0,
+            'state_cd' => in_array($event, [31, 34, 1251], true) ? 1 : 0,
+            'retention_reason_cd' => $event === 34 ? 65 : null,
             'destination_country' => 'BO', 'local_id' => '', 'recipient' => 'Persona de prueba', 'phone' => null,
             'city' => 'La Paz', 'address' => 'Calle de prueba', 'office_name' => 'Oficina IPS',
             'weight_kg' => 0.21, 'mail_class' => 'U', 'dutiable_ind' => null,

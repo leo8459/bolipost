@@ -29,6 +29,7 @@ class PaquetesIpsController extends Controller
         'EIB' => 'Agrupar en saca nacional',
         'EMG' => 'Recepción en oficina de entrega',
         'CUSTOMS_INFO' => 'Registrar resultado de Aduana',
+        'CUSTOMS_HOLD' => 'Recibir y mantener en Aduana',
         'CUSTOMS_RETURN' => 'Recibir devolución de Aduana',
         'EDH' => 'Disponible para retiro',
         'HANDOVER_AGENT' => 'Asignar al cartero',
@@ -36,6 +37,8 @@ class PaquetesIpsController extends Controller
         'EMH' => 'Intento de entrega fallido',
         'EMI' => 'Registrar entrega (baja)',
     ];
+
+    private const DESTINATION_RECEPTION_ACTIONS = ['CUSTOMS_HOLD', 'CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG'];
 
     private const DELIVERY_ACTION_LABELS = [
         'EDH' => 'Dejar disponible para retiro',
@@ -381,6 +384,9 @@ class PaquetesIpsController extends Controller
         $state = (int) ($package['state_cd'] ?? -1);
         $currentOffice = (int) ($package['operational_office_cd'] ?? $package['office_cd'] ?? -1);
         $nextOffice = isset($package['next_office_cd']) ? (int) $package['next_office_cd'] : null;
+        if ($this->hasRecordedCustomsHold($package)) {
+            return 'Evento 34 registrado en IPS con motivo de retención 65. El envío permanece en Aduana.';
+        }
         if ($event === 1251 && $state === 1 && $currentOffice === $officeCd) {
             if ($nextOffice !== null && $nextOffice !== $officeCd) {
                 return 'El envío aún está registrado en la oficina de origen. Regístralo desde la oficina de destino indicada por IPS.';
@@ -495,6 +501,14 @@ class PaquetesIpsController extends Controller
             return ['EMG'];
         }
 
+        if ($event === 31 && $state === 1 && in_array('CUSTOMS_HOLD', $allowed, true)) {
+            return ['CUSTOMS_HOLD'];
+        }
+
+        if ($this->hasRecordedCustomsHold($package)) {
+            return [];
+        }
+
         if ($event === 1251 && $state === 1 && $currentOffice !== $officeCd && $nextOffice === $officeCd
             && in_array('CUSTOMS_INFO', $allowed, true)) {
             return ['CUSTOMS_INFO'];
@@ -508,6 +522,13 @@ class PaquetesIpsController extends Controller
         }
 
         return [];
+    }
+
+    private function hasRecordedCustomsHold(array $package): bool
+    {
+        return (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0) === 34
+            && (int) ($package['state_cd'] ?? -1) === 1
+            && (int) ($package['retention_reason_cd'] ?? 0) === 65;
     }
 
     private function isSameOfficeSackReceipt(array $package, int $officeCd): bool
@@ -524,6 +545,7 @@ class PaquetesIpsController extends Controller
     private function withDestinationReceptionActions(array $package, int $officeCd): array
     {
         $package['allowed_actions'] = $this->destinationReceptionActions($package, $officeCd);
+        $package['customs_hold_recorded'] = $this->hasRecordedCustomsHold($package);
         if (in_array('EMG', $package['allowed_actions'], true) && $this->isSameOfficeSackReceipt($package, $officeCd)) {
             $package['same_office_receipt'] = true;
             unset($package['receipt_office_options'], $package['receipt_office_note']);
@@ -751,7 +773,7 @@ class PaquetesIpsController extends Controller
             && preg_match('/^[A-Z]{2}\d{9}[A-Z]{2}$/i', $recipientSearch) === 1;
         $localPackageSearch = $pendingDelivery && ($bandejaSearch !== '' || ($recipientSearch !== '' && ! $deliveryCodeSearch));
         $smartReception = $section === 'recepcion-oficina';
-        $workbenchActions = $workflowAction ? ($smartReception ? ['EMG', 'CUSTOMS_INFO', 'CUSTOMS_RETURN'] : [$workflowAction])
+        $workbenchActions = $workflowAction ? ($smartReception ? self::DESTINATION_RECEPTION_ACTIONS : [$workflowAction])
             : ($courierOnly ? ['EDG', 'EMH', 'EMI'] : ($deliveryOnly ? ['EMI'] : null));
         if ($courierOnly) {
             $emptyMessage = 'No tienes paquetes asignados pendientes de salida o en reparto.';
@@ -1022,7 +1044,8 @@ class PaquetesIpsController extends Controller
             if ($workbenchActions !== null) {
                 $items = $items->map(function ($package) use ($workbenchActions, $deliveryOnly) {
                     if ($deliveryOnly) {
-                        $package['customs_return_available'] = in_array('CUSTOMS_RETURN', $package['allowed_actions'] ?? [], true);
+                        $package['customs_return_available'] = empty($package['customs_counter_delivery'])
+                            && in_array('CUSTOMS_RETURN', $package['allowed_actions'] ?? [], true);
                     }
                     $package['allowed_actions'] = array_values(array_intersect($package['allowed_actions'] ?? [], $workbenchActions));
 
@@ -1030,7 +1053,8 @@ class PaquetesIpsController extends Controller
                 });
             }
             foreach ($selection as &$selectedEntry) {
-                $selectedEntry['package'] = IpsDeliveryReceipt::restrict($selectedEntry['package'], (int) ($selectedEntry['office_cd'] ?? $link->ips_office_cd));
+                $selectedEntry['package'] = IpsDeliveryReceipt::restrict($selectedEntry['package'],
+                    (int) ($selectedEntry['office_cd'] ?? $link->ips_office_cd), warehouseDelivery: $pendingDelivery);
                 if ($workbenchActions !== null) {
                     $selectedEntry['package']['allowed_actions'] = array_values(array_intersect($selectedEntry['package']['allowed_actions'] ?? [], $workbenchActions));
                 }
@@ -1096,7 +1120,7 @@ class PaquetesIpsController extends Controller
         $pageTitle = $warehousePage['title'] ?? $internationalWorkflow['title'] ?? $internationalPage['title'] ?? 'Paquetes de tu oficina';
         $pageDescription = $warehousePage['description'] ?? $internationalWorkflow['description'] ?? $internationalPage['description'] ?? 'Gestiona los movimientos IPS de los paquetes asociados a tu oficina.';
         $actions = $workflowAction
-            ? ($smartReception ? array_intersect_key(self::ACTIONS, array_flip(['CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG'])) : [$workflowAction => self::ACTIONS[$workflowAction]])
+            ? ($smartReception ? array_intersect_key(self::ACTIONS, array_flip(self::DESTINATION_RECEPTION_ACTIONS)) : [$workflowAction => self::ACTIONS[$workflowAction]])
             : ($courierOnly
                 ? array_intersect_key(self::DELIVERY_ACTION_LABELS, array_flip(['EDG', 'EMH', 'EMI']))
                 : ($deliveryOnly ? array_intersect_key(self::DELIVERY_ACTION_LABELS, ['EMI' => true]) : array_intersect_key(self::ACTIONS, array_flip(['EMG', 'EDH', 'EDG', 'EMH', 'EMI']))));
@@ -1124,7 +1148,7 @@ class PaquetesIpsController extends Controller
             'EDN' => 'Agrupa solo paquetes compatibles con la misma oficina de destino.',
             'EIB' => 'Añade juntos los paquetes del mismo destino y clase a una saca nacional nueva.',
             'EMG' => $smartReception
-                ? 'Escanea el código del paquete. IPS determina el paso: resultado de Aduana (34), devolución física (38) o recepción en destino (32). Se vuelve a consultar IPS después de cada evento.'
+                ? 'Escanea el código del paquete para consultar el paso disponible en IPS.'
                 : 'La lista normal respeta la oficina exacta de destino IPS. Al escanear un paquete encaminado a otra oficina, confirma su llegada física para intentar solo el evento 32 aquí; no se agrega un evento de cambio de ruta y la recepción queda registrada únicamente si IPS la acepta.',
             'CUSTOMS_RETURN' => 'Escanea el paquete devuelto físicamente por Aduana. Este paso registra solo el evento 38; después se encamina a la oficina de entrega, donde se registra la llegada (evento 32).',
             default => null,
@@ -1397,7 +1421,7 @@ class PaquetesIpsController extends Controller
                     abort(409, $this->receptionBlockReason($package, $office));
                 }
                 if ($smartReception) {
-                    abort_unless(array_intersect(['CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG'], $package['allowed_actions'] ?? []) !== [], 409,
+                    abort_unless(array_intersect(self::DESTINATION_RECEPTION_ACTIONS, $package['allowed_actions'] ?? []) !== [], 409,
                         $this->destinationReceptionBlockReason($package, $office));
                 } elseif ($requiredAction === 'EMG' && ! in_array($requiredAction, $package['allowed_actions'] ?? [], true)) {
                     $routeMismatchReceipt = $this->markRouteMismatchReceipt($package, $office);
@@ -1421,10 +1445,12 @@ class PaquetesIpsController extends Controller
                 abort_unless(array_intersect($allowedDeliveryActions, $package['allowed_actions'] ?? []) !== [], 409,
                     $package['delivery_block_reason'] ?? 'IPS no habilita movimientos de distribución para este paquete y oficina. Actualiza el listado.');
             }
-            $selectionActions = $smartReception ? ['CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG']
+            $selectionActions = $smartReception ? self::DESTINATION_RECEPTION_ACTIONS
                 : ($requiredAction !== null ? [$requiredAction] : ($deliveryWorkflow ? $allowedDeliveryActions : null));
             if ($selectionActions !== null) {
-                $package['allowed_actions'] = array_values(array_intersect($package['allowed_actions'] ?? [], $selectionActions));
+                // Keep the IPS capability for re-rendering a customs delivery pending in the tray.
+                $package['allowed_actions'] = array_values(array_intersect($package['allowed_actions'] ?? [],
+                    ! empty($package['customs_counter_delivery']) ? [...$selectionActions, 'DELIVER_AFTER_CUSTOMS'] : $selectionActions));
             }
             if ($smartReception) {
                 [$package] = $this->withUpuRecipientData([$package], forReception: true);
@@ -1696,8 +1722,9 @@ class PaquetesIpsController extends Controller
     {
         [$link, $key] = $this->context($request, $workflow);
         $smartReception = $workflow === 'international_emg';
+        $destinationCustomsHold = $smartReception && $request->input('action') === 'CUSTOMS_HOLD';
         $destinationCustomsStep = $smartReception && in_array($request->input('action'), ['CUSTOMS_INFO', 'CUSTOMS_RETURN'], true);
-        $actionRule = $requiredAction ?? ($smartReception ? 'EMG,CUSTOMS_INFO,CUSTOMS_RETURN' : match ($workflow) {
+        $actionRule = $requiredAction ?? ($smartReception ? implode(',', self::DESTINATION_RECEPTION_ACTIONS) : match ($workflow) {
             'delivery' => 'EMI',
             'my_delivery' => 'EDG,EMH,EMI',
             default => 'EMG,EDH,EDG,EMH,EMI',
@@ -1707,6 +1734,7 @@ class PaquetesIpsController extends Controller
             'action' => ['required', 'in:'.$actionRule],
             'confirmed' => ['required', 'accepted'],
             'customs_return_confirmed' => ['prohibited'],
+            'customs_counter_delivery_confirmed' => [\Illuminate\Validation\Rule::prohibitedIf($workflow !== 'delivery' || $request->input('action') !== 'EMI'), 'sometimes', 'accepted'],
             'customs_return_destination_confirmed' => [\Illuminate\Validation\Rule::prohibitedIf(! $smartReception || $request->input('action') !== 'CUSTOMS_RETURN'), 'sometimes', 'accepted'],
             'physical_receipt_confirmed' => ['sometimes', 'accepted'],
             'route_mismatch_confirmed' => ['sometimes', 'accepted'],
@@ -1732,10 +1760,10 @@ class PaquetesIpsController extends Controller
             'delivery_agent_cd' => ['required_if:action,HANDOVER_AGENT', 'nullable', 'string', 'size:2', 'regex:/^[A-Za-z0-9]{2}$/'],
             'customs_office_cd' => ['required_if:action,CUSTOMS_PRESENT', 'nullable', 'integer', 'min:1', 'max:32767'],
             'customs_office_type_cd' => ['required_if:action,CUSTOMS_PRESENT', 'nullable', 'string', 'max:3', 'regex:/^[A-Za-z0-9]+$/'],
-            'customs_release_status_cd' => ['required_if:action,CUSTOMS_INFO', 'nullable', 'string', 'max:3', 'regex:/^[A-Za-z0-9]+$/'],
+            'customs_release_status_cd' => ['required_if:action,CUSTOMS_INFO', 'prohibited_if:action,CUSTOMS_HOLD', 'nullable', 'string', 'max:3', 'regex:/^[A-Za-z0-9]+$/'],
         ]);
         $requiresPhysicalConfirmation = in_array($data['action'], ['EMR', 'EMG', 'CUSTOMS_RETURN'], true)
-            || ($smartReception && $data['action'] === 'CUSTOMS_INFO');
+            || ($smartReception && in_array($data['action'], ['CUSTOMS_INFO', 'CUSTOMS_HOLD'], true));
         if ($requiresPhysicalConfirmation && ! $request->boolean('physical_receipt_confirmed')) {
             return response()->json([
                 'status' => 'needs_physical_confirmation',
@@ -1856,12 +1884,19 @@ class PaquetesIpsController extends Controller
         abort_unless(! $request->boolean('route_mismatch_confirmed') || $routeMismatchReceipt, 409, 'La confirmación de ruta distinta no corresponde a este paquete.');
         abort_unless(! $routeMismatchReceipt || $request->boolean('route_mismatch_confirmed'), 422, 'Confirma que el paquete con ruta distinta llegó físicamente a esta oficina antes de intentar recibirlo.');
         $payload = $entry['payload'] ?? null;
+        if (! $payload && $workflow === 'delivery' && $data['action'] === 'EMI' && ! empty($entry['package']['customs_counter_delivery'])
+            && (empty($data['customs_counter_delivery_confirmed']) || $data['delivery_mode'] !== 'NO_DOMICILIARIA')) {
+            return response()->json([
+                'status' => 'needs_physical_confirmation',
+                'message' => 'Confirma que Aduana liberó y devolvió físicamente el envío antes de registrar la entrega por ventanilla.',
+            ], 422);
+        }
         abort_if($data['action'] === 'EMI' && ! empty($payload['customs_return_confirmed']), 409,
             'Primero debes recibir el paquete en esta oficina (evento 32). La devolución de Aduana y la baja deben registrarse por separado.');
         if ($payload && $payload['event'] !== $data['action']) {
             return response()->json(['status' => 'rejected', 'message' => 'Esta operación ya tiene una acción registrada. Mantenga la misma acción para consultar su resultado.'], 409);
         }
-        if (! $payload && in_array($data['action'], ['EMG', 'EMI'], true)) {
+        if (! $payload && in_array($data['action'], ['EMG', 'EMI', 'CUSTOMS_HOLD'], true)) {
             IpsOfficeContext::assertCurrentAssignment($link, $ips);
         }
         try {
@@ -1871,8 +1906,15 @@ class PaquetesIpsController extends Controller
                 if ($workflow === 'my_delivery') {
                     $this->assertAssignedCourierPackage($current, (string) $link->delivery_agent_cd);
                 }
+                $office = (int) $link->ips_office_cd;
+                $deliveryAfterCustoms = $workflow === 'delivery' && $data['action'] === 'EMI'
+                    && IpsDeliveryReceipt::canDeliverAfterCustoms($current, $office);
                 if ($data['action'] === 'EMI') {
-                    abort_unless(IpsDeliveryReceipt::confirmed($current, (int) $link->ips_office_cd), 409,
+                    abort_if(! empty($data['customs_counter_delivery_confirmed']) && ! $deliveryAfterCustoms, 409,
+                        'La devolución de Aduana ya no corresponde a este envío. Actualiza su estado en IPS.');
+                    abort_if($deliveryAfterCustoms && (empty($data['customs_counter_delivery_confirmed']) || $data['delivery_mode'] !== 'NO_DOMICILIARIA'), 422,
+                        'Confirma que Aduana liberó y devolvió físicamente el envío antes de registrar la entrega por ventanilla.');
+                    abort_unless($deliveryAfterCustoms || IpsDeliveryReceipt::confirmed($current, $office), 409,
                         $current['delivery_block_reason'] ?? 'Primero debes recibir el paquete en esta oficina (evento 32). Después podrás registrar la baja.');
                 }
                 $routeMismatchAttempt = $routeMismatchReceipt
@@ -1884,7 +1926,7 @@ class PaquetesIpsController extends Controller
                     ? $this->destinationReceptionActions($current, (int) $link->ips_office_cd)
                     : ($current['allowed_actions'] ?? []);
                 abort_unless(
-                    in_array($data['action'], $currentAllowedActions, true) || $routeMismatchAttempt || $deliveryAfterAttempt,
+                    in_array($data['action'], $currentAllowedActions, true) || $routeMismatchAttempt || $deliveryAfterAttempt || $deliveryAfterCustoms,
                     409,
                     'La etapa u oficina ya no permite esta acción. Actualice el paquete.'
                 );
@@ -1898,11 +1940,10 @@ class PaquetesIpsController extends Controller
                     'expected_event_cd' => $current['event_cd'], 'expected_event_at' => $current['event_at'],
                     'idempotency_key' => 'bolipost-'.Str::uuid(),
                 ];
-                if (in_array($data['action'], ['EMR', 'EMG', 'CUSTOMS_RETURN'], true)) {
+                if ($requiresPhysicalConfirmation) {
                     $payload['physical_receipt_confirmed'] = $request->boolean('physical_receipt_confirmed');
                 }
                 if ($data['action'] === 'CUSTOMS_INFO' && $smartReception) {
-                    $payload['physical_receipt_confirmed'] = $request->boolean('physical_receipt_confirmed');
                     $payload['customs_release_status_cd'] = strtoupper((string) $data['customs_release_status_cd']);
                 }
                 if ($data['action'] === 'EMG' && $routeMismatchAttempt) {
@@ -1979,6 +2020,9 @@ class PaquetesIpsController extends Controller
                     $payload['delivery_mode'] = $data['delivery_mode'];
                     if ($deliveryAfterAttempt) {
                         $payload['delivery_attempt_return_confirmed'] = true;
+                    }
+                    if ($deliveryAfterCustoms) {
+                        $payload['customs_counter_delivery_confirmed'] = true;
                     }
                 }
                 if ($data['action'] === 'EMH') {
@@ -2057,6 +2101,12 @@ class PaquetesIpsController extends Controller
                     ? 'Resultado aduanero registrado en IPS (evento 34).'
                     : ($result['message'] ?? 'Movimiento registrado correctamente en IPS.'))));
         $selection[$code]['operation_id'] = $result['operation_id'] ?? null;
+        if ($destinationCustomsHold && ($result['status'] ?? null) === 'succeeded') {
+            $selection[$code]['message'] = 'Recepción registrada en IPS (evento 34, motivo de retención 65). El envío permanece en Aduana.';
+        }
+        if (! empty($payload['customs_counter_delivery_confirmed']) && ($result['status'] ?? null) === 'succeeded') {
+            $selection[$code]['message'] = 'Devolución de Aduana (38) y entrega por ventanilla (37) registradas en IPS.';
+        }
         $result['message'] = $selection[$code]['message'];
         if (! empty($result['upu_saved'])) {
             $result['message'] .= ' Paquete registrado también en UPU de Bolipost.';
@@ -2071,7 +2121,7 @@ class PaquetesIpsController extends Controller
                 $selection[$code]['billing_add'] = $result['billing_add'];
             }
         }
-        if (($requiredAction === 'EMG' || $destinationReceiveAction || $destinationCustomsStep) && ($result['status'] ?? null) === 'succeeded') {
+        if (($requiredAction === 'EMG' || $destinationReceiveAction || $destinationCustomsStep || $destinationCustomsHold) && ($result['status'] ?? null) === 'succeeded') {
             if ($destinationCustomsStep) {
                 $next = $this->nextDestinationReception($ips, $code, (int) $link->ips_office_cd, $data['action']);
                 if (isset($next['package'])) {

@@ -32,6 +32,52 @@ class IpsReceptionAuthorizationTest extends TestCase
         return [['succeeded'], ['processing'], ['uncertain'], ['rejected']];
     }
 
+    public function test_receiving_a_customs_held_package_records_only_the_retention(): void
+    {
+        $code = 'LX088737892NL';
+        $request = $this->operationRequest(18, 'CUSTOMS_HOLD');
+        $request->merge(['codigo' => $code]);
+        $request->request->remove('physical_receipt_confirmed');
+        $pending = array_replace($this->package('CUSTOMS_HOLD'), [
+            'codigo' => $code, 'event_cd' => 31, 'state_cd' => 1, 'office_cd' => 6, 'destination_country' => '',
+        ]);
+        $held = array_replace($pending, [
+            'event_cd' => 34, 'office_cd' => 18, 'retention_reason_cd' => 65, 'allowed_actions' => ['CUSTOMS_RETURN'],
+        ]);
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('user')->once()->with(73)->andReturn($this->snapshot());
+        $ips->shouldReceive('package')->with($code, 18)->times(3)->andReturn(
+            ['package' => $pending], ['package' => $pending], ['package' => $held],
+        );
+        $ips->shouldReceive('event')->once()->with($code, Mockery::on(fn ($payload) =>
+            $payload['event'] === 'CUSTOMS_HOLD' && $payload['expected_event_cd'] === 31
+            && $payload['office_cd'] === 18 && $payload['physical_receipt_confirmed'] === true
+            && ! array_key_exists('customs_release_status_cd', $payload) && ! array_key_exists('receptacle_pid', $payload)
+        ))->andReturn(['status' => 'succeeded', 'data' => ['event_cd' => 34, 'retention_reason_cd' => 65]]);
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $tracking->shouldReceive('forget')->once()->with($code);
+        $controller = app(PaquetesIpsController::class);
+
+        $scan = $controller->addInternationalSelection($request, $ips, 'recepcion-oficina')->getData(true);
+        $this->assertSame(['CUSTOMS_HOLD'], $scan['package']['allowed_actions']);
+        $this->assertSame(422, $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getStatusCode());
+
+        $request->merge(['physical_receipt_confirmed' => true]);
+        $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+        $this->assertSame(['event_cd' => 34, 'retention_reason_cd' => 65], $result['data']);
+        $this->assertTrue($result['selection_removed']);
+        $this->assertArrayNotHasKey('reception_next', $result);
+        $this->assertDatabaseCount('paquetes_upu', 0);
+
+        try {
+            $controller->addInternationalSelection($request, $ips, 'recepcion-oficina');
+            $this->fail('Una recepción retenida ya registrada no debe volver a la bandeja.');
+        } catch (HttpException $exception) {
+            $this->assertSame(409, $exception->getStatusCode());
+            $this->assertStringContainsString('permanece en Aduana', $exception->getMessage());
+        }
+    }
+
     public function test_destination_customs_steps_keep_the_selection_and_save_upu_at_final_receipt(): void
     {
         $request = $this->operationRequest(18, 'CUSTOMS_INFO');
@@ -557,6 +603,44 @@ class IpsReceptionAuthorizationTest extends TestCase
     public static function unreceivedDeliveryPackages(): array
     {
         return [[35, 0, 18], [31, 1, 18], [34, 1, 18], [38, 0, 18], [75, 0, 18], [74, 0, 18], [36, 0, 18], [32, 0, 17]];
+    }
+
+    public function test_warehouse_confirms_customs_return_and_delivery_under_one_operation(): void
+    {
+        (require database_path('migrations/2025_06_11_195557_create_permission_tables.php'))->up();
+        $code = 'LX088737892NL';
+        $request = $this->operationRequest(18, 'EMI');
+        $request->merge(['codigo' => $code]);
+        $package = array_replace($this->package('EMI'), [
+            'codigo' => $code, 'event_cd' => 34, 'state_cd' => 1, 'destination_country' => '',
+            'retention_reason_cd' => 65, 'allowed_actions' => ['CUSTOMS_RETURN', 'DELIVER_AFTER_CUSTOMS'],
+        ]);
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('user')->once()->andReturn($this->snapshot());
+        $ips->shouldReceive('package')->twice()->with($code, 18)->andReturn(['package' => $package]);
+        $ips->shouldNotReceive('event');
+        $ips->shouldReceive('deliver')->once()->ordered()->with($code, Mockery::on(fn ($payload) =>
+            $payload['event'] === 'EMI' && $payload['expected_event_cd'] === 34
+            && $payload['customs_counter_delivery_confirmed'] === true && $payload['delivery_mode'] === 'NO_DOMICILIARIA'
+        ))->andReturn(['status' => 'processing']);
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $tracking->shouldReceive('forget')->once()->with($code);
+        $controller = app(PaquetesIpsController::class);
+
+        $selection = $controller->addDeliverySelection($request, $ips)->getData(true);
+        $this->assertTrue($selection['package']['customs_counter_delivery']);
+        $this->assertContains('EMI', $selection['package']['allowed_actions']);
+        $this->assertSame(422, $controller->operateDelivery($request, $ips, $tracking)->getStatusCode());
+
+        $request->merge(['customs_counter_delivery_confirmed' => true]);
+        $this->assertSame('processing', $controller->operateDelivery($request, $ips, $tracking)->getData(true)['status']);
+        $payload = $request->session()->get('ips_delivery_workbench.7001_office_18')[$code]['payload'];
+        $ips->shouldReceive('deliver')->once()->ordered()->with($code, $payload)->andReturn([
+            'status' => 'succeeded', 'data' => ['customs_return_event_cd' => 38, 'event_cd' => 37],
+        ]);
+        $result = $controller->operateDelivery($request, $ips, $tracking)->getData(true);
+        $this->assertSame('succeeded', $result['status']);
+        $this->assertSame(['customs_return_event_cd' => 38, 'event_cd' => 37], $result['data']);
     }
 
     #[DataProvider('unreceivedDeliveryPackages')]
