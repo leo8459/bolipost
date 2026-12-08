@@ -179,6 +179,12 @@
                                         <span class="text-muted">{{ $awaitingCustomsReturn ? 'Pendiente de devolución de Aduana' : 'Pendiente de despacho' }}</span>
                                     @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['reception_block_reason']))<span class="text-muted">No recepcionable en esta oficina</span><small class="text-warning" role="status">{{ $package['reception_block_reason'] }}</small>
                                     @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['route_mismatch_receipt']))<form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl ?? route('ips.selection.add', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">@csrf<input type="hidden" name="codigo" value="{{ $package['codigo'] }}"><button class="btn btn-sm btn-outline-warning"><i class="fas fa-exclamation-triangle"></i> Revisar recepción aquí</button></form><small class="text-warning" role="status">{{ $package['route_mismatch_note'] }}</small>
+                                    @elseif(!empty($smartReception) && !empty($package['bolivian_destination_confirmation_required']))
+                                        <form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl }}">@csrf
+                                            <input type="hidden" name="codigo" value="{{ $package['codigo'] }}">
+                                            <button class="btn btn-sm btn-outline-warning">Revisar recepción</button>
+                                        </form>
+                                        <small class="text-warning">La ruta IPS llega a esta oficina. Verifica el país de destino en el marbete.</small>
                                     @elseif(!empty($smartReception) && !empty($package['cross_office_customs_receipt_action']))
                                         <form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl }}">@csrf
                                             <input type="hidden" name="codigo" value="{{ $package['codigo'] }}">

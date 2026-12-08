@@ -170,6 +170,39 @@ class IpsReceptionAuthorizationTest extends TestCase
         $this->assertDatabaseHas('paquetes_upu', ['codigo' => 'PACKAGE01', 'destino' => 'LA PAZ', 'bandeja' => null]);
     }
 
+    public function test_receiving_a_national_sack_with_a_foreign_destination_requires_verifying_the_label(): void
+    {
+        $request = $this->operationRequest(18, 'EMG');
+        $package = array_replace($this->package('EMG', 6), [
+            'event_cd' => 13, 'state_cd' => 6, 'next_office_cd' => 18, 'origin_country' => 'TR',
+            'destination_country' => 'ES', 'allowed_actions' => [], 'bolivian_destination_confirmation_required' => true,
+        ]);
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('package')->with('PACKAGE01', 18)->twice()->andReturn(['package' => $package]);
+        $ips->shouldReceive('user')->once()->with(73)->andReturn($this->snapshot());
+        $ips->shouldReceive('event')->once()->with('PACKAGE01', Mockery::on(fn ($payload) =>
+            $payload['event'] === 'EMG' && $payload['office_cd'] === 18 && $payload['expected_event_cd'] === 13
+            && $payload['physical_receipt_confirmed'] === true && $payload['bolivian_destination_confirmed'] === true
+            && ! isset($payload['route_mismatch_confirmed'])
+        ))->andReturn(['status' => 'succeeded']);
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $tracking->shouldReceive('forget')->once()->with('PACKAGE01');
+        $controller = app(PaquetesIpsController::class);
+
+        $scan = $controller->addInternationalSelection($request, $ips, 'recepcion-oficina')->getData(true);
+        $this->assertSame(['EMG'], $scan['package']['allowed_actions']);
+        $this->assertTrue($scan['package']['bolivian_destination_confirmation_required']);
+        $pending = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina');
+        $this->assertSame(422, $pending->getStatusCode());
+        $this->assertSame('needs_destination_confirmation', $pending->getData(true)['status']);
+        $this->assertDatabaseCount('paquetes_upu', 0);
+
+        $request->merge(['bolivian_destination_confirmed' => true]);
+        $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+        $this->assertTrue($result['selection_removed']);
+        $this->assertDatabaseHas('paquetes_upu', ['codigo' => 'PACKAGE01', 'destino' => 'LA PAZ']);
+    }
+
     public static function crossDepartmentCustomsCases(): array
     {
         return [['CUSTOMS_HOLD', 1251, 34], ['CUSTOMS_RETURN', 34, 38]];

@@ -497,7 +497,8 @@ class PaquetesIpsController extends Controller
         $currentOffice = (int) ($package['operational_office_cd'] ?? $package['office_cd'] ?? -1);
         $nextOffice = isset($package['next_office_cd']) ? (int) $package['next_office_cd'] : null;
 
-        if ($officeCd > 0 && $this->isUnregisteredDestinationReceiptCandidate($package)) {
+        if (($officeCd > 0 && $this->isUnregisteredDestinationReceiptCandidate($package))
+            || $this->requiresBolivianDestinationConfirmation($package, $officeCd)) {
             return ['EMG'];
         }
 
@@ -528,6 +529,12 @@ class PaquetesIpsController extends Controller
         }
 
         return [];
+    }
+
+    private function requiresBolivianDestinationConfirmation(array $package, int $officeCd): bool
+    {
+        return $officeCd > 0 && ! empty($package['bolivian_destination_confirmation_required'])
+            && (int) ($package['next_office_cd'] ?? 0) === $officeCd;
     }
 
     private function hasRecordedCustomsHold(array $package): bool
@@ -1758,6 +1765,7 @@ class PaquetesIpsController extends Controller
             'physical_receipt_confirmed' => ['sometimes', 'accepted'],
             'route_mismatch_confirmed' => ['sometimes', 'accepted'],
             'unregistered_destination_receipt_confirmed' => [\Illuminate\Validation\Rule::prohibitedIf($request->input('action') !== 'EMG'), 'sometimes', 'accepted'],
+            'bolivian_destination_confirmed' => [\Illuminate\Validation\Rule::prohibitedIf(! $smartReception || $request->input('action') !== 'EMG'), 'sometimes', 'accepted'],
             'receipt_office_cd' => [($requiredAction === 'EMG' || $smartReception) && $request->attributes->get('ips_combined_offices') ? 'sometimes' : 'prohibited', 'integer',
                 \Illuminate\Validation\Rule::in(array_column($request->attributes->get('ips_combined_offices', []), 'office_cd'))],
             'receptacle_pid' => ['sometimes', 'uuid'],
@@ -1796,6 +1804,16 @@ class PaquetesIpsController extends Controller
         $code = strtoupper($data['codigo']);
         abort_unless(isset($selection[$code]), 422, 'Agregue el paquete a la bandeja primero.');
         $entry = $selection[$code];
+        $confirmBolivianDestination = $smartReception && $data['action'] === 'EMG'
+            && $this->requiresBolivianDestinationConfirmation($entry['package'], (int) ($entry['office_cd'] ?? $entry['package']['workbench_office_cd'] ?? 0));
+        abort_if(! empty($data['bolivian_destination_confirmed']) && ! $confirmBolivianDestination, 409,
+            'La confirmación del país de destino no corresponde a este envío.');
+        if ($confirmBolivianDestination && empty($data['bolivian_destination_confirmed']) && empty($entry['payload']['bolivian_destination_confirmed'])) {
+            return response()->json([
+                'status' => 'needs_destination_confirmation',
+                'message' => 'Verifica que el marbete indique Bolivia como país de destino y confirma antes de recibir.',
+            ], 422);
+        }
         if ($destinationCustomsStep && $entry['status'] === 'ready' && ($entry['previous_customs_step']['action'] ?? null) === $data['action']) {
             return response()->json($entry['previous_customs_step']['result']);
         }
@@ -1926,6 +1944,10 @@ class PaquetesIpsController extends Controller
                     $this->assertAssignedCourierPackage($current, (string) $link->delivery_agent_cd);
                 }
                 $office = (int) $link->ips_office_cd;
+                if ($destinationReceiveAction) {
+                    abort_unless($confirmBolivianDestination === $this->requiresBolivianDestinationConfirmation($current, $office),
+                        409, 'El país o la oficina de destino cambió en IPS. Vuelve a escanear el paquete.');
+                }
                 $deliveryAfterCustoms = $workflow === 'delivery' && $data['action'] === 'EMI'
                     && IpsDeliveryReceipt::canDeliverAfterCustoms($current, $office);
                 if ($data['action'] === 'EMI') {
@@ -1973,6 +1995,9 @@ class PaquetesIpsController extends Controller
                 }
                 if ($data['action'] === 'EMG' && $routeMismatchAttempt) {
                     $payload['route_mismatch_confirmed'] = true;
+                }
+                if ($confirmBolivianDestination) {
+                    $payload['bolivian_destination_confirmed'] = true;
                 }
                 if ($data['action'] === 'EMG' && ! empty($data['unregistered_destination_receipt_confirmed'])) {
                     abort_unless(! empty($manualDestinationReceipt) && $request->boolean('physical_receipt_confirmed'), 422,
@@ -2128,6 +2153,9 @@ class PaquetesIpsController extends Controller
         $selection[$code]['operation_id'] = $result['operation_id'] ?? null;
         if ($destinationCustomsHold && ($result['status'] ?? null) === 'succeeded') {
             $selection[$code]['message'] = 'Recepción registrada en IPS (evento 34, motivo de retención 65). El envío permanece en Aduana.';
+        }
+        if (! empty($payload['bolivian_destination_confirmed']) && ($result['status'] ?? null) === 'succeeded') {
+            $selection[$code]['message'] = 'Recepción confirmada en IPS (evento 32). Se actualizó el país de destino a Bolivia.';
         }
         if (! empty($payload['customs_counter_delivery_confirmed']) && ($result['status'] ?? null) === 'succeeded') {
             $selection[$code]['message'] = 'Devolución de Aduana (38) y entrega por ventanilla (37) registradas en IPS.';

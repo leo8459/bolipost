@@ -20,7 +20,7 @@ class Element {
 
 function setup() {
     const fields = {};
-    for (const id of ['ips-receipt-confirm-fields', 'ips-confirm-receipt-offices', 'ips-confirm-physical-receipt', 'ips-confirm-route-fields', 'ips-confirm-receipt-route', 'ips-confirm-upu-fields']) fields[id] = new Element();
+    for (const id of ['ips-receipt-confirm-fields', 'ips-confirm-receipt-offices', 'ips-confirm-physical-receipt', 'ips-confirm-route-fields', 'ips-confirm-receipt-route', 'ips-confirm-upu-fields', 'ips-confirm-bolivian-destination-label', 'ips-confirm-bolivian-destination']) fields[id] = new Element();
     const selects = () => fields['ips-confirm-receipt-offices'].children.flatMap(label => label.children);
     const upuSections = () => fields['ips-confirm-upu-fields'].querySelectorAll('fieldset[data-code]');
     const dialog = {querySelector: selector => fields[selector.slice(1)], querySelectorAll: selector => selector.startsWith('#ips-confirm-upu-fields') ? upuSections() : selects()};
@@ -42,6 +42,21 @@ test('automatic parcel selection still requires explicit physical confirmation i
     assert.equal(app.fields['ips-confirm-physical-receipt'].checked, false);
     assert.equal(app.fields['ips-confirm-receipt-route'].disabled, true);
     assert.equal(app.selects().length, 0);
+});
+
+test('a conflicting country on a national sack requires the operator to verify the label', () => {
+    const app = setup();
+    const checkbox = app.fields['ips-confirm-bolivian-destination'];
+    const label = app.fields['ips-confirm-bolivian-destination-label'];
+    app.api.prepare(app.dialog, [row([], {bolivianDestinationConfirmation: '1'})]);
+    assert.equal(label.hidden, false);
+    assert.equal(checkbox.required, true);
+    assert.equal(checkbox.checked, false);
+    checkbox.checked = true;
+    assert.equal(app.api.read(app.dialog).bolivianDestination, true);
+    app.api.prepare(app.dialog, [row([], {bolivianDestinationConfirmation: '1', status: 'uncertain'})]);
+    assert.equal(label.hidden, true);
+    assert.equal(checkbox.disabled, true);
 });
 
 test('an ambiguous route preselects the authorized office and locks the selector', () => {

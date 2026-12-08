@@ -137,6 +137,15 @@
         mismatch.disabled = !needsRouteConfirmation;
         mismatch.required = needsRouteConfirmation;
         mismatch.checked = false;
+        const destinationCheckbox = dialog.querySelector('#ips-confirm-bolivian-destination');
+        if (destinationCheckbox) {
+            const needsDestinationConfirmation = finalReceipt && rows.some(row => row.dataset.bolivianDestinationConfirmation === '1'
+                && !['processing', 'uncertain'].includes(row.dataset.status));
+            dialog.querySelector('#ips-confirm-bolivian-destination-label').hidden = !needsDestinationConfirmation;
+            destinationCheckbox.required = needsDestinationConfirmation;
+            destinationCheckbox.disabled = !needsDestinationConfirmation;
+            destinationCheckbox.checked = false;
+        }
     }
 
     function read(dialog) {
@@ -162,6 +171,7 @@
         return {
             physical: dialog.querySelector('#ips-confirm-physical-receipt').checked,
             routeMismatch: dialog.querySelector('#ips-confirm-receipt-route').checked,
+            bolivianDestination: dialog.querySelector('#ips-confirm-bolivian-destination')?.checked ?? false,
             offices,
             upu,
         };
