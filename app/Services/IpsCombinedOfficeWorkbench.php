@@ -65,7 +65,7 @@ class IpsCombinedOfficeWorkbench
         ];
     }
 
-    public function package(string $code, array $offices, string $action, ?int $receiptOffice = null): array
+    public function package(string $code, array $offices, string $action, ?int $receiptOffice = null, ?int $preferredOffice = null): array
     {
         $first = $offices[0];
         $detail = $this->ips->package($code, $first['office_cd']);
@@ -86,7 +86,11 @@ class IpsCombinedOfficeWorkbench
                 : (int) ($package['operational_office_cd'] ?? $package['office_cd'] ?? -1));
         $office = collect($offices)->firstWhere('office_cd', $officeCd);
         if (! $office && $action === 'SMART_RECEPTION' && $event === 31 && (int) ($package['state_cd'] ?? -1) === 1) {
-            $office = collect($offices)->firstWhere('office_cd', (int) ($package['next_office_cd'] ?? 0)) ?? $first;
+            $office = collect($offices)->firstWhere('office_cd', (int) ($package['next_office_cd'] ?? 0));
+        }
+        if (! $office && $action === 'SMART_RECEPTION') {
+            // Exact scans can also be checked against the operator's own office when the recorded route points elsewhere.
+            $office = collect($offices)->firstWhere('office_cd', $preferredOffice) ?? $first;
         }
         abort_unless($office, 409, 'El paquete no está encaminado ni recibido en ninguna de tus oficinas de La Paz. Revisa su ruta en IPS.');
         $package = $this->withReceiptOptions($package, $offices);

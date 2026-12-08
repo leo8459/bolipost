@@ -136,6 +136,86 @@ class IpsReceptionAuthorizationTest extends TestCase
         ]);
     }
 
+    public function test_cross_department_receipt_moves_a_previously_received_package_to_the_operators_department(): void
+    {
+        PaqueteUpu::create(['codigo' => 'PACKAGE01', 'destino' => 'SANTA CRUZ', 'bandeja' => 'SC-4']);
+        $request = $this->operationRequest(18, 'EMG');
+        $package = array_replace($this->package('EMG', 6), [
+            'event_cd' => 32, 'allowed_actions' => [], 'office_name' => 'SANTA CRUZ',
+        ]);
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('package')->with('PACKAGE01', 18)->twice()->andReturn(['package' => $package]);
+        $ips->shouldReceive('user')->once()->with(73)->andReturn($this->snapshot());
+        $ips->shouldReceive('event')->once()->with('PACKAGE01', Mockery::on(fn ($payload) =>
+            $payload['event'] === 'EMG' && $payload['office_cd'] === 18 && $payload['expected_event_cd'] === 32
+            && $payload['physical_receipt_confirmed'] === true && $payload['route_mismatch_confirmed'] === true
+        ))->andReturn(['status' => 'succeeded']);
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $tracking->shouldReceive('forget')->once()->with('PACKAGE01');
+        $controller = app(PaquetesIpsController::class);
+
+        $scan = $controller->addInternationalSelection($request, $ips, 'recepcion-oficina')->getData(true);
+        $this->assertTrue($scan['route_mismatch_receipt']);
+        $this->assertArrayNotHasKey('bandeja', $scan['package']);
+        try {
+            $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina');
+            $this->fail('Debe confirmar la recepción cruzada.');
+        } catch (HttpException $exception) {
+            $this->assertSame(422, $exception->getStatusCode());
+        }
+
+        $request->merge(['route_mismatch_confirmed' => true]);
+        $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+        $this->assertTrue($result['selection_removed']);
+        $this->assertDatabaseHas('paquetes_upu', ['codigo' => 'PACKAGE01', 'destino' => 'LA PAZ', 'bandeja' => null]);
+    }
+
+    public static function crossDepartmentCustomsCases(): array
+    {
+        return [['CUSTOMS_HOLD', 1251, 34], ['CUSTOMS_RETURN', 34, 38]];
+    }
+
+    #[DataProvider('crossDepartmentCustomsCases')]
+    public function test_cross_department_customs_receipt_preserves_the_customs_step(string $action, int $previous, int $resultEvent): void
+    {
+        $request = $this->operationRequest(18, $action);
+        $receptacle = '0c1f439a-c4be-4a45-9d19-d3c540ae116a';
+        $package = array_replace($this->package($action, 6), [
+            'event_cd' => $previous, 'state_cd' => 1, 'allowed_actions' => [], 'next_office_cd' => 14,
+            'receptacle_pid' => $receptacle, 'cross_office_customs_receipt_action' => $action,
+        ]);
+        $returned = array_replace($this->package('EMG'), ['event_cd' => 38]);
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('package')->with('PACKAGE01', 18)->twice()->andReturn(['package' => $package]);
+        if ($action === 'CUSTOMS_RETURN') {
+            $ips->shouldReceive('package')->once()->with('PACKAGE01', 18)->andReturn(['package' => $returned]);
+        }
+        $ips->shouldReceive('user')->once()->with(73)->andReturn($this->snapshot());
+        $ips->shouldReceive('event')->once()->with('PACKAGE01', Mockery::on(fn ($payload) =>
+            $payload['event'] === $action && $payload['office_cd'] === 18 && $payload['expected_event_cd'] === $previous
+            && $payload['physical_receipt_confirmed'] === true && $payload['cross_office_customs_receipt_confirmed'] === true
+            && ($payload['receptacle_pid'] ?? null) === ($action === 'CUSTOMS_RETURN' ? $receptacle : null)
+        ))->andReturn(['status' => 'succeeded', 'data' => ['event_cd' => $resultEvent]]);
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $tracking->shouldReceive('forget')->once()->with('PACKAGE01');
+        $controller = app(PaquetesIpsController::class);
+
+        $scan = $controller->addInternationalSelection($request, $ips, 'recepcion-oficina')->getData(true);
+        $this->assertSame([$action], $scan['package']['allowed_actions']);
+        $request->request->remove('physical_receipt_confirmed');
+        $this->assertSame(422, $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getStatusCode());
+        $request->merge(['physical_receipt_confirmed' => true]);
+
+        $result = $controller->operateInternational($request, $ips, $tracking, 'recepcion-oficina')->getData(true);
+        $this->assertSame($resultEvent, $result['data']['event_cd']);
+        if ($action === 'CUSTOMS_RETURN') {
+            $this->assertSame(['EMG'], $result['reception_next']['package']['allowed_actions']);
+        } else {
+            $this->assertStringContainsString('permanece en Aduana', $result['message']);
+        }
+        $this->assertDatabaseCount('paquetes_upu', 0);
+    }
+
     public function test_legacy_customs_record_skips_the_result_and_requires_physical_return(): void
     {
         $request = $this->operationRequest(18, 'CUSTOMS_RETURN');

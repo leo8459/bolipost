@@ -59,7 +59,7 @@ class IpsDestinationCreateTest extends TestCase
             'destination office only' => [31, false, true, null],
             'return available in source office' => [31, true, true, 'devolucion-aduana'],
             'sack still closed' => [31, true, false, null],
-            'returned and ready for dispatch' => [38, true, true, 'despacho-nacional'],
+            'returned and physically arrived in another office' => [38, true, true, null],
             'dispatched and eligible for destination reception' => [35, false, true, null],
         ];
     }
@@ -94,10 +94,13 @@ class IpsDestinationCreateTest extends TestCase
         $package = $data['packages']->items()[0];
         $step = $package['reception_next_step'] ?? null;
 
-        if ($event === 35) {
+        if (in_array($event, [35, 38], true)) {
             $this->assertNull($step);
             $this->assertSame(['EMG'], $package['allowed_actions']);
             $this->assertStringContainsString('class="ips-selection-add"', $html);
+            if ($event === 38) {
+                $this->assertTrue($package['route_mismatch_receipt']);
+            }
 
             return;
         }

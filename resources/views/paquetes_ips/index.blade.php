@@ -203,7 +203,7 @@
                                     <small>Dirección de IPS. Puedes editarla para guardarla en Bolipost al recibir.</small>
                                 </div>
                             @endif
-                            @if(!empty($entry['route_mismatch_receipt']))<p class="alert alert-warning py-2 px-2 mt-2 mb-2">Ruta IPS: {{ $entry['package']['next_office_name'] ?: 'otra oficina' }}. Se intentará registrar evento 32 aquí; no se agregará un evento de cambio de ruta. La operación depende de la respuesta IPS.</p>@endif
+                            @if(!empty($entry['route_mismatch_receipt']))<p class="alert alert-warning py-2 px-2 mt-2 mb-2">Última oficina o destino IPS: {{ ($entry['package']['next_office_name'] ?? '') ?: (($entry['package']['office_name'] ?? '') ?: 'otra oficina') }}. Confirma la llegada física para registrar la recepción en esta oficina.</p>@endif
                             <div class="ips-physical-receipt mt-2" @if(($workflowAction ?? '') !== 'EMR') hidden @endif>
                                 <label class="ips-receipt-confirm-label"><input class="ips-physical-receipt-confirm mr-1" type="checkbox" @checked(!empty($entry['payload']['physical_receipt_confirmed'])) @disabled(!empty($entry['payload']))> Confirmo que el envío llegó físicamente a esta oficina.</label>
                             </div>
@@ -1036,7 +1036,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (data.route_mismatch_receipt) {
             const routeNote = document.createElement('p');
             routeNote.className = 'alert alert-warning py-2 px-2 mt-2 mb-2';
-            routeNote.textContent = 'Ruta IPS: ' + (packageData.next_office_name || 'otra oficina') + '. Se intentará registrar evento 32 aquí; no se agregará un evento de cambio de ruta. La operación depende de la respuesta IPS.';
+            routeNote.textContent = 'Última oficina o destino IPS: ' + (packageData.next_office_name || packageData.office_name || 'otra oficina') + '. Confirma la llegada física para registrar la recepción en esta oficina.';
             article.querySelector('.ips-item-stage').insertAdjacentElement('afterend', routeNote);
         }
         const reasonCatalog = @json($catalog['non_delivery_reasons'] ?? []);

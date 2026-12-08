@@ -501,6 +501,11 @@ class PaquetesIpsController extends Controller
             return ['EMG'];
         }
 
+        $crossOfficeCustoms = $package['cross_office_customs_receipt_action'] ?? null;
+        if (in_array($crossOfficeCustoms, ['CUSTOMS_HOLD', 'CUSTOMS_RETURN'], true)) {
+            return [$crossOfficeCustoms];
+        }
+
         if ($event === 31 && $state === 1 && in_array('CUSTOMS_HOLD', $allowed, true)) {
             return ['CUSTOMS_HOLD'];
         }
@@ -513,7 +518,8 @@ class PaquetesIpsController extends Controller
             && in_array('CUSTOMS_INFO', $allowed, true)) {
             return ['CUSTOMS_INFO'];
         }
-        if (in_array($event, [34, 1251], true) && $state === 1 && $currentOffice === $officeCd
+        if (in_array($event, [34, 1251], true) && $state === 1
+            && ($currentOffice === $officeCd || in_array($officeCd, array_map('intval', $package['customs_return_office_cds'] ?? []), true))
             && in_array('CUSTOMS_RETURN', $allowed, true)) {
             return ['CUSTOMS_RETURN'];
         }
@@ -545,7 +551,10 @@ class PaquetesIpsController extends Controller
     private function withDestinationReceptionActions(array $package, int $officeCd): array
     {
         $package['allowed_actions'] = $this->destinationReceptionActions($package, $officeCd);
-        $package['customs_hold_recorded'] = $this->hasRecordedCustomsHold($package);
+        $package['customs_hold_recorded'] = $this->hasRecordedCustomsHold($package) && $package['allowed_actions'] === [];
+        if ($package['allowed_actions'] === [] && $this->markRouteMismatchReceipt($package, $officeCd)) {
+            $package['route_mismatch_note'] = 'Confirma la llegada física para recibir el envío en esta oficina.';
+        }
         if (in_array('EMG', $package['allowed_actions'], true) && $this->isSameOfficeSackReceipt($package, $officeCd)) {
             $package['same_office_receipt'] = true;
             unset($package['receipt_office_options'], $package['receipt_office_note']);
@@ -561,14 +570,17 @@ class PaquetesIpsController extends Controller
         $currentOffice = (int) ($package['operational_office_cd'] ?? $package['office_cd'] ?? 0);
         $nextOffice = isset($package['next_office_cd']) ? (int) $package['next_office_cd'] : null;
 
-        return ($package['destination_country'] ?? '') === 'BO'
+        return $officeCd > 0 && ($package['destination_country'] ?? '') === 'BO'
             && empty($package['terminal'])
-            && in_array($event, [13, 35, 72], true)
-            && (($event === 13 && $state === 6) || (in_array($event, [35, 72], true) && in_array($state, [0, 2, 3, 6], true)))
+            && match ($event) {
+                13 => $state === 6,
+                30, 32, 38 => $state === 0,
+                33, 35, 42, 43, 44, 71, 72 => in_array($state, [0, 2, 3, 6], true),
+                default => false,
+            }
             && $currentOffice > 0
             && $currentOffice !== $officeCd
-            && $nextOffice !== null
-            && $nextOffice !== $officeCd;
+            && (! in_array($event, [13, 35, 72], true) || $nextOffice !== $officeCd);
     }
 
     private function markRouteMismatchReceipt(array &$package, int $officeCd): bool
@@ -890,7 +902,8 @@ class PaquetesIpsController extends Controller
             } elseif ($workflowAction && $search !== '') {
                 try {
                     $package = ($combinedOffices !== []
-                        ? (new IpsCombinedOfficeWorkbench($ips))->package($search, $combinedOffices, $smartReception ? 'SMART_RECEPTION' : $workflowAction)
+                        ? (new IpsCombinedOfficeWorkbench($ips))->package($search, $combinedOffices, $smartReception ? 'SMART_RECEPTION' : $workflowAction,
+                            preferredOffice: (int) $link->ips_office_cd)
                         : $ips->package($search, (int) $link->ips_office_cd))['package'];
                     if ($smartReception) {
                         $package = $this->prepareUnregisteredDestinationReceipt($package, $combinedOffices);
@@ -1148,7 +1161,7 @@ class PaquetesIpsController extends Controller
             'EDN' => 'Agrupa solo paquetes compatibles con la misma oficina de destino.',
             'EIB' => 'Añade juntos los paquetes del mismo destino y clase a una saca nacional nueva.',
             'EMG' => $smartReception
-                ? 'Escanea el código del paquete para consultar el paso disponible en IPS.'
+                ? 'Escanea el código para registrar la llegada física en tu oficina, incluso si el historial muestra otro departamento. Los envíos retenidos permanecen en Aduana.'
                 : 'La lista normal respeta la oficina exacta de destino IPS. Al escanear un paquete encaminado a otra oficina, confirma su llegada física para intentar solo el evento 32 aquí; no se agrega un evento de cambio de ruta y la recepción queda registrada únicamente si IPS la acepta.',
             'CUSTOMS_RETURN' => 'Escanea el paquete devuelto físicamente por Aduana. Este paso registra solo el evento 38; después se encamina a la oficina de entrega, donde se registra la llegada (evento 32).',
             default => null,
@@ -1189,7 +1202,7 @@ class PaquetesIpsController extends Controller
             return $packages;
         }
         $localPackages = PaqueteUpu::query()->whereIn('codigo', $codes)
-            ->get(['codigo', 'destinatario', 'telefono', 'zona', 'bandeja'])->keyBy('codigo');
+            ->get(['codigo', 'destinatario', 'telefono', 'destino', 'zona', 'bandeja'])->keyBy('codigo');
 
         return array_map(function (array $package) use ($localPackages, $forReception): array {
             $local = $localPackages->get($package['codigo']);
@@ -1208,6 +1221,7 @@ class PaquetesIpsController extends Controller
             }
             if ($forReception) {
                 $package['upu_original_address'] = $local->zona;
+                $package['upu_original_destination'] = $local->destino;
             }
             if (filled($local->bandeja)) {
                 $package['bandeja'] = $local->bandeja;
@@ -1342,9 +1356,10 @@ class PaquetesIpsController extends Controller
             $combinedOffices = $request->attributes->get('ips_combined_offices', []);
             $smartReception = $section === 'recepcion-oficina';
             $existingReceipt = $request->session()->get($key, [])[strtoupper($data['codigo'])] ?? null;
-            $receiptOffice = ! empty($existingReceipt['route_mismatch_receipt']) ? ($existingReceipt['office_cd'] ?? null) : null;
+            $receiptOffice = ! $smartReception && ! empty($existingReceipt['route_mismatch_receipt']) ? ($existingReceipt['office_cd'] ?? null) : null;
             $package = ($combinedOffices !== []
-                ? (new IpsCombinedOfficeWorkbench($ips))->package(strtoupper($data['codigo']), $combinedOffices, $smartReception ? 'SMART_RECEPTION' : ($requiredAction ?? 'EMI'), $receiptOffice !== null ? (int) $receiptOffice : null)
+                ? (new IpsCombinedOfficeWorkbench($ips))->package(strtoupper($data['codigo']), $combinedOffices, $smartReception ? 'SMART_RECEPTION' : ($requiredAction ?? 'EMI'),
+                    $receiptOffice !== null ? (int) $receiptOffice : null, (int) $link->ips_office_cd)
                 : $ips->package(strtoupper($data['codigo']), (int) $link->ips_office_cd))['package'];
             if ($smartReception) {
                 $package = $this->prepareUnregisteredDestinationReceipt($package, $combinedOffices);
@@ -1382,7 +1397,7 @@ class PaquetesIpsController extends Controller
                 $package['needs_receipt_office'] = true;
             }
             $deliveryWorkflow = in_array($workflow, ['delivery', 'my_delivery'], true);
-            $routeMismatchReceipt = false;
+            $routeMismatchReceipt = $smartReception && ! empty($package['route_mismatch_receipt']);
             $receptaclePid = isset($data['receptacle_pid']) ? strtolower((string) $data['receptacle_pid']) : null;
             if ($smartReception && in_array('CUSTOMS_RETURN', $package['allowed_actions'] ?? [], true)) {
                 $receptaclePid = strtolower(trim((string) ($package['receptacle_pid'] ?? '')));
@@ -1404,7 +1419,7 @@ class PaquetesIpsController extends Controller
                 $this->assertAssignedCourierPackage($package, (string) $link->delivery_agent_cd);
             }
             if ($requiredAction !== null) {
-                if ($requiredAction === 'EMG'
+                if ($requiredAction === 'EMG' && ! $routeMismatchReceipt
                     && (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0) === 32) {
                     if ($request->expectsJson()) {
                         return response()->json([
@@ -1454,6 +1469,10 @@ class PaquetesIpsController extends Controller
             }
             if ($smartReception) {
                 [$package] = $this->withUpuRecipientData([$package], forReception: true);
+                if ($routeMismatchReceipt && isset($package['upu_original_destination'])
+                    && Str::upper(trim($package['upu_original_destination'])) !== Str::upper(trim((string) $request->user()->ciudad))) {
+                    unset($package['bandeja']);
+                }
             }
             $selection = $request->session()->get($key, []);
             $code = $package['codigo'];
@@ -1861,7 +1880,7 @@ class PaquetesIpsController extends Controller
         }
         if ($entry['status'] === 'succeeded') {
             if ($requiredAction === 'EMG' || $destinationReceiveAction) {
-                $this->recordUpuReceipt($code, $entry['upu_receipt'], $entry['upu_address_edit'] ?? []);
+                $this->recordUpuReceipt($code, $entry['upu_receipt'], $entry['upu_address_edit'] ?? [], $this->previousReceiptDestination($entry));
                 unset($selection[$code]);
                 $request->session()->put($key, $selection);
 
@@ -1945,6 +1964,12 @@ class PaquetesIpsController extends Controller
                 }
                 if ($data['action'] === 'CUSTOMS_INFO' && $smartReception) {
                     $payload['customs_release_status_cd'] = strtoupper((string) $data['customs_release_status_cd']);
+                }
+                if ($smartReception && ($current['cross_office_customs_receipt_action'] ?? null) === $data['action']) {
+                    if ($data['action'] === 'CUSTOMS_RETURN') {
+                        IpsOfficeContext::assertCurrentAssignment($link, $ips);
+                    }
+                    $payload['cross_office_customs_receipt_confirmed'] = true;
                 }
                 if ($data['action'] === 'EMG' && $routeMismatchAttempt) {
                     $payload['route_mismatch_confirmed'] = true;
@@ -2080,7 +2105,7 @@ class PaquetesIpsController extends Controller
         }
         if (($requiredAction === 'EMG' || $destinationReceiveAction) && ($result['status'] ?? null) === 'succeeded') {
             try {
-                $this->recordUpuReceipt($code, $selection[$code]['upu_receipt'], $selection[$code]['upu_address_edit'] ?? []);
+                $this->recordUpuReceipt($code, $selection[$code]['upu_receipt'], $selection[$code]['upu_address_edit'] ?? [], $this->previousReceiptDestination($entry));
                 $result['upu_saved'] = true;
             } catch (\Throwable $e) {
                 report($e);
@@ -2278,9 +2303,20 @@ class PaquetesIpsController extends Controller
         ];
     }
 
-    private function recordUpuReceipt(string $code, array $receipt, array $addressEdit = []): void
+    private function previousReceiptDestination(array $entry): ?string
+    {
+        return ! empty($entry['route_mismatch_receipt']) ? ($entry['package']['upu_original_destination'] ?? null) : null;
+    }
+
+    private function recordUpuReceipt(string $code, array $receipt, array $addressEdit = [], ?string $previousDestination = null): void
     {
         $package = PaqueteUpu::firstOrCreate(['codigo' => $code], $receipt);
+        if ($previousDestination !== null && Str::upper(trim($previousDestination)) !== Str::upper(trim($receipt['destino']))) {
+            PaqueteUpu::query()->whereKey($package->getKey())->where('destino', $previousDestination)->update([
+                'destino' => $receipt['destino'],
+                'bandeja' => $receipt['bandeja'] ?? null,
+            ]);
+        }
         if ($addressEdit !== [] && ! $package->wasRecentlyCreated) {
             PaqueteUpu::query()->whereKey($package->getKey())->where('zona', $addressEdit['original'])->update([
                 'zona' => $receipt['zona'],

@@ -513,12 +513,19 @@ class IpsCombinedOfficesTest extends TestCase
         ]), $ips, Mockery::mock(SitraTrackingEventsClient::class), 'recepcion-oficina');
     }
 
-    public function test_scanning_a_package_for_an_unassigned_office_never_adds_it(): void
+    public function test_scanning_a_package_for_another_department_prepares_receipt_at_the_assigned_office(): void
     {
+        $package = array_replace($this->package(20), ['allowed_actions' => []]);
         $ips = Mockery::mock(SitraIpsClient::class);
-        $ips->shouldReceive('package')->once()->with('PACKAGE20', 17)->andReturn(['package' => $this->package(20)]);
-        $this->expectException(HttpException::class);
-        app(PaquetesIpsController::class)->addInternationalSelection($this->request(['codigo' => 'PACKAGE20']), $ips, 'recepcion-oficina');
+        $ips->shouldReceive('package')->once()->with('PACKAGE20', 18)->andReturn(['package' => $package]);
+        $ips->shouldReceive('package')->once()->with('PACKAGE20', 17)->andReturn(['package' => $package]);
+        $ips->shouldNotReceive('event');
+
+        $result = app(PaquetesIpsController::class)->addInternationalSelection($this->request(['codigo' => 'PACKAGE20']), $ips, 'recepcion-oficina')->getData(true);
+
+        $this->assertTrue($result['route_mismatch_receipt']);
+        $this->assertSame(17, $result['package']['workbench_office_cd']);
+        $this->assertSame(['EMG'], $result['package']['allowed_actions']);
     }
 
     public function test_a_new_l_code_requires_the_actual_receiving_office_to_be_selected(): void
