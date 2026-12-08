@@ -625,7 +625,7 @@ class IpsReceptionAuthorizationTest extends TestCase
 
     public static function actionsInTheWrongWindow(): array
     {
-        return [['reception', 'EMI'], ['delivery', 'EMG'], ['delivery', 'EDH'], ['delivery', 'HANDOVER_AGENT'], ['delivery', 'CUSTOMS_PRESENT'], ['delivery', 'EDG'], ['delivery', 'EMH']];
+        return [['reception', 'EMI'], ['reception', 'EMH'], ['delivery', 'EMG'], ['delivery', 'EDH'], ['delivery', 'HANDOVER_AGENT'], ['delivery', 'CUSTOMS_PRESENT'], ['delivery', 'EDG']];
     }
 
     #[DataProvider('actionsInTheWrongWindow')]
@@ -711,6 +711,38 @@ class IpsReceptionAuthorizationTest extends TestCase
         $payload = $request->session()->get('ips_delivery_workbench.7001_office_18')['PACKAGE01']['payload'];
         $ips->shouldReceive('deliver')->once()->ordered()->with('PACKAGE01', $payload)->andReturn(['status' => 'succeeded']);
         $this->assertSame('succeeded', $controller->operateDelivery($request, $ips, $tracking)->getData(true)['status']);
+    }
+
+    public function test_warehouse_registers_a_failed_attempt_with_the_ips_reason_and_measure(): void
+    {
+        $request = $this->operationRequest(18, 'EMH');
+        $package = array_replace($this->package('EMH'), [
+            'event_cd' => 74, 'destination_receipt_confirmed' => true, 'allowed_actions' => ['EMI', 'EMH'],
+        ]);
+        $catalog = [
+            'non_delivery_reasons' => [['NON_DELIVERY_REASON_CD' => 2, 'NON_DELIVERY_REASON_NM' => 'Destinatario ausente']],
+            'non_delivery_measures' => [['NON_DELIVERY_MEASURE_CD' => 'A', 'NON_DELIVERY_MEASURE_NM' => 'Nuevo intento']],
+        ];
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('user')->once()->with(73)->andReturn($this->snapshot());
+        $ips->shouldReceive('deliveryCatalog')->once()->with(18)->andReturn($catalog);
+        $ips->shouldReceive('package')->twice()->with('PACKAGE01', 18)->andReturn(['package' => $package]);
+        $ips->shouldReceive('event')->once()->with('PACKAGE01', Mockery::on(fn ($payload) =>
+            $payload['event'] === 'EMH' && $payload['expected_event_cd'] === 74
+            && $payload['non_delivery_reason'] === 2 && $payload['non_delivery_measure'] === 'A'
+        ))->andReturn(['status' => 'succeeded', 'data' => ['event_cd' => 36]]);
+        $ips->shouldNotReceive('deliver');
+        $tracking = Mockery::mock(SitraTrackingEventsClient::class);
+        $tracking->shouldReceive('forget')->once()->with('PACKAGE01');
+        $controller = app(PaquetesIpsController::class);
+
+        $selection = $controller->addDeliverySelection($request, $ips)->getData(true);
+        $this->assertContains('EMH', $selection['package']['allowed_actions']);
+        $this->assertSame($catalog, $selection['attempt_catalog']);
+        $request->merge(['non_delivery_reason' => 2, 'non_delivery_measure' => 'A']);
+        $result = $controller->operateDelivery($request, $ips, $tracking)->getData(true);
+        $this->assertSame('succeeded', $result['status']);
+        $this->assertSame(36, $result['data']['event_cd']);
     }
 
     public static function unreceivedDeliveryPackages(): array

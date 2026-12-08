@@ -40,6 +40,8 @@ class PaquetesIpsController extends Controller
 
     private const DESTINATION_RECEPTION_ACTIONS = ['CUSTOMS_HOLD', 'CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG'];
 
+    private const WAREHOUSE_DELIVERY_ACTIONS = ['EMH', 'EMI'];
+
     private const DELIVERY_ACTION_LABELS = [
         'EDH' => 'Dejar disponible para retiro',
         'HANDOVER_AGENT' => 'Entregar paquete al cartero',
@@ -793,7 +795,7 @@ class PaquetesIpsController extends Controller
         $localPackageSearch = $pendingDelivery && ($bandejaSearch !== '' || ($recipientSearch !== '' && ! $deliveryCodeSearch));
         $smartReception = $section === 'recepcion-oficina';
         $workbenchActions = $workflowAction ? ($smartReception ? self::DESTINATION_RECEPTION_ACTIONS : [$workflowAction])
-            : ($courierOnly ? ['EDG', 'EMH', 'EMI'] : ($deliveryOnly ? ['EMI'] : null));
+            : ($courierOnly ? ['EDG', 'EMH', 'EMI'] : ($deliveryOnly ? self::WAREHOUSE_DELIVERY_ACTIONS : null));
         if ($courierOnly) {
             $emptyMessage = 'No tienes paquetes asignados pendientes de salida o en reparto.';
         }
@@ -914,14 +916,8 @@ class PaquetesIpsController extends Controller
                         : $ips->package($search, (int) $link->ips_office_cd))['package'];
                     if ($smartReception) {
                         $package = $this->prepareUnregisteredDestinationReceipt($package, $combinedOffices);
-                        $receptionOffice = (int) ($package['workbench_office_cd'] ?? $link->ips_office_cd);
-                        $package = $this->withDestinationReceptionActions($package, $receptionOffice);
                     }
-                    if (array_intersect($workbenchActions ?? [], $package['allowed_actions'] ?? []) !== []) {
-                        $items = collect([$package]);
-                        $total = 1;
-                    } elseif ($smartReception) {
-                        $package['reception_block_reason'] = $this->destinationReceptionBlockReason($package, (int) ($package['workbench_office_cd'] ?? $link->ips_office_cd));
+                    if ($smartReception || array_intersect($workbenchActions ?? [], $package['allowed_actions'] ?? []) !== []) {
                         $items = collect([$package]);
                         $total = 1;
                     } elseif ($workflowAction === 'EMG') {
@@ -1038,6 +1034,12 @@ class PaquetesIpsController extends Controller
             $receptionOffice = (int) ($link->ips_office_cd ?? 0);
             $items = $items->map(function ($package) use ($receptionOffice, $request, $readOnly) {
                 $officeCd = (int) ($package['workbench_office_cd'] ?? $receptionOffice);
+                if (IpsDeliveryReceipt::canDeliverAfterAttempt($package, $officeCd)
+                    && InternationalMenuAcl::userCanAccess($request->user(), InternationalMenuAcl::permissionForWarehouseView('por-entregar'))) {
+                    $package['delivery_after_attempt_url'] = route('internacional.warehouse', [
+                        'warehouseView' => 'por-entregar', 'office_cd' => $officeCd, 'recipient_address_q' => $package['codigo'],
+                    ]);
+                }
                 $package = $this->withDestinationReceptionActions($package, $officeCd);
                 if ($package['allowed_actions'] === []) {
                     $package['reception_block_reason'] = $this->destinationReceptionBlockReason($package, $officeCd);
@@ -1087,7 +1089,7 @@ class PaquetesIpsController extends Controller
         if (! $readOnly && ! $error && (! $deliveryOnly || $selectionNeedsDeliveryCatalog || $resultNeedsDeliveryCatalog)) {
             try {
                 $officeCd = (int) $link->ips_office_cd;
-                $catalog = Cache::remember('sitra:ips:delivery-catalog:v4:office:'.$officeCd, now()->addMinutes(5), fn () => $ips->deliveryCatalog($officeCd)) + $catalog;
+                $catalog = $this->deliveryCatalog($ips, $officeCd) + $catalog;
             } catch (\Throwable) {
                 // Keep package lookup available if the optional attempt catalog is unavailable.
             }
@@ -1143,10 +1145,10 @@ class PaquetesIpsController extends Controller
             ? ($smartReception ? array_intersect_key(self::ACTIONS, array_flip(self::DESTINATION_RECEPTION_ACTIONS)) : [$workflowAction => self::ACTIONS[$workflowAction]])
             : ($courierOnly
                 ? array_intersect_key(self::DELIVERY_ACTION_LABELS, array_flip(['EDG', 'EMH', 'EMI']))
-                : ($deliveryOnly ? array_intersect_key(self::DELIVERY_ACTION_LABELS, ['EMI' => true]) : array_intersect_key(self::ACTIONS, array_flip(['EMG', 'EDH', 'EDG', 'EMH', 'EMI']))));
+                : ($deliveryOnly ? array_intersect_key(self::DELIVERY_ACTION_LABELS, array_flip(self::WAREHOUSE_DELIVERY_ACTIONS)) : array_intersect_key(self::ACTIONS, array_flip(['EMG', 'EDH', 'EDG', 'EMH', 'EMI']))));
         $deliveryActionLabels = $courierOnly
             ? array_intersect_key(self::DELIVERY_ACTION_LABELS, array_flip(['EDG', 'EMH', 'EMI']))
-            : ($deliveryOnly ? array_intersect_key(self::DELIVERY_ACTION_LABELS, ['EMI' => true]) : self::DELIVERY_ACTION_LABELS);
+            : ($deliveryOnly ? array_intersect_key(self::DELIVERY_ACTION_LABELS, array_flip(self::WAREHOUSE_DELIVERY_ACTIONS)) : self::DELIVERY_ACTION_LABELS);
         $selectionWorkflow = $courierOnly ? 'my_delivery' : 'delivery';
         $selectionAddUrl = $workflowAction
             ? route('internacional.workflow.selection.add', IpsOfficeContext::parameters($request, ['section' => $section]))
@@ -1195,6 +1197,11 @@ class PaquetesIpsController extends Controller
         }
 
         return view('paquetes_ips.index', $viewData);
+    }
+
+    private function deliveryCatalog(SitraIpsClient $ips, int $office): array
+    {
+        return Cache::remember('sitra:ips:delivery-catalog:v4:office:'.$office, now()->addMinutes(5), fn () => $ips->deliveryCatalog($office));
     }
 
     public function warehouse(Request $request, SitraIpsClient $ips, string $warehouseView)
@@ -1463,7 +1470,7 @@ class PaquetesIpsController extends Controller
             if ($deliveryWorkflow) {
                 $allowedDeliveryActions = $workflow === 'my_delivery'
                     ? ['EDG', 'EMH', 'EMI']
-                    : ['EMI'];
+                    : self::WAREHOUSE_DELIVERY_ACTIONS;
                 abort_unless(array_intersect($allowedDeliveryActions, $package['allowed_actions'] ?? []) !== [], 409,
                     $package['delivery_block_reason'] ?? 'IPS no habilita movimientos de distribución para este paquete y oficina. Actualiza el listado.');
             }
@@ -1483,6 +1490,13 @@ class PaquetesIpsController extends Controller
             }
             $selection = $request->session()->get($key, []);
             $code = $package['codigo'];
+            $attemptCatalog = [];
+            if ($request->expectsJson() && $workflow === 'delivery'
+                && in_array('EMH', $package['allowed_actions'] ?? [], true)) {
+                $attemptCatalog = ['attempt_catalog' => array_intersect_key($this->deliveryCatalog($ips, $office), [
+                    'non_delivery_reasons' => true, 'non_delivery_measures' => true,
+                ])];
+            }
             if (isset($selection[$code]) && ! ($smartReception && $selection[$code]['status'] === 'rejected')) {
                 if ($requiredAction === 'CUSTOMS_RETURN'
                     && strtolower((string) ($selection[$code]['receptacle_pid'] ?? '')) !== $receptaclePid) {
@@ -1500,7 +1514,7 @@ class PaquetesIpsController extends Controller
                         'route_mismatch_receipt' => ! empty($selection[$code]['route_mismatch_receipt']),
                         'count' => count($selection),
                         'remove_url' => $removeRoute,
-                    ]);
+                    ] + $attemptCatalog);
                 }
                 return back()->with('success', 'El paquete ya está en la bandeja.');
             }
@@ -1525,7 +1539,7 @@ class PaquetesIpsController extends Controller
                     : route($workflow === 'my_delivery' ? 'internacional.my-delivery.selection.remove' : ($workflow === 'delivery' ? 'internacional.selection.remove' : 'ips.selection.remove'), IpsOfficeContext::parameters($request, ['codigo' => $code]));
 
                 return response()->json(['code' => $code, 'package' => $package, 'receptacle_pid' => $receptaclePid, 'route_mismatch_receipt' => $routeMismatchReceipt, 'count' => count($selection), 'remove_url' => $removeRoute]
-                    + ($discardedCode !== null ? ['discarded_code' => $discardedCode] : []));
+                    + $attemptCatalog + ($discardedCode !== null ? ['discarded_code' => $discardedCode] : []));
             }
 
             return back()->with('success', 'Paquete guardado en la bandeja.');
@@ -1751,7 +1765,7 @@ class PaquetesIpsController extends Controller
         $destinationCustomsHold = $smartReception && $request->input('action') === 'CUSTOMS_HOLD';
         $destinationCustomsStep = $smartReception && in_array($request->input('action'), ['CUSTOMS_INFO', 'CUSTOMS_RETURN'], true);
         $actionRule = $requiredAction ?? ($smartReception ? implode(',', self::DESTINATION_RECEPTION_ACTIONS) : match ($workflow) {
-            'delivery' => 'EMI',
+            'delivery' => implode(',', self::WAREHOUSE_DELIVERY_ACTIONS),
             'my_delivery' => 'EDG,EMH,EMI',
             default => 'EMG,EDH,EDG,EMH,EMI',
         });
@@ -1933,7 +1947,8 @@ class PaquetesIpsController extends Controller
         if ($payload && $payload['event'] !== $data['action']) {
             return response()->json(['status' => 'rejected', 'message' => 'Esta operación ya tiene una acción registrada. Mantenga la misma acción para consultar su resultado.'], 409);
         }
-        if (! $payload && in_array($data['action'], ['EMG', 'EMI', 'CUSTOMS_HOLD'], true)) {
+        if (! $payload && (in_array($data['action'], ['EMG', 'EMI', 'CUSTOMS_HOLD'], true)
+            || ($workflow === 'delivery' && $data['action'] === 'EMH'))) {
             IpsOfficeContext::assertCurrentAssignment($link, $ips);
         }
         try {

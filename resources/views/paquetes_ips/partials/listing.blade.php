@@ -116,6 +116,7 @@
                                 $address = $package['address'] ?? null;
                                 $packageEvent = (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0);
                                 $selectionStatus = $selection[$package['codigo']]['status'] ?? null;
+                                $recordedAttempt = $selectionStatus === 'succeeded' && ($selection[$package['codigo']]['payload']['event'] ?? null) === 'EMH';
                                 $displayStageLabel = ($workflowAction ?? '') === 'EMG'
                                     ? match ($packageEvent) {
                                         13 => 'En saca nacional · en tránsito',
@@ -163,12 +164,14 @@
                                 <td><span class="badge badge-{{ $package['stage']['tone'] }}">{{ $displayStageLabel }}</span><small>{{ !empty($package['event_at_local']) ? \Illuminate\Support\Carbon::parse($package['event_at_local'])->format('d/m/Y H:i') : 'Hora local no informada' }}</small>@if(!empty($package['reception_block_reason']))<small>Evento {{ $package['operational_event_cd'] ?? $package['event_cd'] }} · estado IPS {{ $package['state_cd'] ?? 'no informado' }}</small>@endif</td>
                                 @endif
                                 <td class="ips-action-cell">
-                                    @if($readOnly ?? false)<span class="text-muted">Solo consulta</span>
+                                    @if(!empty($package['delivery_after_attempt_url']))
+                                        <a class="btn btn-sm btn-outline-success" href="{{ $package['delivery_after_attempt_url'] }}">Entregar directamente</a>
+                                    @elseif($readOnly ?? false)<span class="text-muted">Solo consulta</span>
                                     @elseif($directReception && (in_array($selectionStatus, ['processing', 'uncertain'], true) || ($selectionStatus === 'ready' && ($packageEvent !== 32 || !empty($package['route_mismatch_receipt'])))))
                                         <button type="button" class="btn btn-sm btn-outline-primary ips-review-reception" data-code="{{ $package['codigo'] }}">Revisar recepción</button>
                                     @elseif(($workflowAction ?? '') === 'EMG' && $packageEvent === 32 && empty($package['route_mismatch_receipt']))<button type="button" class="btn btn-sm btn-outline-success ips-already-received" data-code="{{ $package['codigo'] }}"><i class="fas fa-check"></i> Ya recibido</button>
                                     @elseif(!empty($package['customs_hold_recorded']))<span class="text-success">Recepción registrada</span><small role="status">{{ $package['reception_block_reason'] }}</small>
-                                    @elseif(!$directReception && isset($selection[$package['codigo']]))<span class="text-success"><i class="fas fa-check" aria-hidden="true"></i> {{ $pendingDelivery && $selectionStatus === 'succeeded' ? 'Entrega registrada' : 'En bandeja' }}</span>
+                                    @elseif(!$directReception && isset($selection[$package['codigo']]))<span class="text-success"><i class="fas fa-check" aria-hidden="true"></i> {{ $recordedAttempt ? 'Intento registrado' : ($pendingDelivery && $selectionStatus === 'succeeded' ? 'Entrega registrada' : 'En bandeja') }}</span>
                                     @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['receipt_office_options']))
                                         <form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl }}">@csrf
                                             <input type="hidden" name="codigo" value="{{ $package['codigo'] }}">

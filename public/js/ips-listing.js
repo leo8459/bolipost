@@ -47,9 +47,13 @@
         return codeCell?.closest('tr')?.querySelector('.ips-action-cell');
     }
 
-    function showDeliveryRegistered(code) {
+    function showDeliveryResult(code, label) {
         const cell = packageActionCell(code);
-        if (cell) cell.innerHTML = '<span class="text-success"><i class="fas fa-check" aria-hidden="true"></i> Entrega registrada</span>';
+        if (!cell) return;
+        const result = document.createElement('span');
+        result.className = 'text-success';
+        result.textContent = label;
+        cell.replaceChildren(result);
     }
 
     async function load(url, push = true, selectionMessage = '', replace = false) {
@@ -307,12 +311,13 @@
         event.preventDefault();
         load(new URL(link.href, location.href));
     });
-    window.addEventListener('ips:delivery-registered', event => showDeliveryRegistered(event.detail.code));
+    window.addEventListener('ips:delivery-registered', event => showDeliveryResult(event.detail.code, 'Entrega registrada'));
+    window.addEventListener('ips:delivery-attempt-registered', event => showDeliveryResult(event.detail.code, 'Intento registrado'));
     window.addEventListener('ips:selection-removed', event => {
         const code = event.detail?.code;
         if (!code) return;
         if (event.detail.delivered) {
-            showDeliveryRegistered(code);
+            showDeliveryResult(code, 'Entrega registrada');
             return;
         }
         const cell = packageActionCell(code);

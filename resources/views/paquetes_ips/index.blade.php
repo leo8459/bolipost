@@ -118,7 +118,7 @@
                     @if($courierOnly)<p>Registra la salida al iniciar el recorrido. Al finalizar, confirma la entrega o registra el intento fallido.</p>@endif
                     @php($deliveryActionGroups = $courierOnly
                         ? ['Reparto' => [['action' => 'EDG', 'label' => 'Registrar salida a reparto'], ['action' => 'EMH', 'label' => 'Registrar intento fallido']], 'Entrega final' => [['action' => 'EMI', 'label' => 'Confirmar entrega al destinatario']]]
-                        : ['Entrega final' => [['action' => 'EMI', 'label' => 'Confirmar entrega al destinatario']]])
+                        : ['Registrar resultado' => [['action' => 'EMI', 'label' => 'Confirmar entrega al destinatario'], ['action' => 'EMH', 'label' => 'Registrar intento fallido']]])
                     <section class="ips-delivery-actions" aria-label="Acciones disponibles según la etapa">
                         <h3 class="ips-action-heading">{{ $courierOnly ? 'Elige el siguiente paso' : 'Registrar entrega de paquetes recibidos' }}</h3>
                         <div id="ips-delivery-action-groups" class="ips-delivery-action-groups">
@@ -193,7 +193,7 @@
                             <div class="d-flex align-items-center" @if(!empty($entry['package']['customs_counter_delivery'])) data-customs-counter-delivery @endif><input class="ips-choice mr-2" type="checkbox" aria-label="Seleccionar {{ $code }}" @if($deliveryOnly && !$officeDelivery) hidden @endif><strong>{{ $code }}</strong>
                                 @unless(in_array($entry['status'],['processing','uncertain'],true))<form class="ml-auto ips-selection-remove" method="POST" action="{{ route($selectionRemoveRouteName, \App\Support\IpsOfficeContext::parameters(request(), ($workflowAction ?? null) ? (['section' => $section, 'codigo' => $code] + (($workflowAction === 'CUSTOMS_RETURN' && !empty($entry['receptacle_pid'])) ? ['receptacle_pid' => $entry['receptacle_pid']] : [])) : ['codigo' => $code])) }}">@csrf @method('DELETE')<button type="submit" class="btn btn-sm text-muted" aria-label="Quitar {{ $code }}"><i class="fas fa-times"></i></button></form>@endunless
                             </div>
-                            <small class="ips-item-stage">{{ $officeDelivery && $entry['status'] === 'succeeded' ? 'Entrega registrada' : 'Etapa actual · '.$entry['package']['stage']['label'] }}</small>
+                            <small class="ips-item-stage">@if($officeDelivery && $entry['status'] === 'succeeded'){{ ($entry['payload']['event'] ?? null) === 'EMH' ? 'Intento de entrega fallido' : 'Entrega registrada' }}@else Etapa actual · {{ $entry['package']['stage']['label'] }}@endif</small>
                             @if(!empty($entry['package']['workbench_office_name']))<small class="ips-item-office"><i class="fas fa-building mr-1" aria-hidden="true"></i>{{ !empty($entry['needs_receipt_office']) ? 'Oficina de recepción asignada automáticamente' : $entry['package']['workbench_office_name'] }}</small>@endif
                             @if(($workflowAction ?? '') === 'EMG')
                                 <div class="ips-upu-zone-fields mt-2">
@@ -874,7 +874,10 @@ document.addEventListener('DOMContentLoaded', () => {
                 mode.value = 'NO_DOMICILIARIA';
                 mode.querySelector('option[value="DOMICILIARIA"]').disabled = true;
             }
-            row.querySelector('.ips-attempt-fields').hidden = action.value !== 'EMH';
+            const showAttemptFields = action.value === 'EMH' && enabled;
+            row.querySelector('.ips-attempt-fields').hidden = !showAttemptFields;
+            row.querySelector('.ips-nondelivery-reason').required = showAttemptFields;
+            row.querySelector('.ips-nondelivery-measure').required = showAttemptFields;
             const receiptFields = row.querySelector('.ips-physical-receipt');
             const receiptConfirm = row.querySelector('.ips-physical-receipt-confirm');
             receiptFields.hidden = true;
@@ -1041,8 +1044,8 @@ document.addEventListener('DOMContentLoaded', () => {
             routeNote.textContent = 'Última oficina o destino IPS: ' + (packageData.next_office_name || packageData.office_name || 'otra oficina') + '. Confirma la llegada física para registrar la recepción en esta oficina.';
             article.querySelector('.ips-item-stage').insertAdjacentElement('afterend', routeNote);
         }
-        const reasonCatalog = @json($catalog['non_delivery_reasons'] ?? []);
-        const measureCatalog = @json($catalog['non_delivery_measures'] ?? []);
+        const reasonCatalog = data.attempt_catalog?.non_delivery_reasons ?? @json($catalog['non_delivery_reasons'] ?? []);
+        const measureCatalog = data.attempt_catalog?.non_delivery_measures ?? @json($catalog['non_delivery_measures'] ?? []);
         const itemConditionCatalog = @json($catalog['item_conditions'] ?? []);
         const appendOptions = (select, items, idKey, labelKey) => items.forEach(item => {
             const option = document.createElement('option'); option.value = item[idKey]; option.textContent = item[labelKey]; select.appendChild(option);
@@ -1102,7 +1105,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!response.ok || !result.removed) throw new Error(result.message || 'No se pudo quitar el paquete.');
             rows = rows.filter(row => row !== article); article.remove();
             if (trayCount) trayCount.textContent = result.count + '/50 en bandeja';
-            const delivered = Boolean(officeDeliveryInstructions) && article.dataset.status === 'succeeded';
+            const delivered = Boolean(officeDeliveryInstructions) && article.dataset.status === 'succeeded' && article.dataset.payloadAction === 'EMI';
             window.dispatchEvent(new CustomEvent('ips:selection-removed', {detail: {...result, delivered}}));
             update();
         } catch (error) { button.disabled = false; progress.textContent = error.message; }
@@ -1184,6 +1187,11 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         for (const row of selected) {
             if (action.value === 'EMR' && !row.querySelector('.ips-package-condition').value) { row.querySelector('.ips-package-condition').reportValidity(); return; }
+            if (action.value === 'EMH') {
+                const reason = row.querySelector('.ips-nondelivery-reason');
+                const measure = row.querySelector('.ips-nondelivery-measure');
+                if (!reason.reportValidity() || !measure.reportValidity()) return;
+            }
         }
         if (deliveryAgentSelect && action.value === 'HANDOVER_AGENT' && !deliveryAgentSelect.value) {
             deliveryAgentSelect?.reportValidity();
@@ -1253,8 +1261,8 @@ document.addEventListener('DOMContentLoaded', () => {
             window.IpsReceiptConfirmation.prepare(dialog, selected, workspaceRoot?.dataset.upuDestination || '',
                 workspaceRoot?.dataset.receiptPreferredOffice || '', action.value === 'EMG');
         }
-        const confirmationTitles = {EMI: 'Confirmar entrega al destinatario', EMG: 'Confirmar recepción de paquetes', CUSTOMS_INFO: 'Registrar resultado de Aduana', CUSTOMS_RETURN: 'Confirmar devolución física de Aduana', CUSTOMS_HOLD: 'Recibir y mantener en Aduana'};
-        const confirmationLabels = {EMI: 'Sí, registrar entrega', EMG: 'Sí, recibir y registrar UPU', CUSTOMS_INFO: 'Registrar resultado (34)', CUSTOMS_RETURN: 'Registrar devolución (38)', CUSTOMS_HOLD: 'Confirmar recepción (34)'};
+        const confirmationTitles = {EMI: 'Confirmar entrega al destinatario', EMH: 'Confirmar intento de entrega fallido', EMG: 'Confirmar recepción de paquetes', CUSTOMS_INFO: 'Registrar resultado de Aduana', CUSTOMS_RETURN: 'Confirmar devolución física de Aduana', CUSTOMS_HOLD: 'Recibir y mantener en Aduana'};
+        const confirmationLabels = {EMI: 'Sí, registrar entrega', EMH: 'Sí, registrar intento', EMG: 'Sí, recibir y registrar UPU', CUSTOMS_INFO: 'Registrar resultado (34)', CUSTOMS_RETURN: 'Registrar devolución (38)', CUSTOMS_HOLD: 'Confirmar recepción (34)'};
         document.getElementById('ips-confirm-title').textContent = confirmationTitles[action.value] || 'Confirmar movimiento';
         confirmSubmit.textContent = confirmationLabels[action.value] || 'Confirmar y registrar';
         document.getElementById('ips-confirm-description').textContent = customsHold
@@ -1410,6 +1418,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (officeDeliveryInstructions && chosenAction === 'EMI') {
                         row.querySelector('.ips-item-stage').textContent = 'Entrega registrada';
                         window.dispatchEvent(new CustomEvent('ips:delivery-registered', {detail: {code: row.dataset.code}}));
+                    }
+                    if (officeDeliveryInstructions && chosenAction === 'EMH') {
+                        row.querySelector('.ips-item-stage').textContent = 'Intento de entrega fallido';
+                        window.dispatchEvent(new CustomEvent('ips:delivery-attempt-registered', {detail: {code: row.dataset.code}}));
                     }
                 }
                 const nextPackage = result.reception_next?.package;

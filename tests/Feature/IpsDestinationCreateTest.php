@@ -126,28 +126,30 @@ class IpsDestinationCreateTest extends TestCase
     public function test_reception_and_delivery_views_show_only_their_own_actions(): void
     {
         foreach (['reception', 'delivery'] as $window) {
-            $request = $this->request();
+            $code = 'LW945318163DE';
+            $request = $this->request([$window === 'reception' ? 'q' : 'recipient_address_q' => $code]);
             $this->actingAs($request->user());
             config()->set('adminlte.filters', []);
             config()->set('adminlte.menu', []);
             $ips = Mockery::mock(SitraIpsClient::class);
-            $ips->shouldReceive('packages')->once()->andReturn(['data' => [[
-                'codigo' => 'LW945318163DE', 'event_cd' => $window === 'reception' ? 35 : 32,
+            $ips->shouldReceive('package')->once()->with($code, 17)->andReturn(['package' => [
+                'codigo' => $code, 'event_cd' => $window === 'reception' ? 35 : 74,
                 'office_cd' => 17, 'state_cd' => 0, 'destination_country' => 'BO',
+                'destination_receipt_confirmed' => $window === 'delivery',
                 'local_id' => '', 'recipient' => 'Destinatario', 'phone' => null, 'city' => 'La Paz',
                 'address' => 'Calle de prueba', 'office_name' => 'La Paz', 'next_office_name' => '',
                 'weight_kg' => 0.140, 'mail_class' => 'U', 'dutiable_ind' => null,
                 'stage' => ['label' => 'Paquete de prueba', 'tone' => 'info'],
-                'allowed_actions' => ['EMG', 'EMI', 'EDH', 'HANDOVER_AGENT'],
-            ]], 'meta' => ['total' => 1]]);
+                'allowed_actions' => $window === 'reception' ? ['EMG'] : ['EMI', 'EMH'],
+            ]]);
             $ips->shouldReceive('deliveryCatalog')->andReturn([]);
             $controller = app(PaquetesIpsController::class);
             $view = $window === 'reception'
                 ? $controller->index($request, $ips, 'recepcion-oficina')
                 : $controller->warehouse($request, $ips, 'por-entregar');
-            $expected = $window === 'reception' ? 'EMG' : 'EMI';
-            $this->assertSame([$expected], array_keys($view->getData()['actions']));
-            $this->assertSame([$expected], $view->getData()['packages']->items()[0]['allowed_actions']);
+            $expected = $window === 'reception' ? ['CUSTOMS_HOLD', 'CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG'] : ['EMH', 'EMI'];
+            $this->assertEqualsCanonicalizing($expected, array_keys($view->getData()['actions']));
+            $this->assertEqualsCanonicalizing($window === 'reception' ? ['EMG'] : $expected, $view->getData()['packages']->items()[0]['allowed_actions']);
             $html = $view->with('errors', new \Illuminate\Support\ViewErrorBag)->render();
             $document = new \DOMDocument;
             $previous = libxml_use_internal_errors(true);
@@ -162,15 +164,41 @@ class IpsDestinationCreateTest extends TestCase
             foreach ($xpath->query('//select[@id="ips-action"]/option[@value!=""]') as $option) {
                 $options[] = $option->getAttribute('value');
             }
-            $this->assertSame([$expected], $options);
+            $this->assertEqualsCanonicalizing($expected, $options);
             $buttons = [];
             foreach ($xpath->query('//button[@data-action]') as $button) {
                 $buttons[] = $button->getAttribute('data-action');
             }
-            $this->assertSame($window === 'reception' ? [] : ['EMI'], $buttons);
+            $this->assertSame($window === 'reception' ? [] : ['EMI', 'EMH'], $buttons);
             $this->assertStringContainsString('/internacional/recepcion-oficina', $html);
             $this->assertStringContainsString('/internacional/almacen/por-entregar', $html);
         }
+    }
+
+    public function test_reception_search_links_a_failed_attempt_to_the_delivery_bench(): void
+    {
+        $code = 'UD764491350MY';
+        $request = $this->request(['q' => $code, 'office_cd' => 14]);
+        $request->user()->ipsLink->ips_office_cd = 14;
+        $this->actingAs($request->user());
+        $ips = Mockery::mock(SitraIpsClient::class);
+        $ips->shouldReceive('package')->once()->with($code, 14)->andReturn(['package' => [
+            'codigo' => $code, 'event_cd' => 36, 'office_cd' => 14, 'state_cd' => 0,
+            'destination_country' => 'BO', 'destination_receipt_confirmed' => true,
+            'local_id' => '', 'recipient' => null, 'phone' => null, 'city' => null, 'address' => null,
+            'office_name' => 'SUCRE', 'next_office_name' => '', 'weight_kg' => null, 'mail_class' => 'U',
+            'stage' => ['label' => 'Intento de entrega fallido', 'tone' => 'warning'],
+            'allowed_actions' => ['DELIVER_AFTER_ATTEMPT'],
+        ]]);
+        $ips->shouldReceive('deliveryCatalog')->with(14)->andReturn([]);
+        $ips->shouldNotReceive('event');
+
+        $data = app(PaquetesIpsController::class)->index($request, $ips, 'recepcion-oficina')->getData();
+        $html = view('paquetes_ips.partials.listing', $data)->render();
+        $url = route('internacional.warehouse', ['warehouseView' => 'por-entregar', 'office_cd' => 14, 'recipient_address_q' => $code]);
+        $this->assertStringContainsString(e($url), $html);
+        $this->assertStringContainsString('Entregar directamente', $html);
+        $this->assertStringNotContainsString('class="ips-selection-add"', $html);
     }
 
     public function test_missing_l_code_offers_ips_registration_in_the_destination_office(): void
