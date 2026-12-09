@@ -857,7 +857,7 @@ class FacturacionCartService
         return $cart ?: throw new \RuntimeException('No se pudo guardar los paquetes internacionales en el carrito.');
     }
 
-    public function addScannedItemByCode(User $user, string $codigo, ?string $selectedType = null, ?int $selectedRecordId = null, bool $confirmarReagregar = false): array
+    public function addScannedItemByCode(User $user, SitraIpsClient $ipsClient, string $codigo, ?string $selectedType = null, ?int $selectedRecordId = null, bool $confirmarReagregar = false): array
     {
         $this->assertFacturacionPermission($user);
 
@@ -872,7 +872,7 @@ class FacturacionCartService
                 throw new \RuntimeException('El indicador S10 ' . $s10['service_indicator'] . ' requiere revisar manualmente el concepto de facturacion.');
             }
 
-            return $this->addScannedInternationalS10($user, $s10, $confirmarReagregar);
+            return $this->addScannedInternationalS10($user, $s10, $confirmarReagregar, $ipsClient);
         }
 
         $matches = collect();
@@ -1040,7 +1040,7 @@ class FacturacionCartService
         ];
     }
 
-    private function addScannedInternationalS10(User $user, array $suggestion, bool $confirmarReagregar): array
+    private function addScannedInternationalS10(User $user, array $suggestion, bool $confirmarReagregar, SitraIpsClient $ipsClient): array
     {
         $packageCode = (string) ($suggestion['normalized_code'] ?? '');
         $serviceCode = strtoupper(trim((string) ($suggestion['concept_code'] ?? '')));
@@ -1064,9 +1064,9 @@ class FacturacionCartService
             throw new \RuntimeException('Este paquete internacional ya esta en el carrito. No se volvio a cobrar.');
         }
 
-        $weight = $this->resolveScannedInternationalWeight($packageCode);
+        $weight = $this->resolveScannedInternationalWeight($packageCode, $ipsClient);
         if ($weight === null || $weight <= 0) {
-            throw new \RuntimeException('Se reconocio el codigo S10 y el concepto ' . $serviceCode . ', pero no se encontro el peso del paquete. Registra el peso o agrega el paquete desde el flujo de entrega.');
+            throw new \RuntimeException('Se reconocio el codigo S10 y el concepto ' . $serviceCode . ', pero IPS no devolvio un peso valido y tampoco se encontro un peso local. No se agrego para evitar facturarlo sin peso.');
         }
 
         $cart = $this->addInternationalPackages(
@@ -1095,9 +1095,32 @@ class FacturacionCartService
         ];
     }
 
-    private function resolveScannedInternationalWeight(string $packageCode): ?float
+    private function resolveScannedInternationalWeight(string $packageCode, SitraIpsClient $ipsClient): ?float
     {
         $normalizedCode = strtoupper(str_replace(['-', ' '], '', trim($packageCode)));
+        $cacheKey = 'facturacion.s10_weight.v1.' . sha1($normalizedCode);
+        $cachedWeight = Cache::get($cacheKey);
+        if (is_numeric($cachedWeight) && (float) $cachedWeight > 0) {
+            return round((float) $cachedWeight, 3);
+        }
+
+        try {
+            $ipsPackage = (array) data_get($ipsClient->package($normalizedCode), 'package', []);
+            $ipsWeight = data_get($ipsPackage, 'weight_kg', data_get($ipsPackage, 'peso'));
+            if (is_numeric($ipsWeight) && (float) $ipsWeight > 0) {
+                $weight = round((float) $ipsWeight, 3);
+                Cache::put($cacheKey, $weight, now()->addMinutes(10));
+
+                return $weight;
+            }
+        } catch (\Throwable $e) {
+            Log::warning('No se pudo consultar el peso S10 en IPS para Facturacion.', [
+                'codigo' => $normalizedCode,
+                'exception' => $e::class,
+                'message' => $e->getMessage(),
+            ]);
+        }
+
         $matchCode = fn ($column) => "REPLACE(REPLACE(trim(upper(COALESCE({$column}, ''))), '-', ''), ' ', '') = ?";
 
         $weightLookups = [
@@ -2414,7 +2437,9 @@ class FacturacionCartService
             ->sortBy('id')
             ->values()
             ->all();
-        $cacheKey = 'facturacion:kardex-sucursal-batch:' . hash('sha256', (string) json_encode([
+        // Version the cache because older entries may contain the retired
+        // 5,000-row truncation and must never be reused as complete Kardex data.
+        $cacheKey = 'facturacion:kardex-sucursal-batch-v2-completo:' . hash('sha256', (string) json_encode([
             'users' => $cacheUsers,
             'filters' => $cacheFilters,
         ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
@@ -2424,7 +2449,11 @@ class FacturacionCartService
         }
 
         $result = $this->fetchSucursalKardexBatchUncached($users->all(), $filters);
-        if (empty($result['errors'])) {
+        $resultRowsCount = collect((array) ($result['rows'] ?? []))
+            ->sum(fn ($rows) => is_countable($rows) ? count($rows) : 0);
+        // Do not persist an unbounded full-detail payload in the application
+        // cache. This affects caching only; every fetched row is still returned.
+        if (empty($result['errors']) && $resultRowsCount <= 5000) {
             Cache::put($cacheKey, $result, now()->addMinutes(2));
         }
 
@@ -2443,7 +2472,6 @@ class FacturacionCartService
             'fechaFin' => $filters['to'] ?? null,
             'estado_sufe' => $this->mapEstadoEmisionToSufe((string) ($filters['estado_emision'] ?? 'all')),
             'q' => trim((string) ($filters['q'] ?? '')) ?: null,
-            'limite' => 5000,
             'origen_usuario_ids' => $users->pluck('id')->map(fn ($id) => trim((string) $id))->filter()->unique()->values()->all(),
             'origen_usuario_emails' => $users->pluck('email')->map(fn ($value) => strtolower(trim((string) $value)))->filter()->unique()->values()->all(),
             'origen_usuario_aliases' => $users->pluck('alias')->map(fn ($value) => trim((string) $value))->filter()->unique()->values()->all(),
@@ -2465,13 +2493,37 @@ class FacturacionCartService
         }
 
         try {
-            $body = $this->request('GET', '/ventas/reportes/kardex-sucursal', $payload);
+            $body = $this->request(
+                'POST',
+                '/ventas/reportes/kardex-sucursal',
+                $payload,
+                (int) config('services.facturacion_bridge.kardex_timeout', 120)
+            );
         } catch (\Throwable $exception) {
             $message = $exception->getMessage();
             $errors = [];
             foreach ($users as $user) {
                 $errors[(string) $user->id] = $message;
             }
+
+            return ['rows' => [], 'errors' => $errors];
+        }
+
+        $reportedRows = data_get($body, 'meta.totalFilas');
+        $receivedRows = count((array) data_get($body, 'detalle', []));
+        if ((bool) data_get($body, 'meta.detalleLimitado', false)
+            || (is_numeric($reportedRows) && (int) $reportedRows > $receivedRows)) {
+            $message = 'La API de facturación devolvió el Kardex truncado; se rechazó el resultado parcial para no perder movimientos.';
+            $errors = [];
+            foreach ($users as $user) {
+                $errors[(string) $user->id] = $message;
+            }
+
+            Log::warning('Se rechazó una respuesta truncada del endpoint de Kardex por sucursal.', [
+                'reported_rows' => is_numeric($reportedRows) ? (int) $reportedRows : null,
+                'received_rows' => $receivedRows,
+                'requested_user_ids' => $users->pluck('id')->map(fn ($id) => (int) $id)->values()->all(),
+            ]);
 
             return ['rows' => [], 'errors' => $errors];
         }
@@ -3231,9 +3283,9 @@ class FacturacionCartService
             : 'Solicitud';
     }
 
-    private function request(string $method, string $path, array $payload = []): array
+    private function request(string $method, string $path, array $payload = [], ?int $timeoutOverride = null): array
     {
-        $timeout = (int) config('services.facturacion_bridge.timeout', 30);
+        $timeout = max(5, $timeoutOverride ?? (int) config('services.facturacion_bridge.timeout', 30));
         $connectTimeout = (int) config('services.facturacion_bridge.connect_timeout', min(10, max(3, $timeout)));
 
         $client = Http::baseUrl($this->resolveBaseUrl())

@@ -8,6 +8,7 @@ use App\Exceptions\FacturacionSolicitudConfirmationRequired;
 use App\Models\ConceptoFacturacion;
 use App\Services\FacturacionCartService;
 use App\Services\FacturacionClienteFrecuenteService;
+use App\Services\SitraIpsClient;
 use App\Support\FacturacionModePolicy;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
@@ -460,7 +461,7 @@ class FacturacionCartController extends Controller
         }
     }
 
-    public function scanAdd(Request $request, FacturacionCartService $service): RedirectResponse|JsonResponse
+    public function scanAdd(Request $request, FacturacionCartService $service, SitraIpsClient $ipsClient): RedirectResponse|JsonResponse
     {
         $user = $request->user();
         $this->authorizeFacturacionAccess($user);
@@ -476,6 +477,7 @@ class FacturacionCartController extends Controller
 
             $resultado = $service->addScannedItemByCode(
                 $user,
+                $ipsClient,
                 (string) $validated['scan_code'],
                 isset($validated['selected_match_type']) ? (string) $validated['selected_match_type'] : null,
                 isset($validated['selected_match_id']) ? (int) $validated['selected_match_id'] : null,
