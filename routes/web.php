@@ -416,6 +416,15 @@ Route::middleware(['auth', 'internal.only', 'route.permission'])->group(function
     Route::get('/sistemas/solicitar-cambios', [\App\Http\Controllers\SolicitudCambioController::class, 'index'])->name('solicitudes-cambio.index');
     Route::post('/sistemas/solicitar-cambios', [\App\Http\Controllers\SolicitudCambioController::class, 'store'])->name('solicitudes-cambio.store');
     Route::get('/sistemas/solicitar-cambios/{solicitud}', [\App\Http\Controllers\SolicitudCambioController::class, 'show'])->name('solicitudes-cambio.show');
+    Route::prefix('sistemas/metricas-uso')
+        ->name('sistemas.metricas-uso.')
+        ->middleware('can:feature.solicitudes-cambio.manage')
+        ->group(function () {
+            Route::get('', [\App\Http\Controllers\SystemUsageMetricsController::class, 'index'])->name('index');
+            Route::get('/exportar/pdf', [\App\Http\Controllers\SystemUsageMetricsController::class, 'exportPdf'])->name('pdf');
+            Route::get('/exportar/excel', [\App\Http\Controllers\SystemUsageMetricsController::class, 'exportExcel'])->name('excel');
+            Route::get('/exportar/powerpoint', [\App\Http\Controllers\SystemUsageMetricsController::class, 'exportPowerPoint'])->name('powerpoint');
+        });
     Route::get('/administrador/servicios-adicionales', [\App\Http\Controllers\ServicioAdicionalController::class, 'index'])
         ->name('servicios-adicionales.index');
     Route::patch('/administrador/servicios-adicionales/{empresa}', [\App\Http\Controllers\ServicioAdicionalController::class, 'update'])

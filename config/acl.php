@@ -462,6 +462,8 @@ return [
         'empresas' => 'Empresas',
         'servicios-adicionales' => 'Habilitar servicio adicional',
         'solicitudes-cambio' => 'Sistemas - Solicitar cambios',
+        'sistemas.metricas-uso' => 'Sistemas - Métricas de uso',
+        'sistemas.metricas-uso.index' => 'Sistemas - Métricas de uso',
         'empresas.historial' => 'Historial de empresas',
         'empresas.historial.index' => 'Historial de empresas',
         'alertas-empresa' => 'Alertas para empresas',

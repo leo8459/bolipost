@@ -360,6 +360,13 @@ $config = [
                     'can' => 'solicitudes-cambio.index',
                     'active' => ['sistemas/solicitar-cambios*'],
                 ],
+                [
+                    'text' => 'Métricas de uso',
+                    'url' => 'sistemas/metricas-uso',
+                    'icon' => 'fas fa-chart-bar',
+                    'can' => 'feature.solicitudes-cambio.manage',
+                    'active' => ['sistemas/metricas-uso*'],
+                ],
             ],
         ],
         [
