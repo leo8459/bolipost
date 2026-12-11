@@ -30,8 +30,8 @@
     @if(session('success'))<div class="alert alert-success" role="status">{{ session('success') }}</div>@endif
     @if($errors->any())<div class="alert alert-danger" role="alert">{{ $errors->first() }}</div>@endif
 <p id="ips-listing-status" class="ips-help" role="status" aria-live="polite" hidden></p>
-    @if($missingPackageCode && in_array($workflowAction, ['EMR', 'EMG'], true) && !$readOnly)
-        @php($destinationReceipt = $workflowAction === 'EMG')
+    @if($missingPackageCode && $workflowAction === 'EMR' && !$readOnly)
+        @php($destinationReceipt = false)
         <section class="ips-panel mb-3">
             <div class="ips-panel-header"><h2><i class="fas fa-plus-circle mr-2"></i>{{ $destinationReceipt ? 'Registrar y recibir envío L en IPS' : 'Registrar envío recibido que aún no existe en IPS' }}</h2></div>
             <form id="ips-inbound-create" method="POST" action="{{ route($destinationReceipt ? 'internacional.destination.create' : 'internacional.inbound.create', \App\Support\IpsOfficeContext::parameters(request(), [])) }}" class="p-3">
@@ -82,6 +82,54 @@
                 @endif
             </form>
         </section>
+    @endif
+    @if($missingPackageCode && $workflowAction === 'EMG' && !$readOnly)
+        <div class="modal fade" id="local-receive-modal" tabindex="-1" role="dialog" aria-labelledby="local-receive-title" aria-hidden="true">
+            <div class="modal-dialog modal-lg" role="document"><div class="modal-content">
+                <form method="POST" action="{{ route('internacional.destination.local.create', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">
+                    @csrf
+                    <div class="modal-header"><h2 class="modal-title h5" id="local-receive-title">Recibir paquete solo en BOLIPOST</h2><button type="button" class="close" data-dismiss="modal" aria-label="Cerrar"><span aria-hidden="true">&times;</span></button></div>
+                    <div class="modal-body">
+                        <div class="alert alert-warning">El código <strong>{{ $missingPackageCode }}</strong> no existe en IPS. Este registro quedará únicamente en BOLIPOST; no se creará ni se enviará ningún evento a IPS.</div>
+                        <input type="hidden" name="codigo" value="{{ old('codigo', $missingPackageCode) }}">
+                        <div class="form-group"><label for="local-receive-recipient">Destinatario</label><input id="local-receive-recipient" name="destinatario" class="form-control" maxlength="255" value="{{ old('destinatario') }}" required></div>
+                        <div class="form-row">
+                            <div class="form-group col-md-4"><label for="local-receive-phone">Teléfono</label><input id="local-receive-phone" name="telefono" class="form-control" maxlength="64" value="{{ old('telefono') }}"></div>
+                            <div class="form-group col-md-4"><label for="local-receive-weight">Peso (kg)</label><input id="local-receive-weight" name="peso" type="number" min="0.001" max="9999.999" step="0.001" class="form-control" value="{{ old('peso') }}"></div>
+                            <div class="form-group col-md-4"><label for="local-receive-tray">Bandeja</label><input id="local-receive-tray" name="bandeja" class="form-control" maxlength="100" value="{{ old('bandeja') }}"></div>
+                        </div>
+                        <div class="form-group"><label for="local-receive-address">Dirección / zona</label><textarea id="local-receive-address" name="zona" class="form-control" maxlength="2000" rows="2">{{ old('zona') }}</textarea></div>
+                        <label><input type="checkbox" name="physical_receipt_confirmed" value="1" required @checked(old('physical_receipt_confirmed'))> Confirmo que el paquete llegó físicamente a esta oficina.</label>
+                    </div>
+                    <div class="modal-footer"><button type="button" class="btn btn-light" data-dismiss="modal">Cancelar</button><button type="submit" class="btn btn-primary">Guardar recepción en BOLIPOST</button></div>
+                </form>
+            </div></div>
+        </div>
+        <script>$(function(){ $('#local-receive-modal').modal('show'); });</script>
+    @endif
+    @if($missingLocalDeliveryCode && !$readOnly)
+        <div class="modal fade" id="local-delivery-modal" tabindex="-1" role="dialog" aria-labelledby="local-delivery-title" aria-hidden="true">
+            <div class="modal-dialog modal-lg" role="document"><div class="modal-content">
+                <form method="POST" action="{{ route('internacional.destination.local.deliver', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">
+                    @csrf
+                    <div class="modal-header"><h2 class="modal-title h5" id="local-delivery-title">Registrar entrega solo en BOLIPOST</h2><button type="button" class="close" data-dismiss="modal" aria-label="Cerrar"><span aria-hidden="true">&times;</span></button></div>
+                    <div class="modal-body">
+                        <div class="alert alert-warning">El código <strong>{{ $missingLocalDeliveryCode }}</strong> no existe en IPS ni en los paquetes locales pendientes. Puedes registrar su entrega únicamente en BOLIPOST.</div>
+                        <input type="hidden" name="codigo" value="{{ old('codigo', $missingLocalDeliveryCode) }}">
+                        <div class="form-group"><label for="local-delivery-recipient">Destinatario</label><input id="local-delivery-recipient" name="destinatario" class="form-control" maxlength="255" value="{{ old('destinatario') }}" required></div>
+                        <div class="form-row">
+                            <div class="form-group col-md-4"><label for="local-delivery-phone">Teléfono</label><input id="local-delivery-phone" name="telefono" class="form-control" maxlength="64" value="{{ old('telefono') }}"></div>
+                            <div class="form-group col-md-4"><label for="local-delivery-weight">Peso (kg)</label><input id="local-delivery-weight" name="peso" type="number" min="0.001" max="9999.999" step="0.001" class="form-control" value="{{ old('peso') }}"></div>
+                            <div class="form-group col-md-4"><label for="local-delivery-tray">Bandeja</label><input id="local-delivery-tray" name="bandeja" class="form-control" maxlength="100" value="{{ old('bandeja') }}"></div>
+                        </div>
+                        <div class="form-group"><label for="local-delivery-address">Dirección / zona</label><textarea id="local-delivery-address" name="zona" class="form-control" maxlength="2000" rows="2">{{ old('zona') }}</textarea></div>
+                        <label><input type="checkbox" name="physical_delivery_confirmed" value="1" required> Confirmo que entregué físicamente el paquete al destinatario.</label>
+                    </div>
+                    <div class="modal-footer"><button type="button" class="btn btn-light" data-dismiss="modal">Cancelar</button><button type="submit" class="btn btn-primary">Guardar entrega en BOLIPOST</button></div>
+                </form>
+            </div></div>
+        </div>
+        <script>$(function(){ $('#local-delivery-modal').modal('show'); });</script>
     @endif
     @if($courierConfigurationMissing)
         <section class="ips-panel ips-setup-state" role="status">

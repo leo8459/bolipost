@@ -44,6 +44,10 @@ class RecojoRecogerEnvios extends Component
 
     public $missingWeightCodes = [];
 
+    public $blockedPackageCode = '';
+
+    public $blockedPackageState = '';
+
     protected $paginationTheme = 'bootstrap';
 
     public function mount()
@@ -102,6 +106,26 @@ class RecojoRecogerEnvios extends Component
             ->values();
 
         if ($recojos->isEmpty()) {
+            $estadoActual = RecojoModel::query()
+                ->with('estadoRegistro:id,nombre_estado')
+                ->whereIn('id', $ids)
+                ->when(! $hasGlobalDepartmentAccess && $this->userCity !== '', fn ($query) => $query
+                    ->whereRaw('trim(upper(origen)) = ?', [$this->userCity]), function ($query) use ($hasGlobalDepartmentAccess) {
+                        if (! $hasGlobalDepartmentAccess) {
+                            $query->whereRaw('1 = 0');
+                        }
+                    })
+                ->first(['id', 'codigo', 'estados_id']);
+
+            if ($estadoActual) {
+                $this->mostrarEstadoNoPermitido(
+                    (string) $estadoActual->codigo,
+                    (string) (optional($estadoActual->estadoRegistro)->nombre_estado ?? 'DESCONOCIDO')
+                );
+
+                return;
+            }
+
             session()->flash('error', 'Los envios seleccionados ya no estan disponibles para recoger.');
 
             return;
@@ -203,7 +227,29 @@ class RecojoRecogerEnvios extends Component
         $this->resetPage();
 
         if ($actualizados <= 0) {
-            session()->flash('error', 'No se actualizo ningun envio. Verifica estado y ciudad.');
+            $idNoProcesado = (int) ($resultado['no_procesados'][0] ?? 0);
+            $recojoEnOtroEstado = $idNoProcesado > 0
+                ? RecojoModel::query()
+                    ->with('estadoRegistro:id,nombre_estado')
+                    ->when(! optional($actor)->hasGlobalDepartmentAccess() && $this->userCity !== '', fn ($query) => $query
+                        ->whereRaw('trim(upper(origen)) = ?', [$this->userCity]), function ($query) use ($actor) {
+                            if (! optional($actor)->hasGlobalDepartmentAccess()) {
+                                $query->whereRaw('1 = 0');
+                            }
+                        })
+                    ->whereKey($idNoProcesado)
+                    ->first(['id', 'codigo', 'estados_id'])
+                : null;
+
+            if ($recojoEnOtroEstado) {
+                $this->dispatch('closePickupConfirmationModal');
+                $this->mostrarEstadoNoPermitido(
+                    (string) $recojoEnOtroEstado->codigo,
+                    (string) (optional($recojoEnOtroEstado->estadoRegistro)->nombre_estado ?? 'DESCONOCIDO')
+                );
+            } else {
+                session()->flash('error', 'No se actualizo ningun envio. Verifica estado y ciudad.');
+            }
 
             return;
         }
@@ -369,8 +415,26 @@ class RecojoRecogerEnvios extends Component
             ->first(['id', 'codigo']);
 
         if (! $recojo) {
+            $recojoEnOtroEstado = RecojoModel::query()
+                ->with('estadoRegistro:id,nombre_estado')
+                ->when(! $hasGlobalDepartmentAccess && $this->userCity !== '', fn ($query) => $query
+                    ->whereRaw('trim(upper(origen)) = ?', [$this->userCity]), function ($query) use ($hasGlobalDepartmentAccess) {
+                        if (! $hasGlobalDepartmentAccess) {
+                            $query->whereRaw('1 = 0');
+                        }
+                    })
+                ->whereRaw('trim(upper(codigo)) = trim(upper(?))', [$codigo])
+                ->first(['id', 'codigo', 'estados_id']);
+
             $this->search = '';
             $this->searchQuery = '';
+
+            if ($recojoEnOtroEstado) {
+                $this->mostrarEstadoNoPermitido(
+                    (string) $recojoEnOtroEstado->codigo,
+                    (string) (optional($recojoEnOtroEstado->estadoRegistro)->nombre_estado ?? 'DESCONOCIDO')
+                );
+            }
 
             return;
         }
@@ -506,6 +570,13 @@ class RecojoRecogerEnvios extends Component
         if (! $this->userCan($permission)) {
             abort(403, 'No tienes permiso para realizar esta accion.');
         }
+    }
+
+    private function mostrarEstadoNoPermitido(string $codigo, string $estado): void
+    {
+        $this->blockedPackageCode = $codigo;
+        $this->blockedPackageState = $estado;
+        $this->dispatch('openBlockedPackageModal');
     }
 
     private function solicitudesAccesiblesQuery()

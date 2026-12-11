@@ -789,6 +789,10 @@ Route::middleware(['auth', 'internal.only', 'route.permission'])->group(function
         ->middleware(['international.menu-access', 'can:internacional.workflow.operate'])->name('internacional.inbound.create')->block(120, 10);
     Route::post('/internacional/recepcion-oficina/registrar-envio', [PaquetesIpsController::class, 'createDestinationPackage'])
         ->middleware(['international.menu-access', 'can:internacional.workflow.operate'])->name('internacional.destination.create')->block(120, 10);
+    Route::post('/internacional/recepcion-oficina/registrar-local', [PaquetesIpsController::class, 'createLocalDestinationPackage'])
+        ->middleware(['international.menu-access', 'can:internacional.workflow.operate'])->name('internacional.destination.local.create')->block(120, 10);
+    Route::post('/internacional/almacen/registrar-entrega-local', [PaquetesIpsController::class, 'deliverLocalDestinationPackage'])
+        ->middleware(['international.menu-access', 'can:internacional.operate'])->name('internacional.destination.local.deliver')->block(120, 10);
     Route::post('/ips/seleccionados', [PaquetesIpsController::class, 'addSelection'])->name('ips.selection.add')->block(120, 10);
     Route::post('/ips/operar', [PaquetesIpsController::class, 'operate'])->name('ips.operate')->block(120, 10);
     Route::delete('/ips/seleccionados/{codigo}', [PaquetesIpsController::class, 'removeSelection'])->where('codigo', '[A-Za-z0-9-]{1,35}')->name('ips.selection.remove')->block(120, 10);

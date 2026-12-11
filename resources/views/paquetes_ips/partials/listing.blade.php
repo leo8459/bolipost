@@ -164,7 +164,20 @@
                                 <td><span class="badge badge-{{ $package['stage']['tone'] }}">{{ $displayStageLabel }}</span><small>{{ !empty($package['event_at_local']) ? \Illuminate\Support\Carbon::parse($package['event_at_local'])->format('d/m/Y H:i') : 'Hora local no informada' }}</small>@if(!empty($package['reception_block_reason']))<small>Evento {{ $package['operational_event_cd'] ?? $package['event_cd'] }} · estado IPS {{ $package['state_cd'] ?? 'no informado' }}</small>@endif</td>
                                 @endif
                                 <td class="ips-action-cell">
-                                    @if(!empty($package['delivery_after_attempt_url']))
+                                    @if(!empty($package['_bolipost_only']) && ($pendingDelivery ?? false))
+                                        <form method="POST" action="{{ route('internacional.destination.local.deliver', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">
+                                            @csrf
+                                            <input type="hidden" name="codigo" value="{{ $package['codigo'] }}">
+                                            <input type="hidden" name="destinatario" value="{{ $package['recipient'] }}">
+                                            <input type="hidden" name="telefono" value="{{ $package['phone'] }}">
+                                            <input type="hidden" name="zona" value="{{ $package['address'] }}">
+                                            <input type="hidden" name="peso" value="{{ $package['weight_kg'] }}">
+                                            <input type="hidden" name="bandeja" value="{{ $package['bandeja'] }}">
+                                            <label class="small d-block"><input type="checkbox" name="physical_delivery_confirmed" value="1" required> Entrega física confirmada</label>
+                                            <button class="btn btn-sm btn-success" type="submit">Registrar entrega local</button>
+                                        </form>
+                                        <small class="text-warning">Solo BOLIPOST · sin evento IPS</small>
+                                    @elseif(!empty($package['delivery_after_attempt_url']))
                                         <a class="btn btn-sm btn-outline-success" href="{{ $package['delivery_after_attempt_url'] }}">Entregar directamente</a>
                                     @elseif($readOnly ?? false)<span class="text-muted">Solo consulta</span>
                                     @elseif($directReception && (in_array($selectionStatus, ['processing', 'uncertain'], true) || ($selectionStatus === 'ready' && ($packageEvent !== 32 || !empty($package['route_mismatch_receipt'])))))

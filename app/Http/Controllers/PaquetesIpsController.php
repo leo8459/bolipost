@@ -770,6 +770,7 @@ class PaquetesIpsController extends Controller
         $catalog = ['non_delivery_reasons' => [], 'non_delivery_measures' => [], 'delivery_agents' => [], 'customs_office_types' => [], 'customs_release_statuses' => [], 'offices' => []];
         $error = null;
         $missingPackageCode = null;
+        $missingLocalDeliveryCode = null;
         $inboundPending = null;
         $inboundCreateKey = null;
         $workflowAction = $internationalWorkflow['action'] ?? null;
@@ -888,6 +889,23 @@ class PaquetesIpsController extends Controller
                         $emptyMessage = $total > 0
                             ? 'No hubo coincidencia exacta. Revisa estos códigos parecidos antes de agregarlos.'
                             : 'No aparece este código ni se encontraron similares en los paquetes por entregar de esta oficina.';
+                        if ($total === 0) {
+                            $destination = Str::upper(trim((string) $request->user()->ciudad));
+                            $localPackage = $destination !== ''
+                                ? PaqueteUpu::query()->where('codigo', strtoupper($recipientSearch))
+                                    ->whereRaw('UPPER(TRIM(destino)) = ?', [$destination])
+                                    ->first()
+                                : null;
+                            if ($localPackage && ! $localPackage->entregado_en) {
+                                $items = collect([$this->localRecipientSearchPackage($localPackage)]);
+                                $total = 1;
+                                $emptyMessage = '';
+                            } elseif ($localPackage) {
+                                $emptyMessage = 'Esta entrega ya figura como registrada en BOLIPOST.';
+                            } else {
+                                $missingLocalDeliveryCode = strtoupper($recipientSearch);
+                            }
+                        }
                     }
                 } else {
                     $suggestions = $this->searchSimilarPackages($ips, strtoupper($recipientSearch), 'warehouse', $link, $combinedOffices, null, 'EMI');
@@ -966,7 +984,8 @@ class PaquetesIpsController extends Controller
                     $emptyMessage = 'Configura la ciudad de tu perfil para buscar los datos locales de paquetes.';
                 } else {
                     $localQuery = PaqueteUpu::query()
-                        ->whereRaw('UPPER(TRIM(destino)) = ?', [$destination]);
+                        ->whereRaw('UPPER(TRIM(destino)) = ?', [$destination])
+                        ->whereNull('entregado_en');
                     if ($deliveryCodeSearch) {
                         $localQuery->where('codigo', Str::upper($recipientSearch));
                     } elseif ($recipientSearch !== '') {
@@ -1056,8 +1075,6 @@ class PaquetesIpsController extends Controller
         if ($link?->ips_office_cd !== null) {
             $items = $items->map(function ($package) use ($link, $pendingDelivery) {
                 if (! empty($package['_local_recipient_search'])) {
-                    unset($package['_local_recipient_search']);
-
                     return $package;
                 }
 
@@ -1117,7 +1134,7 @@ class PaquetesIpsController extends Controller
                     ?? (string) Str::uuid();
             }
             try {
-                if ($workflowAction === 'EMR' || $missingPackageCode) {
+                if ($workflowAction === 'EMR' || ($missingPackageCode && $workflowAction !== 'EMG')) {
                     $catalog = $ips->catalog((int) $link->ips_office_cd) + $catalog;
                 }
             } catch (\Throwable $e) {
@@ -1184,7 +1201,7 @@ class PaquetesIpsController extends Controller
             'courierConfigurationMissing', 'courierConfigurationMessage',
             'internationalWorkflow',
             'emptyMessage', 'officeSearchRequired',
-            'missingPackageCode', 'inboundPending', 'inboundCreateKey',
+            'missingPackageCode', 'missingLocalDeliveryCode', 'inboundPending', 'inboundCreateKey',
             'selectionAddUrl', 'selectionRemoveRouteName', 'operateUrl', 'catalog', 'combinedOffices'
         );
         if ($request->expectsJson()) {
@@ -1255,15 +1272,16 @@ class PaquetesIpsController extends Controller
             'city' => $localPackage->destino,
             'address' => $localPackage->zona,
             'bandeja' => $localPackage->bandeja,
-            'office_name' => 'Guardado en SIOP',
+            'office_name' => 'BOLIPOST',
             'next_office_name' => $localPackage->destino,
             'weight_kg' => $localPackage->peso !== null ? (float) $localPackage->peso : null,
             'mail_class' => null,
             'dutiable_ind' => null,
-            'stage' => ['label' => 'Se validará en IPS al agregar', 'tone' => 'secondary'],
-            'event_at_local' => null,
+            'stage' => ['label' => 'Pendiente en BOLIPOST', 'tone' => 'warning'],
             'allowed_actions' => ['EMI'],
             '_local_recipient_search' => true,
+            '_bolipost_only' => true,
+            'event_at_local' => $localPackage->created_at,
         ];
     }
 
@@ -1585,9 +1603,86 @@ class PaquetesIpsController extends Controller
         return back();
     }
 
-    public function createDestinationPackage(Request $request, SitraIpsClient $ips, SitraTrackingEventsClient $trackingEvents)
+    public function createDestinationPackage(Request $request, SitraIpsClient $ips)
     {
-        return $this->createInboundPackage($request, $ips, $trackingEvents, true);
+        return $this->createLocalDestinationPackage($request, $ips);
+    }
+
+    private function assertAbsentFromIps(SitraIpsClient $ips, string $code, array $offices): void
+    {
+        foreach ($offices as $office) {
+            try {
+                $ips->package($code, (int) $office['office_cd']);
+                abort(409, 'El código ya aparece en IPS. Actualiza la búsqueda antes de continuar.');
+            } catch (RequestException $exception) {
+                if ($exception->response->status() !== 404) {
+                    throw $exception;
+                }
+            }
+        }
+    }
+
+    public function createLocalDestinationPackage(Request $request, SitraIpsClient $ips)
+    {
+        $data = $request->validate([
+            'codigo' => ['required', 'string', 'max:35', 'regex:/^L[A-Z][0-9]{9}[A-Z]{2}$/i'],
+            'destinatario' => ['required', 'string', 'max:255'],
+            'telefono' => ['nullable', 'string', 'max:64'],
+            'zona' => ['nullable', 'string', 'max:2000'],
+            'peso' => ['nullable', 'numeric', 'gt:0', 'max:9999.999'],
+            'bandeja' => ['nullable', 'string', 'max:100'],
+            'physical_receipt_confirmed' => ['required', 'accepted'],
+        ]);
+        $destination = Str::upper(trim((string) $request->user()->ciudad));
+        abort_unless($destination !== '', 422, 'Configura la ciudad de tu perfil antes de recibir paquetes.');
+        $code = Str::upper(trim($data['codigo']));
+        [$link] = $this->context($request, 'international_emg');
+        $this->assertAbsentFromIps($ips, $code, $request->attributes->get('ips_combined_offices', [['office_cd' => $link->ips_office_cd]]));
+        $package = PaqueteUpu::query()->where('codigo', $code)->first();
+        abort_if($package && $package->entregado_en, 409, 'Este paquete ya figura como entregado en BOLIPOST.');
+        PaqueteUpu::updateOrCreate(['codigo' => $code], [
+            'destinatario' => trim($data['destinatario']),
+            'telefono' => filled($data['telefono'] ?? null) ? trim($data['telefono']) : null,
+            'destino' => $destination,
+            'zona' => filled($data['zona'] ?? null) ? trim($data['zona']) : null,
+            'peso' => $data['peso'] ?? null,
+            'bandeja' => filled($data['bandeja'] ?? null) ? trim($data['bandeja']) : null,
+        ]);
+
+        return redirect()->route('internacional.section', IpsOfficeContext::parameters($request, ['section' => 'recepcion-oficina', 'q' => $code]))
+            ->with('success', 'Paquete recibido y creado únicamente en BOLIPOST. No se envió ningún movimiento a IPS.');
+    }
+
+    public function deliverLocalDestinationPackage(Request $request, SitraIpsClient $ips)
+    {
+        $data = $request->validate([
+            'codigo' => ['required', 'string', 'max:35', 'regex:/^[A-Z]{2}[0-9]{9}[A-Z]{2}$/i'],
+            'destinatario' => ['required', 'string', 'max:255'],
+            'telefono' => ['nullable', 'string', 'max:64'],
+            'zona' => ['nullable', 'string', 'max:2000'],
+            'peso' => ['nullable', 'numeric', 'gt:0', 'max:9999.999'],
+            'bandeja' => ['nullable', 'string', 'max:100'],
+            'physical_delivery_confirmed' => ['required', 'accepted'],
+        ]);
+        $destination = Str::upper(trim((string) $request->user()->ciudad));
+        abort_unless($destination !== '', 422, 'Configura la ciudad de tu perfil antes de registrar entregas.');
+        $code = Str::upper(trim($data['codigo']));
+        [$link] = $this->context($request, 'delivery');
+        $this->assertAbsentFromIps($ips, $code, $request->attributes->get('ips_combined_offices', [['office_cd' => $link->ips_office_cd]]));
+        $package = PaqueteUpu::firstOrNew(['codigo' => $code]);
+        abort_if($package->exists && $package->entregado_en, 409, 'Este paquete ya figura como entregado en BOLIPOST.');
+        $package->fill([
+            'destinatario' => trim($data['destinatario']),
+            'telefono' => filled($data['telefono'] ?? null) ? trim($data['telefono']) : null,
+            'destino' => $destination,
+            'zona' => filled($data['zona'] ?? null) ? trim($data['zona']) : null,
+            'peso' => $data['peso'] ?? null,
+            'bandeja' => filled($data['bandeja'] ?? null) ? trim($data['bandeja']) : null,
+            'entregado_en' => Carbon::now('America/La_Paz'),
+        ])->save();
+
+        return redirect()->route('internacional.warehouse', IpsOfficeContext::parameters($request, ['warehouseView' => 'por-entregar', 'recipient_address_q' => $code]))
+            ->with('success', 'Entrega registrada únicamente en BOLIPOST. No se envió ningún movimiento a IPS.');
     }
 
     public function createInboundPackage(Request $request, SitraIpsClient $ips, SitraTrackingEventsClient $trackingEvents, bool $destinationReceipt = false)

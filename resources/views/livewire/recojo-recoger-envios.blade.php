@@ -461,6 +461,38 @@
             </div>
         </div>
     </div>
+
+    <div class="modal fade" id="blockedPackageModal" tabindex="-1" aria-labelledby="blockedPackageModalLabel" aria-hidden="true" wire:ignore.self>
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content border-0 shadow-lg" style="border-radius:20px; overflow:hidden;">
+                <div class="modal-header text-white border-0" style="background:linear-gradient(120deg,#b42318,#ef4444); padding:24px 28px;">
+                    <div class="d-flex align-items-center">
+                        <span class="mr-3 d-flex align-items-center justify-content-center" style="width:58px;height:58px;border-radius:50%;background:rgba(255,255,255,.18);font-size:28px;">
+                            <i class="fas fa-exclamation-triangle" aria-hidden="true"></i>
+                        </span>
+                        <div>
+                            <h3 class="modal-title font-weight-bold mb-1" id="blockedPackageModalLabel">Paquete en estado no permitido</h3>
+                            <div class="text-white-50">No se puede recibir este paquete desde esta pantalla.</div>
+                        </div>
+                    </div>
+                    <button type="button" class="close text-white" data-dismiss="modal" aria-label="Cerrar"><span aria-hidden="true">&times;</span></button>
+                </div>
+                <div class="modal-body text-center" style="padding:32px;">
+                    <div class="text-uppercase small font-weight-bold text-muted mb-2">Código del paquete</div>
+                    <div class="h3 font-weight-bold mb-4" style="color:#20539A;">{{ $blockedPackageCode ?: '-' }}</div>
+                    <div class="p-3 mb-4" style="background:#fff1f0;border:2px solid #fecdca;border-radius:14px;">
+                        <div class="text-muted mb-1">Estado actual</div>
+                        <div class="h2 font-weight-bold mb-0" style="color:#b42318;">{{ $blockedPackageState ?: 'DESCONOCIDO' }}</div>
+                    </div>
+                    <p class="h5 font-weight-bold mb-2">Verifique que el paquete no esté físicamente aquí.</p>
+                    <p class="text-muted mb-0">Solo se pueden recibir paquetes en estado <strong>SOLICITUD</strong>. Por favor, verifique el incidente y confirme el estado antes de continuar.</p>
+                </div>
+                <div class="modal-footer justify-content-center border-0 pt-0 pb-4">
+                    <button type="button" class="btn btn-danger btn-lg px-5 font-weight-bold" data-dismiss="modal">Entendido, verificaré</button>
+                </div>
+            </div>
+        </div>
+    </div>
 </div>
 
 @once
@@ -483,21 +515,30 @@
             }
         };
 
+        const toggleBlockedPackageModal = (action) => {
+            if (window.jQuery && $('#blockedPackageModal').length) {
+                $('#blockedPackageModal').modal(action);
+            }
+        };
+
         const registerPickupModalEvents = () => {
             window.addEventListener('openPickupConfirmationModal', () => togglePickupModal('show'));
             window.addEventListener('closePickupConfirmationModal', () => togglePickupModal('hide'));
             window.addEventListener('openRejectModal', () => toggleRejectModal('show'));
             window.addEventListener('closeRejectModal', () => toggleRejectModal('hide'));
+            window.addEventListener('openBlockedPackageModal', () => toggleBlockedPackageModal('show'));
             document.addEventListener('openPickupConfirmationModal', () => togglePickupModal('show'));
             document.addEventListener('closePickupConfirmationModal', () => togglePickupModal('hide'));
             document.addEventListener('openRejectModal', () => toggleRejectModal('show'));
             document.addEventListener('closeRejectModal', () => toggleRejectModal('hide'));
+            document.addEventListener('openBlockedPackageModal', () => toggleBlockedPackageModal('show'));
 
             if (window.Livewire && typeof window.Livewire.on === 'function') {
                 window.Livewire.on('openPickupConfirmationModal', () => togglePickupModal('show'));
                 window.Livewire.on('closePickupConfirmationModal', () => togglePickupModal('hide'));
                 window.Livewire.on('openRejectModal', () => toggleRejectModal('show'));
                 window.Livewire.on('closeRejectModal', () => toggleRejectModal('hide'));
+                window.Livewire.on('openBlockedPackageModal', () => toggleBlockedPackageModal('show'));
             }
         };
 
