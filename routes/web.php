@@ -50,6 +50,7 @@ use App\Http\Controllers\PaquetesCertiController;
 use App\Http\Controllers\PaquetesEmsBoletaController;
 use App\Http\Controllers\PaquetesEmsController;
 use App\Http\Controllers\PaquetesIpsController;
+use App\Http\Controllers\PostalShopperController;
 use App\Http\Controllers\PaquetesOrdiController;
 use App\Http\Controllers\PackageControlController;
 use App\Http\Controllers\PaqueteriaFlowController;
@@ -737,6 +738,10 @@ Route::middleware(['auth', 'internal.only', 'route.permission'])->group(function
     Route::get('/todos-paquetes', [TodosPaquetesController::class, 'index'])->name('todos-paquetes.index');
     Route::redirect('/paquetes-ips', '/ips', 301)->name('paquetes-ips.index');
     Route::get('/ips', [PaquetesIpsController::class, 'index'])->name('ips.index')->block(120, 10);
+    Route::get('/internacional/postal-shopper', [PostalShopperController::class, 'create'])
+        ->middleware('international.menu-access')->name('internacional.postal-shopper');
+    Route::post('/internacional/postal-shopper', [PostalShopperController::class, 'store'])
+        ->middleware('international.menu-access')->name('internacional.postal-shopper.store')->block(120, 10);
     Route::get('/internacional/sacas/{paso}', [PaquetesIpsController::class, 'receptacleWorkbench'])
         ->where('paso', 'recibir|abrir')->middleware('international.menu-access')->name('internacional.sacas');
     Route::post('/internacional/sacas/{paso}/operar', [PaquetesIpsController::class, 'operateReceptacle'])

@@ -1197,6 +1197,13 @@ $config = [
                     'can' => 'internacional.menu.entregados-oficina',
                     'active' => ['internacional/almacen/entregados'],
                 ],
+                [
+                    'text' => 'Postal Shopper',
+                    'url' => 'internacional/postal-shopper',
+                    'icon' => 'fas fa-box',
+                    'can' => 'internacional.postal-shopper',
+                    'active' => ['internacional/postal-shopper*'],
+                ],
             ],
         ],
         /*

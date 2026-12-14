@@ -16,6 +16,7 @@ class Cartero extends Model
         'id_paquetes_certi',
         'id_paquetes_ordi',
         'id_paquetes_contrato',
+        'id_paquetes_int_postalshepper',
         'id_solicitud_cliente',
         'id_estados',
         'id_estado_anterior',
@@ -30,5 +31,10 @@ class Cartero extends Model
     public function user()
     {
         return $this->belongsTo(User::class, 'id_user');
+    }
+
+    public function paqueteIntPostalShepper()
+    {
+        return $this->belongsTo(PaqueteIntPostalShepper::class, 'id_paquetes_int_postalshepper');
     }
 }
