@@ -454,6 +454,10 @@
                     .replace(/'/g, '&#039;');
             }
 
+            function packageTypeLabel(type) {
+                return type === 'POSTAL_SHOPPER' ? 'POSTAL SHOPPER' : (type || '');
+            }
+
             function setLoading() {
                 body.innerHTML = '<tr><td colspan="12" class="text-center py-4">Cargando datos...</td></tr>';
                 countText.textContent = 'Cargando registros...';
@@ -513,7 +517,7 @@
 
                 body.innerHTML = rows.map(function(row) {
                     return '<tr>' +
-                        '<td>' + escapeHtml(row.tipo_paquete) + '</td>' +
+                        '<td>' + escapeHtml(packageTypeLabel(row.tipo_paquete)) + '</td>' +
                         '<td>' + escapeHtml(row.codigo) + '</td>' +
                         '<td>' + escapeHtml(row.destinatario) + '</td>' +
                         '<td>' + escapeHtml(row.telefono) + '</td>' +

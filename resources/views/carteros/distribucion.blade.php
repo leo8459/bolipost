@@ -8,6 +8,8 @@
     @php
         $canAssignDistribucion = auth()->user()?->can('feature.carteros.distribucion.assign') ?? false;
         $canSelfAssignDistribucion = $canAssignDistribucion || (auth()->user()?->can('feature.carteros.distribucion.selfassign') ?? false);
+        $carteroBuscandoPath = public_path('images/eventos/cartero-buscando.webp');
+        $carteroBuscandoUrl = asset('images/eventos/cartero-buscando.webp') . '?v=' . filemtime($carteroBuscandoPath);
     @endphp
     <div class="carteros-wrap">
         <div id="distribution-toast" class="distribution-toast" role="status" aria-live="polite"></div>
@@ -23,6 +25,20 @@
                 <div class="distribution-modal-actions">
                     <a href="#" id="distribution-selection-modal-track" class="btn btn-outline-primary mr-2 d-none" target="_blank" rel="noopener">Rastreo</a>
                     <button type="button" id="distribution-selection-modal-accept" class="btn btn-carteros-primary">Entendido</button>
+                </div>
+            </div>
+        </div>
+        <div id="distribution-assignment-modal" class="distribution-assignment-backdrop" aria-hidden="true">
+            <div class="distribution-assignment-card" role="dialog" aria-modal="true" aria-busy="true" aria-labelledby="distribution-assignment-modal-title" aria-describedby="distribution-assignment-modal-detail">
+                <div class="assignment-illustration" aria-hidden="true">
+                    <img src="{{ $carteroBuscandoUrl }}" alt="" width="512" height="512" draggable="false">
+                </div>
+                <div class="assignment-copy">
+                    <div class="assignment-progress-label"><span class="assignment-spinner" aria-hidden="true"></span> <span id="distribution-progress-label">ASIGNACIÓN EN PROCESO</span></div>
+                    <h4 id="distribution-assignment-modal-title">Asignándote paquetes</h4>
+                    <p id="distribution-assignment-modal-detail">El cartero está guardando tus paquetes en su mochila.</p>
+                    <div class="assignment-progress-track" aria-hidden="true"><span></span></div>
+                    <small id="distribution-progress-footnote">Espera mientras se completa la asignación y se prepara el reporte.</small>
                 </div>
             </div>
         </div>
@@ -121,10 +137,9 @@
 
                             <div class="selection-type-grid" id="selected-type-summary">
                                 <div class="selection-type-card"><strong>EMS</strong><span>0</span></div>
-                                <div class="selection-type-card"><strong>CERTI</strong><span>0</span></div>
-                                <div class="selection-type-card"><strong>ORDI</strong><span>0</span></div>
                                 <div class="selection-type-card"><strong>CONTRATO</strong><span>0</span></div>
                                 <div class="selection-type-card"><strong>DELIVERY EXPRESS</strong><span>0</span></div>
+                                <div class="selection-type-card"><strong>POSTAL SHOPPER</strong><span>0</span></div>
                             </div>
 
                             <div class="selection-actions mb-3">
@@ -311,6 +326,64 @@
             border-top: 1px solid #e4e8f2;
             background: #f8faff;
         }
+        .distribution-assignment-backdrop {
+            position: fixed;
+            inset: 0;
+            z-index: 1120;
+            display: none;
+            align-items: center;
+            justify-content: center;
+            padding: 20px;
+            background: rgba(15, 23, 42, 0.64);
+            backdrop-filter: blur(3px);
+        }
+        .distribution-assignment-backdrop.is-visible { display: flex; }
+        .distribution-assignment-card {
+            display: grid;
+            grid-template-columns: 190px minmax(0, 1fr);
+            align-items: center;
+            gap: 22px;
+            width: min(580px, 100%);
+            padding: 22px;
+            border: 1px solid rgba(255, 255, 255, 0.75);
+            border-radius: 22px;
+            background: #fff;
+            box-shadow: 0 28px 80px rgba(8, 30, 66, 0.35);
+        }
+        .assignment-illustration {
+            display: grid;
+            place-items: center;
+            min-height: 166px;
+            border-radius: 18px;
+            background: radial-gradient(circle at 50% 35%, #fff 0, #edf5ff 70%, #e0edff 100%);
+            overflow: hidden;
+        }
+        .assignment-illustration img { display: block; width: min(190px, 42vw); max-height: 166px; height: auto; object-fit: contain; animation: distribution-courier-float 1.8s ease-in-out infinite; }
+        .assignment-copy h4 { margin: 12px 0 6px; color: #173f78; font-size: 1.25rem; font-weight: 900; }
+        .assignment-copy p { margin: 0; color: #52627c; line-height: 1.45; }
+        .assignment-copy small { display: block; margin-top: 10px; color: #718096; line-height: 1.4; }
+        .assignment-progress-label { display: inline-flex; align-items: center; gap: 8px; color: #20539a; font-size: 0.7rem; font-weight: 900; letter-spacing: 0.09em; }
+        .assignment-spinner { width: 13px; height: 13px; border: 2px solid #c5d8f3; border-top-color: #20539a; border-radius: 50%; animation: distribution-spin 0.8s linear infinite; }
+        .assignment-progress-track { height: 7px; margin-top: 17px; border-radius: 999px; background: #e8eff9; overflow: hidden; }
+        .assignment-progress-track span { display: block; width: 42%; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #20539a, #56a6e8); animation: distribution-progress 1.6s ease-in-out infinite; }
+        @keyframes distribution-courier-float {
+            0%, 100% { transform: translateY(2px); }
+            50% { transform: translateY(-6px); }
+        }
+        @keyframes distribution-spin { to { transform: rotate(360deg); } }
+        @keyframes distribution-progress {
+            0% { transform: translateX(-110%); }
+            60% { transform: translateX(130%); }
+            100% { transform: translateX(230%); }
+        }
+        @media (max-width: 560px) {
+            .distribution-assignment-card { grid-template-columns: 1fr; gap: 14px; padding: 16px; }
+            .assignment-illustration { min-height: 120px; }
+            .assignment-illustration img { width: 145px; max-height: 120px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            .assignment-illustration img, .assignment-spinner, .assignment-progress-track span { animation-duration: 3s; }
+        }
     </style>
 @endsection
 
@@ -349,6 +422,11 @@
             const selectionModalClose = document.getElementById('distribution-selection-modal-close');
             const selectionModalAccept = document.getElementById('distribution-selection-modal-accept');
             const selectionModalTrack = document.getElementById('distribution-selection-modal-track');
+            const assignmentModal = document.getElementById('distribution-assignment-modal');
+            const assignmentModalTitle = document.getElementById('distribution-assignment-modal-title');
+            const assignmentModalDetail = document.getElementById('distribution-assignment-modal-detail');
+            const assignmentModalLabel = document.getElementById('distribution-progress-label');
+            const assignmentModalFootnote = document.getElementById('distribution-progress-footnote');
             const csrfToken = '{{ csrf_token() }}';
             const canAssignDistribucion = @json($canAssignDistribucion);
             const canSelfAssignDistribucion = @json($canSelfAssignDistribucion);
@@ -362,7 +440,9 @@
             function selectionKey(row) { return row.tipo_paquete + ':' + row.id; }
 
             function packageTypeLabel(type) {
-                return type === 'SOLICITUD' ? 'DELIVERY EXPRESS' : type;
+                if (type === 'SOLICITUD') return 'DELIVERY EXPRESS';
+                if (type === 'POSTAL_SHOPPER') return 'POSTAL SHOPPER';
+                return type;
             }
 
             function buildSelectedItem(row) {
@@ -410,7 +490,7 @@
 
             function renderSelectedSummary() {
                 const items = Object.values(selectedItems);
-                const counts = { EMS: 0, CERTI: 0, ORDI: 0, CONTRATO: 0, SOLICITUD: 0 };
+                const counts = { EMS: 0, CONTRATO: 0, SOLICITUD: 0, POSTAL_SHOPPER: 0 };
                 items.forEach(function(item) { if (counts[item.tipo_paquete] !== undefined) counts[item.tipo_paquete] += 1; });
                 selectedCountBadge.textContent = String(items.length);
                 selectionTarget.textContent = 'Destino actual: ' + getAssigneeName();
@@ -479,6 +559,57 @@
                 if (!selectionModal) return;
                 selectionModal.classList.remove('is-visible');
                 selectionModal.setAttribute('aria-hidden', 'true');
+            }
+
+            function showAssignmentModal(assignToSelf) {
+                if (!assignmentModal) return;
+
+                if (assignmentModalLabel) {
+                    assignmentModalLabel.textContent = 'ASIGNACIÓN EN PROCESO';
+                }
+                if (assignmentModalFootnote) {
+                    assignmentModalFootnote.textContent = 'Espera mientras se completa la asignación y se prepara el reporte.';
+                }
+                if (assignmentModalTitle) {
+                    assignmentModalTitle.textContent = assignToSelf ? 'Asignándote paquetes' : 'Asignando paquetes al cartero';
+                }
+                if (assignmentModalDetail) {
+                    assignmentModalDetail.textContent = assignToSelf
+                        ? 'El cartero está guardando tus paquetes en su mochila.'
+                        : 'El cartero está guardando los paquetes en su mochila.';
+                }
+
+                assignmentModal.classList.add('is-visible');
+                assignmentModal.setAttribute('aria-hidden', 'false');
+                document.body.style.overflow = 'hidden';
+            }
+
+            function showCodeSearchModal(codigo) {
+                if (!assignmentModal) return;
+
+                if (assignmentModalLabel) {
+                    assignmentModalLabel.textContent = 'BÚSQUEDA EN PROCESO';
+                }
+                if (assignmentModalFootnote) {
+                    assignmentModalFootnote.textContent = 'Espera mientras buscamos el paquete en la bandeja.';
+                }
+                if (assignmentModalTitle) {
+                    assignmentModalTitle.textContent = 'Buscando código';
+                }
+                if (assignmentModalDetail) {
+                    assignmentModalDetail.textContent = 'El cartero está buscando el código ' + codigo + '.';
+                }
+
+                assignmentModal.classList.add('is-visible');
+                assignmentModal.setAttribute('aria-hidden', 'false');
+                document.body.style.overflow = 'hidden';
+            }
+
+            function hideAssignmentModal() {
+                if (!assignmentModal) return;
+                assignmentModal.classList.remove('is-visible');
+                assignmentModal.setAttribute('aria-hidden', 'true');
+                document.body.style.overflow = '';
             }
 
             function showSelectionModal(issue) {
@@ -617,6 +748,9 @@
                 const trimmed = codigo.trim();
                 if (!trimmed) return;
 
+                codigoSearch.disabled = true;
+                showCodeSearchModal(trimmed);
+
                 try {
                     const params = new URLSearchParams({ page: '1', per_page: '100', codigo: trimmed });
                     const response = await fetch('{{ route('api.carteros.distribucion') }}?' + params.toString(), {
@@ -653,6 +787,10 @@
                     loadPage(currentPage, false);
                 } catch (error) {
                     showMessage('Error al buscar por codigo.', 'danger');
+                } finally {
+                    hideAssignmentModal();
+                    codigoSearch.disabled = false;
+                    codigoSearch.focus();
                 }
             }
 
@@ -768,6 +906,7 @@
                     assignButton.disabled = true;
                     updateReportLink(null);
                     showMessage('Asignando paquetes y preparando reporte...', 'info');
+                    showAssignmentModal(mode === 'auto');
 
                     try {
                         const response = await fetch('{{ route('api.carteros.asignar') }}', {
@@ -807,6 +946,7 @@
                     } catch (error) {
                         showMessage('Error al asignar paquetes.', 'danger');
                     } finally {
+                        hideAssignmentModal();
                         assignButton.disabled = false;
                     }
                 });
@@ -826,6 +966,7 @@
                     assignButton.disabled = true;
                     updateReportLink(null);
                     showMessage('Autoasignando paquetes y preparando reporte...', 'info');
+                    showAssignmentModal(true);
 
                     try {
                         const response = await fetch('{{ route('api.carteros.asignar') }}', {
@@ -864,6 +1005,7 @@
                     } catch (error) {
                         showMessage('Error al autoasignar paquetes.', 'danger');
                     } finally {
+                        hideAssignmentModal();
                         assignButton.disabled = false;
                     }
                 });

@@ -62,6 +62,7 @@
             'CERTI' => (int) ($summary_by_type['CERTI'] ?? 0),
             'ORDI' => (int) ($summary_by_type['ORDI'] ?? 0),
             'CONTRATO' => (int) ($summary_by_type['CONTRATO'] ?? 0),
+            'POSTAL_SHOPPER' => (int) ($summary_by_type['POSTAL_SHOPPER'] ?? 0),
         ];
     @endphp
 
@@ -158,6 +159,7 @@
                 <th>CERTIFICADO</th>
                 <th>ORDINARIO</th>
                 <th>CONTRATO</th>
+                <th>POSTAL SHOPPER</th>
             </tr>
         </thead>
         <tbody>
@@ -167,10 +169,11 @@
                 <td class="center">{{ $summary['CERTI'] }}</td>
                 <td class="center">{{ $summary['ORDI'] }}</td>
                 <td class="center">{{ $summary['CONTRATO'] }}</td>
+                <td class="center">{{ $summary['POSTAL_SHOPPER'] }}</td>
             </tr>
             <tr>
                 <td><strong>TOTAL ENVIOS LLEVADOS</strong></td>
-                <td colspan="4" class="center">{{ $total_assigned ?? count($rows ?? []) }}</td>
+                <td colspan="5" class="center">{{ $total_assigned ?? count($rows ?? []) }}</td>
             </tr>
         </tbody>
     </table>

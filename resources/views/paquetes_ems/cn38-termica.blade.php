@@ -127,6 +127,9 @@
             <div class="line"><span class="label">Origen:</span> {{ $origen }}</div>
             <div class="line"><span class="label">Destino:</span> {{ $destino }}</div>
             <div class="line"><span class="label">Tipo:</span> EMS <span class="label">Peso:</span> <span class="weight">{{ $peso }} kg</span></div>
+            @if(trim((string) data_get($row, 'observaciones', '')) !== '')
+                <div class="line"><span class="label">Observaciones:</span> {{ data_get($row, 'observaciones') }}</div>
+            @endif
         </div>
     @endforeach
 

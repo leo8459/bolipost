@@ -33,6 +33,19 @@
                     </div>
                 </form>
 
+                <div class="ps-panel">
+                    <div class="row align-items-end">
+                        <div class="form-group col-lg-8 col-md-8 mb-2">
+                            <label for="psExcel">Cargar manifiesto Excel (opcional)</label>
+                            <input id="psExcel" class="form-control-file d-block" type="file" accept=".xlsx,.xls,.csv">
+                            <small class="form-text text-muted">Reconoce S10, Kg, Pzas, Provincia, Ciudad y Dirección. El origen se toma de tu usuario.</small>
+                        </div>
+                        <div class="form-group col-lg-4 col-md-4 mb-2">
+                            <button id="psImport" type="button" class="btn btn-outline-primary" disabled>Cargar Excel a prelista</button>
+                        </div>
+                    </div>
+                </div>
+
                 <div class="card border-0">
                     <div class="card-header bg-light font-weight-bold">Prelista: <span id="psCount">0</span></div>
                     <div class="ps-table-wrap"><table class="table table-sm table-striped"><thead><tr><th>#</th><th>Código</th><th>Origen</th><th>Destino</th><th>Peso</th><th>Cantidad</th><th>Dirección de origen</th><th>Dirección destinatario</th><th>Provincia</th><th>Acción</th></tr></thead><tbody id="psRows"><tr id="psEmpty"><td colspan="10" class="text-center text-muted py-3">Aún no hay registros en la prelista.</td></tr></tbody></table></div>
@@ -46,8 +59,10 @@
     const form=document.getElementById('postalShopperForm');
     const fields={codigo:document.getElementById('psCodigo'),peso:document.getElementById('psPeso'),cantidad:document.getElementById('psCantidad'),origen:document.getElementById('psOrigen'),destino:document.getElementById('psDestino'),direccion_de_origen:document.getElementById('psDireccionOrigen'),direccion_destinatario:document.getElementById('psDireccionDestinatario'),provincia:document.getElementById('psProvincia')};
     const rows=document.getElementById('psRows'),count=document.getElementById('psCount'),save=document.getElementById('psSave'),alertBox=document.getElementById('postalShopperAlert');
+    const excelInput=document.getElementById('psExcel'),importButton=document.getElementById('psImport');
     const csrf=form.querySelector('input[name="_token"]').value;
     const storageKey=@json('postalShopperPrelista:v1:user:'.$userId);
+    const importUrl=@json(route('internacional.postal-shopper.import'));
     const prelista=[];
     try {
         const saved=localStorage.getItem(storageKey);
@@ -65,6 +80,38 @@
         count.textContent=String(prelista.length);save.disabled=!prelista.length;document.getElementById('psClear').disabled=!prelista.length;
     }
     function persist(){try{localStorage.setItem(storageKey,JSON.stringify(prelista));}catch(error){message('warning','No se pudo guardar la prelista en este navegador.');}}
+    excelInput.addEventListener('change',()=>{importButton.disabled=!excelInput.files.length;});
+    importButton.addEventListener('click',async()=>{
+        if(!excelInput.files.length)return;
+        importButton.disabled=true;
+        importButton.textContent='Leyendo Excel...';
+        const payload=new FormData();payload.append('archivo',excelInput.files[0]);
+        try{
+            const response=await fetch(importUrl,{method:'POST',headers:{'Accept':'application/json','X-Requested-With':'XMLHttpRequest','X-CSRF-TOKEN':csrf},body:payload});
+            const data=await response.json();
+            if(!response.ok){const error=data.errors?Object.values(data.errors).flat()[0]:data.message;message('danger',error||'No se pudo leer el Excel.');return;}
+            let added=0,duplicates=0;
+            (data.items||[]).forEach(source=>{
+                const item={...source};
+                item.codigo=String(item.codigo||'').toUpperCase().replace(/\s+/g,'');
+                item.origen=String(item.origen||fields.origen.value).toUpperCase();
+                item.destino=String(item.destino||'').toUpperCase();
+                item.peso=Number(item.peso).toFixed(3);
+                item.cantidad=item.cantidad?Number(item.cantidad):null;
+                ['direccion_de_origen','direccion_destinatario','provincia'].forEach(key=>item[key]=item[key]?String(item[key]).toUpperCase():null);
+                if(!item.codigo||prelista.some(existing=>existing.codigo===item.codigo)){duplicates++;return;}
+                prelista.push(item);added++;
+            });
+            if(added){persist();render();}
+            const warnings=Array.isArray(data.warnings)?data.warnings:[];
+            const details=warnings.slice(0,5).join(' ')+(warnings.length>5?' Hay '+(warnings.length-5)+' fila(s) más con observaciones.':'');
+            const duplicateNote=duplicates?' Se omitieron '+duplicates+' código(s) que ya estaban en la prelista.':'';
+            const summary='Se añadieron '+added+' paquete(s) desde el Excel.'+duplicateNote+(details?' '+details:'');
+            message(warnings.length||duplicates?'warning':(added?'success':'info'),summary);
+            excelInput.value='';
+        }catch(error){message('danger','Error de conexión al cargar el Excel.');}
+        finally{importButton.textContent='Cargar Excel a prelista';importButton.disabled=!excelInput.files.length;}
+    });
     document.getElementById('psAdd').addEventListener('click',()=>{
         const item={}; Object.entries(fields).forEach(([key,input])=>item[key]=input.value.trim());
         item.codigo=item.codigo.toUpperCase().replace(/\s+/g,''); item.origen=item.origen.toUpperCase(); item.destino=item.destino.toUpperCase(); item.peso=Number(item.peso).toFixed(3); item.cantidad=item.cantidad?Number(item.cantidad):null;

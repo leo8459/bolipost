@@ -16,6 +16,7 @@ use App\Models\PaqueteCerti;
 use App\Models\PaqueteEms;
 use App\Models\PaqueteEmsFormulario;
 use App\Models\PaqueteInt;
+use App\Models\PaqueteIntPostalShepper;
 use App\Models\PaqueteOrdi;
 use App\Models\Preregistro;
 use App\Models\Recojo as RecojoContrato;
@@ -102,6 +103,7 @@ class PaquetesEms extends Component
         'INT' => 'selectedPaquetesInt',
         'CONTRATO' => 'selectedContratos',
         'SOLICITUD' => 'selectedSolicitudes',
+        'POSTAL_SHOPPER' => 'selectedPostalShopper',
     ];
     private const ALMACEN_EMS_REGISTER_CONTRACT_PERMISSION = 'feature.paquetes-ems.almacen.registercontract';
     private const ALMACEN_EMS_WEIGH_CONTRACT_PERMISSION = 'feature.paquetes-ems.almacen.weighcontract';
@@ -131,6 +133,7 @@ class PaquetesEms extends Component
     public $selectedPaquetesInt = [];
     public $selectedContratos = [];
     public $selectedSolicitudes = [];
+    public $selectedPostalShopper = [];
     public $selectedPreviewSearch = '';
     public $selectedPreviewType = 'TODOS';
     public $showSelectedPreview = true;
@@ -701,13 +704,36 @@ class PaquetesEms extends Component
                 return;
             }
 
+            $postalShopper = $this->almacenUnificadoQuery()
+                ->where('record_type', 'POSTAL_SHOPPER')
+                ->where(function ($query) use ($codigo) {
+                    $query->whereRaw('trim(upper(coalesce(codigo, \'\'))) = trim(upper(?))', [$codigo])
+                        ->orWhereRaw('trim(upper(coalesce(cod_especial, \'\'))) = trim(upper(?))', [$codigo]);
+                })
+                ->first(['record_id', 'codigo']);
+
+            if ($postalShopper) {
+                $this->selectedPostalShopper = collect($this->selectedPostalShopper)
+                    ->map(fn ($id) => (string) $id)
+                    ->push((string) $postalShopper->record_id)
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                session()->flash('success', 'Paquete Postal Shopper seleccionado automaticamente por codigo.');
+                $this->search = '';
+                $this->searchQuery = '';
+                $this->resetPage();
+                return;
+            }
+
             session()->flash('error', $this->resolveCodigoFueraDeAlmacenMessage($codigo));
             $this->search = '';
             $this->searchQuery = '';
             return;
         }
 
-        // En RECIBIR REGIONAL, permitir autoseleccion por codigo en EMS, CONTRATOS y SOLICITUDES.
+        // En RECIBIR REGIONAL, permitir autoseleccion por codigo en EMS, CONTRATOS, SOLICITUDES y POSTAL SHOPPER.
         if ($this->isTransitoEms) {
             // La busqueda exacta no necesita aplicar tambien el filtro general del listado.
             // Al encontrar el registro se restaura un filtro acotado para evitar que el
@@ -791,6 +817,29 @@ class PaquetesEms extends Component
                 $this->completeRecibirRegionalExactSearch(
                     $codigo,
                     'Solicitud seleccionada automaticamente por codigo.'
+                );
+                return;
+            }
+
+            $postalShopper = $this->almacenUnificadoQuery()
+                ->where('record_type', 'POSTAL_SHOPPER')
+                ->where(function ($query) use ($codigo) {
+                    $query->whereRaw('trim(upper(coalesce(codigo, \'\'))) = trim(upper(?))', [$codigo])
+                        ->orWhereRaw('trim(upper(coalesce(cod_especial, \'\'))) = trim(upper(?))', [$codigo]);
+                })
+                ->first(['record_id', 'codigo']);
+
+            if ($postalShopper) {
+                $this->selectedPostalShopper = collect($this->selectedPostalShopper)
+                    ->map(fn ($id) => (string) $id)
+                    ->push((string) $postalShopper->record_id)
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                $this->completeRecibirRegionalExactSearch(
+                    $codigo,
+                    'Paquete Postal Shopper seleccionado automaticamente por codigo.'
                 );
                 return;
             }
@@ -1246,6 +1295,24 @@ class PaquetesEms extends Component
                 . '.';
         }
 
+        $postalShopper = PaqueteIntPostalShepper::query()
+            ->where(function ($query) use ($codigoNormalizado) {
+                $query->whereRaw('trim(upper(coalesce(codigo, \'\'))) = ?', [$codigoNormalizado])
+                    ->orWhereRaw('trim(upper(coalesce(cod_especial, \'\'))) = ?', [$codigoNormalizado]);
+            })
+            ->orderByDesc('id')
+            ->first(['id', 'codigo', 'cod_especial', 'estados_id', 'origen', 'destino']);
+
+        if ($postalShopper) {
+            $estado = $estadoNombres[(int) ($postalShopper->estados_id ?? 0)]
+                ?? ('ID ' . (int) ($postalShopper->estados_id ?? 0));
+
+            return 'No se encontro en ALMACEN. Se encuentra en: '
+                . $estado
+                . $this->buildUbicacionDetalle((string) ($postalShopper->origen ?? ''), (string) ($postalShopper->destino ?? ''))
+                . '.';
+        }
+
         return 'No se encontro en ALMACEN ni en otros modulos con ese codigo.';
     }
 
@@ -1568,7 +1635,14 @@ class PaquetesEms extends Component
             ->values()
             ->all();
 
-        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes)) {
+        $idsPostalShopper = collect($this->selectedPostalShopper)
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes) && empty($idsPostalShopper)) {
             session()->flash('error', 'Selecciona al menos un paquete, paquete INT, contrato o solicitud.');
             return;
         }
@@ -1578,7 +1652,7 @@ class PaquetesEms extends Component
         $this->regionalTransportNumber = '';
         $this->showRegionalIntSection = false;
         $this->resetRegionalIntRows();
-        $this->prepareRegionalPesoZeroData($idsEms, $idsInt, $idsContratos, $idsSolicitudes);
+        $this->prepareRegionalPesoZeroData($idsEms, $idsInt, $idsContratos, $idsSolicitudes, $idsPostalShopper);
         $this->dispatch('openRegionalModal');
     }
 
@@ -2406,9 +2480,9 @@ class PaquetesEms extends Component
             return;
         }
 
-        [$idsEms, $idsInt, $idsContratos, $idsSolicitudes] = $this->resolveCn38SelectionIds($despacho);
+        [$idsEms, $idsInt, $idsContratos, $idsSolicitudes, $idsPostalShopper] = $this->resolveCn38SelectionIds($despacho);
 
-        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes)) {
+        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes) && empty($idsPostalShopper)) {
             session()->flash('error', 'No se encontraron registros para el despacho ' . $despacho . '.');
             return;
         }
@@ -2433,14 +2507,20 @@ class PaquetesEms extends Component
             ->values()
             ->all();
 
+        $this->selectedPostalShopper = collect($idsPostalShopper)
+            ->map(fn ($id) => (string) ((int) $id))
+            ->values()
+            ->all();
+
         $totalPeso = $this->buildCn38DispatchSummaryRows()->sum(fn ($row) => (float) ($row->peso_total ?? 0));
         $this->cn38BagCount = 1;
         $this->cn38BagWeights = [number_format((float) $totalPeso, 3, '.', '')];
 
         session()->flash(
             'success',
-            'CN-33 ' . $despacho . ' anadido al CN-38. Registros cargados: '
-            . (count($idsEms) + count($idsInt) + count($idsContratos) + count($idsSolicitudes)) . '.'
+            'CN-33 ' . $despacho . ' anadido a la prelista CN-38/CN-41. Registros cargados: '
+            . (count($idsEms) + count($idsInt) + count($idsContratos) + count($idsSolicitudes) + count($idsPostalShopper))
+            . '. Postal Shopper: ' . count($idsPostalShopper) . '.'
         );
 
     }
@@ -2616,8 +2696,26 @@ class PaquetesEms extends Component
                 'updated_at',
             ]);
 
-        if ($paquetes->isEmpty() && $contratos->isEmpty() && $solicitudes->isEmpty() && $paquetesInt->isEmpty()) {
-            session()->flash('error', 'No se encontraron paquetes/contratos/solicitudes para el despacho ' . $despacho . '.');
+        $postalShopper = PaqueteIntPostalShepper::query()
+            ->whereRaw('trim(upper(cod_especial)) = trim(upper(?))', [$despacho])
+            ->orderBy('id')
+            ->get([
+                'id',
+                'codigo',
+                'cod_especial',
+                'origen',
+                'destino',
+                'destino_original',
+                'cantidad',
+                'peso',
+                'observacion',
+                'envio_cn33',
+                'created_at',
+                'updated_at',
+            ]);
+
+        if ($paquetes->isEmpty() && $contratos->isEmpty() && $solicitudes->isEmpty() && $paquetesInt->isEmpty() && $postalShopper->isEmpty()) {
+            session()->flash('error', 'No se encontraron paquetes, contratos, solicitudes ni Postal Shopper para el despacho ' . $despacho . '.');
             return;
         }
 
@@ -2667,19 +2765,29 @@ class PaquetesEms extends Component
                     'observacion' => 'INT',
                 ];
             })->all())
+            ->concat($postalShopper->map(function ($paquete) {
+                return (object) [
+                    'codigo' => $paquete->codigo,
+                    'origen' => (string) ($paquete->origen ?? ''),
+                    'cantidad' => (int) ($paquete->cantidad ?? 1),
+                    'peso' => (float) ($paquete->peso ?? 0),
+                    'nombre_remitente' => 'POSTAL SHOPPER',
+                    'observacion' => $this->postalShopperObservationForReport($paquete),
+                ];
+            })->all())
             ->values();
 
-        $generatedAt = collect([$paquetes->max('envio_cn33'), $contratos->max('envio_cn33'), $solicitudes->max('envio_cn33'), $paquetesInt->max('envio_cn33')])
+        $generatedAt = collect([$paquetes->max('envio_cn33'), $contratos->max('envio_cn33'), $solicitudes->max('envio_cn33'), $paquetesInt->max('envio_cn33'), $postalShopper->max('envio_cn33')])
             ->filter()
             ->sortDesc()
             ->first()
-            ?: collect([$paquetes->max('updated_at'), $contratos->max('updated_at'), $solicitudes->max('updated_at'), $paquetesInt->max('updated_at')])
+            ?: collect([$paquetes->max('updated_at'), $contratos->max('updated_at'), $solicitudes->max('updated_at'), $paquetesInt->max('updated_at'), $postalShopper->max('updated_at')])
             ->filter()
             ->sortDesc()
             ->first() ?: now();
         $loggedUserName = trim((string) optional(Auth::user())->name);
         $loggedInUserCity = trim((string) optional(Auth::user())->ciudad);
-        $destinationCity = trim((string) (optional($paquetes->first())->ciudad ?? optional($contratos->first())->destino ?? optional($solicitudes->first())->ciudad ?? optional($paquetesInt->first())->destino));
+        $destinationCity = trim((string) (optional($paquetes->first())->ciudad ?? optional($contratos->first())->destino ?? optional($solicitudes->first())->ciudad ?? optional($paquetesInt->first())->destino ?? optional($postalShopper->first())->destino));
 
         $pdf = Pdf::loadView('paquetes_ems.reporte-regional', [
             'paquetes' => $rowsPdf,
@@ -2776,18 +2884,19 @@ class PaquetesEms extends Component
         $idsInt = collect($this->selectedPaquetesInt)->filter()->map(fn ($id) => (int) $id)->unique()->values()->all();
         $idsContratos = collect($this->selectedContratos)->filter()->map(fn ($id) => (int) $id)->unique()->values()->all();
         $idsSolicitudes = collect($this->selectedSolicitudes)->filter()->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $idsPostalShopper = collect($this->selectedPostalShopper)->filter()->map(fn ($id) => (int) $id)->unique()->values()->all();
 
         $despacho = strtoupper(trim((string) $this->cn38Despacho));
 
-        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes)) {
+        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes) && empty($idsPostalShopper)) {
             if ($despacho === '') {
                 session()->flash('error', 'Selecciona varios registros o ingresa el despacho CN-33 para generar el ' . $documentType . '.');
                 return;
             }
 
-            [$idsEms, $idsInt, $idsContratos, $idsSolicitudes] = $this->resolveCn38SelectionIds($despacho);
+            [$idsEms, $idsInt, $idsContratos, $idsSolicitudes, $idsPostalShopper] = $this->resolveCn38SelectionIds($despacho);
 
-            if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes)) {
+            if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes) && empty($idsPostalShopper)) {
                 session()->flash('error', 'No se encontraron registros para el despacho ' . $despacho . '.');
                 return;
             }
@@ -2796,9 +2905,10 @@ class PaquetesEms extends Component
             $this->selectedPaquetesInt = $idsInt;
             $this->selectedContratos = $idsContratos;
             $this->selectedSolicitudes = $idsSolicitudes;
+            $this->selectedPostalShopper = $idsPostalShopper;
         }
 
-        $rows = $this->buildCn38PdfDispatchRows($idsEms, $idsInt, $idsContratos, $idsSolicitudes);
+        $rows = $this->buildCn38PdfDispatchRows($idsEms, $idsInt, $idsContratos, $idsSolicitudes, $idsPostalShopper);
         if ($rows->isEmpty()) {
             session()->flash('error', 'No se pudo construir el reporte ' . $documentType . ' con los registros seleccionados.');
             return;
@@ -3292,7 +3402,14 @@ class PaquetesEms extends Component
             ->values()
             ->all();
 
-        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes)) {
+        $idsPostalShopper = collect($this->selectedPostalShopper)
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes) && empty($idsPostalShopper)) {
             session()->flash('error', 'Selecciona al menos un paquete, paquete INT, contrato o solicitud.');
             return;
         }
@@ -3325,7 +3442,7 @@ class PaquetesEms extends Component
         $actorUserId = (int) (auth()->id() ?? 0);
         $envioCn33At = now();
 
-        DB::transaction(function () use ($idsEms, $idsInt, $idsContratos, $idsSolicitudes, $eligibleEstadoIds, $estadoTransitoId, $codEspecial, $cn33Destino, $eventoSacaInternaSalidaId, $actorUserId, $envioCn33At, &$updated) {
+        DB::transaction(function () use ($idsEms, $idsInt, $idsContratos, $idsSolicitudes, $idsPostalShopper, $eligibleEstadoIds, $estadoTransitoId, $codEspecial, $cn33Destino, $eventoSacaInternaSalidaId, $actorUserId, $envioCn33At, &$updated) {
             if (!empty($idsEms)) {
                 $paquetes = PaqueteEms::query()
                     ->whereIn('id', $idsEms)
@@ -3422,6 +3539,29 @@ class PaquetesEms extends Component
                     $this->registerEventosTiktoker($solicitudes, $actorUserId, (int) $eventoSacaInternaSalidaId);
                 }
             }
+
+            if (!empty($idsPostalShopper)) {
+                $postalShopper = PaqueteIntPostalShepper::query()
+                    ->whereIn('id', $idsPostalShopper)
+                    ->whereIn('estados_id', $eligibleEstadoIds)
+                    ->get(['id', 'codigo']);
+
+                $updated += $postalShopper->count();
+
+                if ($postalShopper->isNotEmpty()) {
+                    PaqueteIntPostalShepper::query()
+                        ->whereIn('id', $postalShopper->pluck('id')->all())
+                        ->update([
+                            'cod_especial' => $codEspecial,
+                            'envio_cn33' => $envioCn33At,
+                            'estados_id' => (int) $estadoTransitoId,
+                            'destino' => $cn33Destino,
+                            'updated_at' => now(),
+                        ]);
+
+                    $this->registerEventosPostalShopper($postalShopper, $actorUserId, (int) $eventoSacaInternaSalidaId);
+                }
+            }
         });
 
         if ($updated <= 0 || trim($codEspecial) === '') {
@@ -3436,6 +3576,7 @@ class PaquetesEms extends Component
         $this->selectedPaquetesInt = [];
         $this->selectedContratos = [];
         $this->selectedSolicitudes = [];
+        $this->selectedPostalShopper = [];
     }
 
     public function mandarSeleccionadosRegional(bool $confirmadoDestino = false)
@@ -3475,7 +3616,14 @@ class PaquetesEms extends Component
             ->values()
             ->all();
 
-        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes)) {
+        $idsPostalShopper = collect($this->selectedPostalShopper)
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes) && empty($idsPostalShopper)) {
             session()->flash('error', 'Selecciona al menos un paquete, paquete INT, contrato o solicitud.');
             return;
         }
@@ -3485,7 +3633,7 @@ class PaquetesEms extends Component
             return;
         }
 
-        if (!$this->ensureRegionalZeroWeightResolved($idsEms, $idsInt, $idsContratos, $idsSolicitudes)) {
+        if (!$this->ensureRegionalZeroWeightResolved($idsEms, $idsInt, $idsContratos, $idsSolicitudes, $idsPostalShopper)) {
             session()->flash('error', 'Los paquetes con este codigo estan en peso 0. Por favor asigne el peso antes de mandar a regional.');
             return;
         }
@@ -3516,6 +3664,7 @@ class PaquetesEms extends Component
             $idsInt,
             $idsContratos,
             $idsSolicitudes,
+            $idsPostalShopper,
             (string) $this->regionalDestino,
             $eligibleEstadoIds
         );
@@ -3544,6 +3693,7 @@ class PaquetesEms extends Component
         $contratos = collect();
         $solicitudes = collect();
         $paquetesInt = collect();
+        $postalShopper = collect();
 
         $manifiesto = '';
 
@@ -3552,6 +3702,7 @@ class PaquetesEms extends Component
             $idsInt,
             $idsContratos,
             $idsSolicitudes,
+            $idsPostalShopper,
             $estadoRegionalId,
             $eligibleEstadoIds,
             $actorUserId,
@@ -3563,6 +3714,7 @@ class PaquetesEms extends Component
             &$contratos,
             &$solicitudes,
             &$paquetesInt,
+            &$postalShopper,
             $regionalIntRows,
             $generatedAt
         ) {
@@ -3665,7 +3817,26 @@ class PaquetesEms extends Component
                 $paquetesIntExistentes = collect();
             }
 
-            if ($paquetes->isEmpty() && $paquetesIntExistentes->isEmpty() && $contratos->isEmpty() && $solicitudes->isEmpty()) {
+            if (!empty($idsPostalShopper)) {
+                $postalShopperOrigin = strtoupper($loggedInUserCity !== ''
+                    ? $loggedInUserCity
+                    : trim((string) optional(Auth::user())->name));
+                $postalShopper = PaqueteIntPostalShepper::query()
+                    ->whereIn('id', $idsPostalShopper)
+                    ->whereIn('estados_id', $eligibleEstadoIds)
+                    ->when($postalShopperOrigin !== '', function ($query) use ($postalShopperOrigin) {
+                        $query->whereRaw('trim(upper(origen)) = trim(upper(?))', [$postalShopperOrigin]);
+                    }, function ($query) {
+                        $query->whereRaw('1 = 0');
+                    })
+                    ->orderBy('id')
+                    ->lockForUpdate()
+                    ->get(['id', 'codigo', 'origen', 'destino', 'destino_original', 'peso', 'cantidad', 'observacion']);
+            } else {
+                $postalShopper = collect();
+            }
+
+            if ($paquetes->isEmpty() && $paquetesIntExistentes->isEmpty() && $contratos->isEmpty() && $solicitudes->isEmpty() && $postalShopper->isEmpty()) {
                 return;
             }
 
@@ -3728,6 +3899,19 @@ class PaquetesEms extends Component
                 $updated++;
             }
 
+            foreach ($postalShopper as $paquetePostalShopper) {
+                $observacion = $this->regionalObservationForItem('postal-shopper', (int) $paquetePostalShopper->id);
+                $paquetePostalShopper->cod_especial = $manifiesto;
+                $paquetePostalShopper->envio_cn33 = $generatedAt;
+                $paquetePostalShopper->estados_id = (int) $estadoRegionalId;
+                $paquetePostalShopper->destino = $this->regionalDestino;
+                if ($observacion !== null) {
+                    $paquetePostalShopper->observacion = $observacion;
+                }
+                $paquetePostalShopper->save();
+                $updated++;
+            }
+
             $paquetesInt = collect($regionalIntRows)->map(function (array $row) use ($manifiesto, $loggedInUserCity, $estadoRegionalId, $generatedAt) {
                 return PaqueteInt::create([
                     'cod_especial' => $manifiesto,
@@ -3757,9 +3941,15 @@ class PaquetesEms extends Component
                 $actorUserId,
                 TiktokerEvent::resolveId(TiktokerEvent::ENVIADA_SACA_INTERNA)
             );
+
+            $this->registerEventosPostalShopper(
+                $postalShopper,
+                $actorUserId,
+                self::EVENTO_ID_SACA_INTERNA_CREADA_SALIDA
+            );
         });
 
-        if ($paquetes->isEmpty() && $paquetesIntExistentes->isEmpty() && $contratos->isEmpty() && $solicitudes->isEmpty()) {
+        if ($paquetes->isEmpty() && $paquetesIntExistentes->isEmpty() && $contratos->isEmpty() && $solicitudes->isEmpty() && $postalShopper->isEmpty()) {
             session()->flash('error', 'No hay paquetes, paquetes INT, contratos o solicitudes seleccionados para enviar.');
             return;
         }
@@ -3831,6 +4021,17 @@ class PaquetesEms extends Component
                     'observacion' => 'INT',
                 ];
             })
+        )->merge(
+            $postalShopper->map(function ($paquete) {
+                return (object) [
+                    'codigo' => $paquete->codigo,
+                    'origen' => (string) ($paquete->origen ?? ''),
+                    'cantidad' => (int) ($paquete->cantidad ?? 1),
+                    'peso' => (float) ($paquete->peso ?? 0),
+                    'nombre_remitente' => 'POSTAL SHOPPER',
+                    'observacion' => $this->postalShopperObservationForReport($paquete),
+                ];
+            })
         );
 
         $loggedUserName = trim((string) optional(Auth::user())->name);
@@ -3850,6 +4051,7 @@ class PaquetesEms extends Component
         $this->selectedPaquetesInt = [];
         $this->selectedContratos = [];
         $this->selectedSolicitudes = [];
+        $this->selectedPostalShopper = [];
         $this->regionalMismatchItems = [];
         $this->regionalMismatchObservaciones = [];
         $this->regionalDestino = '';
@@ -5082,7 +5284,14 @@ class PaquetesEms extends Component
             ->values()
             ->all();
 
-        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes)) {
+        $idsPostalShopper = collect($this->selectedPostalShopper)
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes) && empty($idsPostalShopper)) {
             session()->flash('error', 'Selecciona al menos un paquete, paquete INT, contrato o solicitud.');
             return;
         }
@@ -5178,7 +5387,32 @@ class PaquetesEms extends Component
                 ]);
         }
 
-        if ($paquetes->isEmpty() && $paquetesInt->isEmpty() && $contratos->isEmpty() && $solicitudes->isEmpty()) {
+        $postalShopper = collect();
+        if (!empty($idsPostalShopper)) {
+            $userCity = strtoupper(trim((string) optional(Auth::user())->ciudad));
+            $estadoTransitoId = $this->findEstadoId('TRANSITO');
+            $postalShopper = PaqueteIntPostalShepper::query()
+                ->whereIn('id', $idsPostalShopper)
+                ->whereIn('estados_id', $estadoRecibirRegionalIds)
+                ->when($estadoTransitoId, function ($query) use ($estadoTransitoId, $userCity) {
+                    if ($userCity === '') {
+                        $query->whereRaw('1 = 0');
+                        return;
+                    }
+
+                    $query->where(function ($sub) use ($estadoTransitoId, $userCity) {
+                        $sub->where('estados_id', '<>', (int) $estadoTransitoId)
+                            ->orWhere(function ($regional) use ($estadoTransitoId, $userCity) {
+                                $regional->where('estados_id', (int) $estadoTransitoId)
+                                    ->whereRaw('trim(upper(destino)) = trim(upper(?))', [$userCity]);
+                            });
+                    });
+                })
+                ->orderBy('id')
+                ->get(['id', 'codigo', 'destino', 'peso']);
+        }
+
+        if ($paquetes->isEmpty() && $paquetesInt->isEmpty() && $contratos->isEmpty() && $solicitudes->isEmpty() && $postalShopper->isEmpty()) {
             session()->flash('error', 'No hay paquetes, paquetes INT, contratos o solicitudes validos para recibir en este listado.');
             return;
         }
@@ -5252,10 +5486,26 @@ class PaquetesEms extends Component
             })
             ->values();
 
+        $previewPostalShopper = $postalShopper
+            ->map(function ($paquete) {
+                return [
+                    'id' => (int) $paquete->id,
+                    'peso_key' => 'postal_shopper_' . (int) $paquete->id,
+                    'tipo' => 'POSTAL_SHOPPER',
+                    'codigo' => (string) ($paquete->codigo ?? 'SIN CODIGO'),
+                    'nombre_remitente' => 'POSTAL SHOPPER',
+                    'nombre_destinatario' => '-',
+                    'ciudad' => (string) ($paquete->destino ?? ''),
+                    'peso' => $this->formatPesoEditable($paquete->peso),
+                ];
+            })
+            ->values();
+
         $this->recibirRegionalPreview = $previewEms
             ->merge($previewInt)
             ->merge($previewContratos)
             ->merge($previewSolicitudes)
+            ->merge($previewPostalShopper)
             ->values()
             ->all();
 
@@ -5369,7 +5619,33 @@ class PaquetesEms extends Component
             ->values()
             ->all();
 
-        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes)) {
+        $idsPostalShopper = PaqueteIntPostalShepper::query()
+            ->whereIn('estados_id', $estadoRecibirRegionalIds)
+            ->whereRaw('trim(upper(COALESCE(cod_especial, \'\'))) = trim(upper(?))', [$codigoCn33])
+            ->when($userCity !== '', function ($query) use ($userCity, $estadoTransitoId) {
+                if (empty($estadoTransitoId)) {
+                    return;
+                }
+
+                $query->where(function ($sub) use ($estadoTransitoId, $userCity) {
+                    $sub->where('estados_id', '<>', (int) $estadoTransitoId)
+                        ->orWhere(function ($q2) use ($estadoTransitoId, $userCity) {
+                            $q2->where('estados_id', (int) $estadoTransitoId)
+                                ->whereRaw('trim(upper(destino)) = trim(upper(?))', [$userCity]);
+                        });
+                });
+            }, function ($query) use ($estadoTransitoId) {
+                if (!empty($estadoTransitoId)) {
+                    $query->where('estados_id', '<>', (int) $estadoTransitoId);
+                }
+            })
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes) && empty($idsPostalShopper)) {
             session()->flash('error', 'No se encontraron registros en recibir regional para el CN-33 ' . $codigoCn33 . '.');
             return;
         }
@@ -5378,6 +5654,7 @@ class PaquetesEms extends Component
         $this->selectedPaquetesInt = $idsInt;
         $this->selectedContratos = $idsContratos;
         $this->selectedSolicitudes = $idsSolicitudes;
+        $this->selectedPostalShopper = $idsPostalShopper;
 
         $this->openRecibirRegionalModal();
     }
@@ -5440,7 +5717,14 @@ class PaquetesEms extends Component
             ->values()
             ->all();
 
-        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes)) {
+        $idsPostalShopper = collect($this->selectedPostalShopper)
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes) && empty($idsPostalShopper)) {
             session()->flash('error', 'Selecciona al menos un paquete, paquete INT, contrato o solicitud.');
             return;
         }
@@ -5543,10 +5827,37 @@ class PaquetesEms extends Component
                 ->get(['id', 'codigo_solicitud', 'peso', 'estado_id']);
         }
 
+        $postalShopperRecibir = collect();
+        if (!empty($idsPostalShopper)) {
+            $userCity = strtoupper(trim((string) optional(Auth::user())->ciudad));
+            $estadoTransitoId = $this->findEstadoId('TRANSITO');
+            $postalShopperRecibir = PaqueteIntPostalShepper::query()
+                ->whereIn('id', $idsPostalShopper)
+                ->whereIn('estados_id', $estadoRecibirRegionalIds)
+                ->when($estadoTransitoId, function ($query) use ($estadoTransitoId, $userCity) {
+                    if ($userCity === '') {
+                        $query->whereRaw('1 = 0');
+                        return;
+                    }
+
+                    $query->where(function ($sub) use ($estadoTransitoId, $userCity) {
+                        $sub->where('estados_id', '<>', (int) $estadoTransitoId)
+                            ->orWhere(function ($regional) use ($estadoTransitoId, $userCity) {
+                                $regional->where('estados_id', (int) $estadoTransitoId)
+                                    ->whereRaw('trim(upper(destino)) = trim(upper(?))', [$userCity]);
+                            });
+                    });
+                })
+                ->orderBy('id')
+                ->lockForUpdate()
+                ->get(['id', 'codigo', 'peso', 'estados_id']);
+        }
+
         $updatedEms = 0;
         $updatedInt = 0;
         $updatedContratos = 0;
         $updatedSolicitudes = 0;
+        $updatedPostalShopper = 0;
         $pesosRecibir = collect($this->recibirRegionalPesos)
             ->mapWithKeys(function ($peso, $key) {
                 return [$key => round((float) $peso, 3)];
@@ -5559,12 +5870,14 @@ class PaquetesEms extends Component
                 $paquetesIntRecibir,
                 $contratosRecibir,
                 $solicitudesRecibir,
+                $postalShopperRecibir,
                 $actorUserId,
                 $pesosRecibir,
                 &$updatedEms,
                 &$updatedInt,
                 &$updatedContratos,
-                &$updatedSolicitudes
+                &$updatedSolicitudes,
+                &$updatedPostalShopper
             ) {
                 if ($paquetesRecibir->isNotEmpty()) {
                     foreach ($paquetesRecibir as $paquete) {
@@ -5681,6 +5994,27 @@ class PaquetesEms extends Component
                         TiktokerEvent::resolveId(TiktokerEvent::RECIBIDA_TRANSITO)
                     );
                 }
+
+                if ($postalShopperRecibir->isNotEmpty()) {
+                    foreach ($postalShopperRecibir as $paquete) {
+                        $peso = $pesosRecibir->get('postal_shopper_' . (int) $paquete->id);
+                        $payload = ['estados_id' => (int) $estadoRecibido];
+                        if ($peso !== null) {
+                            $payload['peso'] = $peso;
+                        }
+
+                        PaqueteIntPostalShepper::query()
+                            ->whereKey((int) $paquete->id)
+                            ->update($payload);
+                        $updatedPostalShopper++;
+                    }
+
+                    $this->registerEventosPostalShopper(
+                        $postalShopperRecibir,
+                        $actorUserId,
+                        self::EVENTO_ID_PAQUETE_RECIBIDO_ORIGEN_TRANSITO
+                    );
+                }
             });
         } catch (\Throwable $e) {
             report($e);
@@ -5688,7 +6022,7 @@ class PaquetesEms extends Component
             return;
         }
 
-        $updatedTotal = (int) $updatedEms + (int) $updatedInt + (int) $updatedContratos + (int) $updatedSolicitudes;
+        $updatedTotal = (int) $updatedEms + (int) $updatedInt + (int) $updatedContratos + (int) $updatedSolicitudes + (int) $updatedPostalShopper;
 
         if ($updatedTotal <= 0) {
             session()->flash('error', 'No se pudo recibir ningun registro. Verifica que sigan en estado ENVIADO o TRANSITO.');
@@ -5704,10 +6038,11 @@ class PaquetesEms extends Component
         $this->selectedPaquetesInt = [];
         $this->selectedContratos = [];
         $this->selectedSolicitudes = [];
+        $this->selectedPostalShopper = [];
         $this->recibirRegionalPreview = [];
         $this->recibirRegionalPesos = [];
         $this->dispatch('closeRecibirRegionalModal');
-        $successMessage = $updatedTotal . ' registro(s) recibido(s) en RECIBIDO. EMS: ' . $updatedEms . ', INT: ' . $updatedInt . ', Contratos: ' . $updatedContratos . ', Solicitudes: ' . $updatedSolicitudes . '.';
+        $successMessage = $updatedTotal . ' registro(s) recibido(s) en RECIBIDO. EMS: ' . $updatedEms . ', INT: ' . $updatedInt . ', Contratos: ' . $updatedContratos . ', Solicitudes: ' . $updatedSolicitudes . ', Postal Shopper: ' . $updatedPostalShopper . '.';
         if ($correoDestinoResultado['sent'] > 0) {
             $successMessage .= ' Se enviaron ' . $correoDestinoResultado['sent'] . ' notificacion(es) por correo.';
         }
@@ -6368,7 +6703,9 @@ class PaquetesEms extends Component
 
         ['EMS' => $idsEms, 'INT' => $idsInt, 'CONTRATO' => $idsContratos, 'SOLICITUD' => $idsSolicitudes] = $ids;
 
-        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes)) {
+        $idsPostalShopper = $ids['POSTAL_SHOPPER'] ?? [];
+
+        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes) && empty($idsPostalShopper)) {
             return collect();
         }
 
@@ -6443,6 +6780,23 @@ class PaquetesEms extends Component
             $preview = $preview->concat($solicitudRows);
         }
 
+        if (!empty($idsPostalShopper)) {
+            $postalShopperRows = DB::table('paquetes_int_postalshepper')
+                ->whereIn('id', $idsPostalShopper)
+                ->selectRaw("'POSTAL_SHOPPER' as tipo")
+                ->selectRaw('id as record_id')
+                ->selectRaw('codigo')
+                ->selectRaw("'-' as destinatario")
+                ->selectRaw("coalesce(origen, '-') as origen")
+                ->selectRaw("coalesce(destino_original, destino, '-') as destino")
+                ->selectRaw("coalesce(direccion_de_origen, '-') as direccion_r")
+                ->selectRaw("coalesce(direccion_destinatario, '-') as direccion_d")
+                ->selectRaw('coalesce(peso, 0) as peso')
+                ->get();
+
+            $preview = $preview->concat($postalShopperRows);
+        }
+
         return $preview
             ->sortBy(fn ($row) => sprintf('%s-%s', (string) ($row->tipo ?? ''), (string) ($row->codigo ?? '')))
             ->values();
@@ -6478,7 +6832,14 @@ class PaquetesEms extends Component
             ->values()
             ->all();
 
-        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes)) {
+        $idsPostalShopper = collect($this->selectedPostalShopper)
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes) && empty($idsPostalShopper)) {
             return collect();
         }
 
@@ -6524,13 +6885,29 @@ class PaquetesEms extends Component
             );
         }
 
+        if (!empty($idsPostalShopper)) {
+            $rows = $rows->concat(
+                DB::table('paquetes_int_postalshepper')
+                    ->whereIn('id', $idsPostalShopper)
+                    ->selectRaw("'POSTAL_SHOPPER' as tipo")
+                    ->selectRaw("coalesce(nullif(trim(cod_especial), ''), 'SIN CN-33') as despacho")
+                    ->selectRaw('coalesce(peso, 0) as peso')
+                    ->get()
+            );
+        }
+
         return $rows
             ->groupBy(fn ($row) => strtoupper(trim((string) ($row->despacho ?? 'SIN CN-33'))))
             ->map(function ($group, $despacho) {
+                $postalShopperCount = $group
+                    ->filter(fn ($item) => strtoupper(trim((string) ($item->tipo ?? ''))) === 'POSTAL_SHOPPER')
+                    ->count();
+
                 return (object) [
                     'despacho' => $despacho,
                     'registros' => $group->count(),
                     'peso_total' => (float) $group->sum(fn ($item) => (float) ($item->peso ?? 0)),
+                    'postal_shopper' => $postalShopperCount,
                 ];
             })
             ->sortBy('despacho')
@@ -6573,7 +6950,15 @@ class PaquetesEms extends Component
             ->values()
             ->all();
 
-        return [$idsEms, $idsInt, $idsContratos, $idsSolicitudes];
+        $idsPostalShopper = PaqueteIntPostalShepper::query()
+            ->whereRaw('trim(upper(COALESCE(cod_especial, \'\'))) = trim(upper(?))', [$codigoNormalizado])
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        return [$idsEms, $idsInt, $idsContratos, $idsSolicitudes, $idsPostalShopper];
     }
 
     protected function buildCn38Rows(string $despacho): Collection
@@ -6700,10 +7085,39 @@ class PaquetesEms extends Component
                 ];
             });
 
+        $postalShopperRows = PaqueteIntPostalShepper::query()
+            ->whereRaw('trim(upper(COALESCE(cod_especial, \'\'))) = trim(upper(?))', [$codigoNormalizado])
+            ->orderBy('id')
+            ->get([
+                'id',
+                'codigo',
+                'origen',
+                'destino',
+                'destino_original',
+                'cantidad',
+                'peso',
+                'observacion',
+                'updated_at',
+            ])
+            ->map(function ($row) {
+                return (object) [
+                    'tipo' => 'POSTAL SHOPPER',
+                    'codigo' => (string) ($row->codigo ?? 'SIN CODIGO'),
+                    'origen' => (string) ($row->origen ?? '-'),
+                    'destino' => (string) ($row->destino_original ?: ($row->destino ?? '-')),
+                    'cantidad' => (int) ($row->cantidad ?? 1),
+                    'peso' => (float) ($row->peso ?? 0),
+                    'remitente' => 'POSTAL SHOPPER',
+                    'observacion' => $this->postalShopperObservationForReport($row),
+                    'updated_at' => $row->updated_at ?? null,
+                ];
+            });
+
         return $emsRows
             ->concat($intRows)
             ->concat($contratoRows)
             ->concat($solicitudRows)
+            ->concat($postalShopperRows)
             ->values()
             ->map(function ($row, $index) {
                 $row->correlativo = $index + 1;
@@ -6711,7 +7125,7 @@ class PaquetesEms extends Component
             });
     }
 
-    protected function buildCn38RowsFromSelectedIds(array $idsEms, array $idsInt, array $idsContratos, array $idsSolicitudes): Collection
+    protected function buildCn38RowsFromSelectedIds(array $idsEms, array $idsInt, array $idsContratos, array $idsSolicitudes, array $idsPostalShopper = []): Collection
     {
         $rows = collect();
 
@@ -6858,6 +7272,40 @@ class PaquetesEms extends Component
             );
         }
 
+        if (!empty($idsPostalShopper)) {
+            $rows = $rows->concat(
+                PaqueteIntPostalShepper::query()
+                    ->whereIn('id', $idsPostalShopper)
+                    ->orderBy('id')
+                    ->get([
+                        'id',
+                        'codigo',
+                        'cod_especial',
+                        'origen',
+                        'destino',
+                        'destino_original',
+                        'cantidad',
+                        'peso',
+                        'observacion',
+                        'updated_at',
+                    ])
+                    ->map(function ($row) {
+                        return (object) [
+                            'tipo' => 'POSTAL SHOPPER',
+                            'codigo' => (string) ($row->codigo ?? 'SIN CODIGO'),
+                            'origen' => (string) ($row->origen ?? '-'),
+                            'destino' => (string) ($row->destino_original ?: ($row->destino ?? '-')),
+                            'cantidad' => (int) ($row->cantidad ?? 1),
+                            'peso' => (float) ($row->peso ?? 0),
+                            'remitente' => 'POSTAL SHOPPER',
+                            'observacion' => $this->postalShopperObservationForReport($row),
+                            'updated_at' => $row->updated_at ?? null,
+                            'despacho' => (string) ($row->cod_especial ?? ''),
+                        ];
+                    })
+            );
+        }
+
         return $rows
             ->values()
             ->map(function ($row, $index) {
@@ -6866,7 +7314,7 @@ class PaquetesEms extends Component
             });
     }
 
-    protected function buildCn38PdfDispatchRows(array $idsEms, array $idsInt, array $idsContratos, array $idsSolicitudes): Collection
+    protected function buildCn38PdfDispatchRows(array $idsEms, array $idsInt, array $idsContratos, array $idsSolicitudes, array $idsPostalShopper = []): Collection
     {
         $rows = collect();
 
@@ -6922,10 +7370,27 @@ class PaquetesEms extends Component
             );
         }
 
+        if (!empty($idsPostalShopper)) {
+            $rows = $rows->concat(
+                DB::table('paquetes_int_postalshepper')
+                    ->whereIn('id', $idsPostalShopper)
+                    ->selectRaw("'POSTAL_SHOPPER' as tipo")
+                    ->selectRaw("coalesce(nullif(trim(cod_especial), ''), 'SIN CN-33') as despacho")
+                    ->selectRaw("coalesce(origen, '-') as origen")
+                    ->selectRaw("coalesce(destino, '-') as destino")
+                    ->selectRaw('coalesce(peso, 0) as peso')
+                    ->selectRaw('updated_at')
+                    ->get()
+            );
+        }
+
         return $rows
             ->groupBy(fn ($row) => strtoupper(trim((string) ($row->despacho ?? 'SIN CN-33'))))
             ->map(function ($group, $despacho) {
                 $first = $group->first();
+                $postalShopperCount = $group
+                    ->filter(fn ($item) => strtoupper(trim((string) ($item->tipo ?? ''))) === 'POSTAL_SHOPPER')
+                    ->count();
 
                 return (object) [
                     'despacho' => $despacho,
@@ -6933,6 +7398,10 @@ class PaquetesEms extends Component
                     'destino' => (string) ($first->destino ?? '-'),
                     'peso_total' => (float) $group->sum(fn ($item) => (float) ($item->peso ?? 0)),
                     'registros' => (int) $group->count(),
+                    'postal_shopper_count' => $postalShopperCount,
+                    'observaciones' => $postalShopperCount > 0
+                        ? 'POSTAL SHOPPER: ' . $postalShopperCount . ' paquete(s)'
+                        : '',
                     'updated_at' => $group->pluck('updated_at')->filter()->sortDesc()->first(),
                 ];
             })
@@ -6965,6 +7434,8 @@ class PaquetesEms extends Component
                 'destino' => (string) ($baseRow->destino ?? '-'),
                 'peso_total' => (float) $weight,
                 'registros' => 1,
+                'postal_shopper_count' => (int) ($baseRow->postal_shopper_count ?? 0),
+                'observaciones' => (string) ($baseRow->observaciones ?? ''),
                 'updated_at' => $updatedAt,
             ];
         })->values();
@@ -7137,12 +7608,17 @@ class PaquetesEms extends Component
         $searchMeta = $this->searchMeta($q);
         $isEnTransitoCn33Search = $this->isEnTransitoEms && $this->isExactCn33Search($searchMeta);
         $userCity = trim((string) optional(Auth::user())->ciudad);
+        $postalShopperOrigin = strtoupper($userCity !== ''
+            ? $userCity
+            : trim((string) optional(Auth::user())->name));
         $estadoAlmacenId = $this->findEstadoId('ALMACEN');
         $estadoRecibidoId = $this->findEstadoId('RECIBIDO');
         $estadoTransitoId = $this->isEnTransitoEms || $this->isTransitoEms
             ? $this->findEstadoId('TRANSITO') : null;
         $estadoRecibirRegionalId = $this->isTransitoEms
             ? ($this->resolveRegionalRecepcionEstado()['id'] ?? null) : null;
+        $estadoRecibirRegionalIds = $this->isTransitoEms
+            ? $this->resolveRecibirRegionalEstadoIds() : [];
         $estadoVentanillaId = $this->isVentanillaEms || $this->isDevolucionEms
             ? ($this->resolveVentanillaEstado()['id'] ?? null) : null;
         $isModoDevolucion = $this->isDevolucionEms;
@@ -7178,7 +7654,8 @@ class PaquetesEms extends Component
             ->selectRaw("'-' as empresa")
             ->selectRaw('paquetes_ems.cod_especial as cod_especial')
             ->selectRaw('paquetes_ems.created_at as created_at')
-            ->selectRaw('null as fecha_recojo');
+            ->selectRaw('null as fecha_recojo')
+            ->selectRaw("coalesce(destino.nombre_destino, formulario.ciudad, paquetes_ems.ciudad, '-') as destino_original");
 
         $emsQuery->when($isModoEnTransito, function ($query) use ($estadoTransitoId, $isEnTransitoCn33Search) {
             if ($isEnTransitoCn33Search) {
@@ -7344,6 +7821,7 @@ class PaquetesEms extends Component
             ->selectRaw('paquetes_contrato.cod_especial as cod_especial')
             ->selectRaw('paquetes_contrato.created_at as created_at')
             ->selectRaw('paquetes_contrato.fecha_recojo as fecha_recojo')
+            ->selectRaw("coalesce(paquetes_contrato.destino, '-') as destino_original")
             ->when($isModoEnTransito, function ($query) use ($estadoTransitoId, $isEnTransitoCn33Search) {
                 if ($isEnTransitoCn33Search) {
                     return;
@@ -7518,6 +7996,7 @@ class PaquetesEms extends Component
             ->selectRaw('solicitud_clientes.cod_especial as cod_especial')
             ->selectRaw('solicitud_clientes.created_at as created_at')
             ->selectRaw('null as fecha_recojo')
+            ->selectRaw("coalesce(solicitud_clientes.ciudad, destino.nombre_destino, '-') as destino_original")
             ->when($isModoEnTransito, function ($query) use ($estadoTransitoId, $isEnTransitoCn33Search) {
                 if ($isEnTransitoCn33Search) {
                     return;
@@ -7657,12 +8136,97 @@ class PaquetesEms extends Component
             ->selectRaw("'-' as empresa")
             ->selectRaw('paquetes_int.cod_especial as cod_especial')
             ->selectRaw('paquetes_int.created_at as created_at')
-            ->selectRaw('null as fecha_recojo');
+            ->selectRaw('null as fecha_recojo')
+            ->selectRaw("coalesce(paquetes_int.destino, '-') as destino_original");
+
+        $postalShopperQuery = DB::table('paquetes_int_postalshepper')
+            ->selectRaw("'POSTAL_SHOPPER' as record_type")
+            ->selectRaw('paquetes_int_postalshepper.id as record_id')
+            ->selectRaw("coalesce(paquetes_int_postalshepper.codigo, 'SIN CODIGO') as codigo")
+            ->selectRaw("'POSTAL SHOPPER' as tipo")
+            ->selectRaw("'-' as servicio_especial")
+            ->selectRaw("'POSTAL SHOPPER' as servicio")
+            ->selectRaw("coalesce(paquetes_int_postalshepper.destino, '-') as destino")
+            ->selectRaw("'POSTAL SHOPPER' as contenido")
+            ->selectRaw("coalesce(cast(paquetes_int_postalshepper.cantidad as varchar), '-') as cantidad")
+            ->selectRaw('coalesce(paquetes_int_postalshepper.peso, 0) as peso')
+            ->selectRaw("'-' as remitente")
+            ->selectRaw("'-' as nombre_envia")
+            ->selectRaw("'-' as carnet")
+            ->selectRaw("'-' as telefono_r")
+            ->selectRaw("'-' as destinatario")
+            ->selectRaw("'-' as telefono_d")
+            ->selectRaw("coalesce(paquetes_int_postalshepper.provincia, paquetes_int_postalshepper.destino, '-') as ciudad")
+            ->selectRaw("coalesce(paquetes_int_postalshepper.origen, '-') as origen")
+            ->selectRaw("coalesce(paquetes_int_postalshepper.direccion_de_origen, '-') as direccion_r")
+            ->selectRaw("coalesce(paquetes_int_postalshepper.direccion_destinatario, '-') as direccion_d")
+            ->selectRaw("'-' as empresa")
+            ->selectRaw('paquetes_int_postalshepper.cod_especial as cod_especial')
+            ->selectRaw('paquetes_int_postalshepper.created_at as created_at')
+            ->selectRaw('null as fecha_recojo')
+            ->selectRaw("coalesce(paquetes_int_postalshepper.destino_original, paquetes_int_postalshepper.destino, '-') as destino_original")
+            ->when($this->isAlmacenEms, function ($query) use ($userCity, $postalShopperOrigin, $estadoAlmacenId, $estadoRecibidoId) {
+                $includeAlmacen = $this->almacenEstadoFiltro !== 'RECIBIDO' && !empty($estadoAlmacenId) && $postalShopperOrigin !== '';
+                $includeRecibido = $this->almacenEstadoFiltro !== 'ALMACEN' && !empty($estadoRecibidoId) && $userCity !== '';
+                if (!$includeAlmacen && !$includeRecibido) {
+                    $query->whereRaw('1 = 0');
+                    return;
+                }
+
+                $query->where(function ($sub) use ($userCity, $postalShopperOrigin, $estadoAlmacenId, $estadoRecibidoId, $includeAlmacen, $includeRecibido) {
+                    if ($includeAlmacen) {
+                        $sub->where(function ($warehouse) use ($postalShopperOrigin, $estadoAlmacenId) {
+                            $warehouse->where('paquetes_int_postalshepper.estados_id', (int) $estadoAlmacenId)
+                                ->whereRaw('trim(upper(paquetes_int_postalshepper.origen)) = trim(upper(?))', [$postalShopperOrigin]);
+                        });
+                    }
+                    if ($includeRecibido) {
+                        $method = $includeAlmacen ? 'orWhere' : 'where';
+                        $sub->{$method}(function ($warehouse) use ($userCity, $estadoRecibidoId) {
+                            $warehouse->where('paquetes_int_postalshepper.estados_id', (int) $estadoRecibidoId)
+                                ->whereRaw('trim(upper(paquetes_int_postalshepper.destino)) = trim(upper(?))', [$userCity]);
+                        });
+                    }
+                });
+            })
+            ->when($this->isTransitoEms, function ($query) use ($estadoRecibirRegionalIds, $estadoTransitoId, $userCity) {
+                if (empty($estadoRecibirRegionalIds)) {
+                    $query->whereRaw('1 = 0');
+                    return;
+                }
+
+                $query->whereIn('paquetes_int_postalshepper.estados_id', $estadoRecibirRegionalIds);
+                if (!empty($estadoTransitoId)) {
+                    $query->where(function ($sub) use ($estadoTransitoId, $userCity) {
+                        $sub->where('paquetes_int_postalshepper.estados_id', '<>', (int) $estadoTransitoId);
+                        if ($userCity !== '') {
+                            $sub->orWhere(function ($regional) use ($estadoTransitoId, $userCity) {
+                                $regional->where('paquetes_int_postalshepper.estados_id', (int) $estadoTransitoId)
+                                    ->whereRaw('trim(upper(paquetes_int_postalshepper.destino)) = trim(upper(?))', [$userCity]);
+                            });
+                        }
+                    });
+                }
+            })
+            ->when($this->isEnTransitoEms, function ($query) use ($estadoTransitoId) {
+                if (empty($estadoTransitoId)) {
+                    $query->whereRaw('1 = 0');
+                    return;
+                }
+                $query->where('paquetes_int_postalshepper.estados_id', (int) $estadoTransitoId);
+            })
+            ->when(!$this->isAlmacenEms && !$this->isTransitoEms && !$this->isEnTransitoEms, function ($query) {
+                $query->whereRaw('1 = 0');
+            })
+            ->when($this->filtroServicioId !== '', function ($query) {
+                $query->whereRaw('1 = 0');
+            });
 
         $union = $emsQuery
             ->unionAll($contratosQuery)
             ->unionAll($solicitudesQuery)
-            ->unionAll($paquetesIntQuery);
+            ->unionAll($paquetesIntQuery)
+            ->unionAll($postalShopperQuery);
 
         $query = DB::query()
             ->fromSub($union, 'almacen_mix')
@@ -7701,6 +8265,7 @@ class PaquetesEms extends Component
                         ->orWhere('remitente', 'ILIKE', "%{$q}%")
                         ->orWhere('destinatario', 'ILIKE', "%{$q}%")
                         ->orWhere('empresa', 'ILIKE', "%{$q}%")
+                        ->orWhere('destino_original', 'ILIKE', "%{$q}%")
                         ->orWhere('cod_especial', 'ILIKE', "%{$q}%");
                 });
             });
@@ -8591,6 +9156,37 @@ class PaquetesEms extends Component
         DB::table('eventos_tiktoker')->insert($rows);
     }
 
+    protected function registerEventosPostalShopper(iterable $paquetes, int $userId, int $eventoId): void
+    {
+        if ($userId <= 0 || $eventoId <= 0) {
+            return;
+        }
+
+        $now = now();
+        $rows = collect($paquetes)
+            ->map(function ($paquete) use ($eventoId, $userId, $now) {
+                $codigo = trim((string) ($paquete->codigo ?? ''));
+                if ($codigo === '') {
+                    return null;
+                }
+
+                return [
+                    'codigo' => $codigo,
+                    'evento_id' => (int) $eventoId,
+                    'user_id' => $userId,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+            })
+            ->filter()
+            ->values()
+            ->all();
+
+        if ($rows !== []) {
+            DB::table('eventos_postal_shopper')->insert($rows);
+        }
+    }
+
     protected function setUserOrigenId()
     {
         $this->user_origen_id = null;
@@ -8731,6 +9327,7 @@ class PaquetesEms extends Component
         $this->selectedPaquetesInt = [];
         $this->selectedContratos = [];
         $this->selectedSolicitudes = [];
+        $this->selectedPostalShopper = [];
     }
 
     public function removeSelectedPreviewItem(string $tipo, int $id): void
@@ -8745,6 +9342,7 @@ class PaquetesEms extends Component
             'INT' => 'selectedPaquetesInt',
             'CONTRATO' => 'selectedContratos',
             'SOLICITUD' => 'selectedSolicitudes',
+            'POSTAL_SHOPPER' => 'selectedPostalShopper',
             default => null,
         };
 
@@ -9498,6 +10096,12 @@ class PaquetesEms extends Component
                     ->where('cod_especial', 'like', $prefix . '%')
                     ->lockForUpdate()
                     ->pluck('cod_especial')
+            )->merge(
+                PaqueteIntPostalShepper::query()
+                    ->whereNotNull('cod_especial')
+                    ->where('cod_especial', 'like', $prefix . '%')
+                    ->lockForUpdate()
+                    ->pluck('cod_especial')
             );
 
         if ($specialCodes->isEmpty()) {
@@ -9569,6 +10173,7 @@ class PaquetesEms extends Component
             [RecojoContrato::class, 'destino'],
             [SolicitudCliente::class, 'ciudad'],
             [PaqueteInt::class, 'destino'],
+            [PaqueteIntPostalShepper::class, 'destino'],
         ];
 
         foreach ($sources as [$model, $destinationColumn]) {
@@ -9612,6 +10217,7 @@ class PaquetesEms extends Component
         array $idsInt,
         array $idsContratos,
         array $idsSolicitudes,
+        array $idsPostalShopper,
         string $regionalDestino,
         array $eligibleEstadoIds
     ): array {
@@ -9724,6 +10330,34 @@ class PaquetesEms extends Component
             $items = $items->merge($solicitudItems);
         }
 
+        if (!empty($idsPostalShopper)) {
+            $postalShopperItems = PaqueteIntPostalShepper::query()
+                ->whereIn('id', $idsPostalShopper)
+                ->whereIn('estados_id', $eligibleEstadoIds)
+                ->get(['id', 'codigo', 'destino', 'destino_original', 'observacion'])
+                ->map(function ($row) use ($targetDestino) {
+                    $destinoOriginal = trim((string) ($row->destino_original ?? ''));
+                    $destino = strtoupper(trim($destinoOriginal !== ''
+                        ? $destinoOriginal
+                        : (string) ($row->destino ?? '')));
+                    if ($destino === '' || $destino === $targetDestino) {
+                        return null;
+                    }
+
+                    return [
+                        'type' => 'postal-shopper',
+                        'id' => (int) $row->id,
+                        'key' => $this->regionalObservationKey('postal-shopper', (int) $row->id),
+                        'codigo' => (string) ($row->codigo ?: 'SIN CODIGO'),
+                        'destino' => $destino,
+                        'observacion' => (string) ($row->observacion ?? ''),
+                    ];
+                })
+                ->filter();
+
+            $items = $items->merge($postalShopperItems);
+        }
+
         return $items
             ->unique(fn ($item) => $item['key'] ?? (($item['codigo'] ?? '') . '|' . ($item['destino'] ?? '')))
             ->values()
@@ -9793,6 +10427,22 @@ class PaquetesEms extends Component
         return strtolower(trim($type)) . '_' . $id;
     }
 
+    protected function postalShopperObservationForReport(PaqueteIntPostalShepper $paquete): string
+    {
+        $parts = [];
+        $destinoOriginal = strtoupper(trim((string) ($paquete->destino_original ?? '')));
+        $observacion = trim((string) ($paquete->observacion ?? ''));
+
+        if ($destinoOriginal !== '') {
+            $parts[] = 'DESTINO ORIGINAL: ' . $destinoOriginal;
+        }
+        if ($observacion !== '') {
+            $parts[] = $observacion;
+        }
+
+        return implode(' | ', $parts);
+    }
+
     protected function paqueteEmsColumns(array $columns): array
     {
         if ($this->paquetesEmsHasObservacionColumn() && !in_array('observacion', $columns, true)) {
@@ -9836,7 +10486,7 @@ class PaquetesEms extends Component
         return $valid;
     }
 
-    protected function prepareRegionalPesoZeroData(array $idsEms, array $idsInt = [], array $idsContratos = [], array $idsSolicitudes = []): void
+    protected function prepareRegionalPesoZeroData(array $idsEms, array $idsInt = [], array $idsContratos = [], array $idsSolicitudes = [], array $idsPostalShopper = []): void
     {
         $items = collect();
         $existingInputs = collect($this->regionalPesoInputs ?? []);
@@ -9942,15 +10592,40 @@ class PaquetesEms extends Component
             );
         }
 
+        if (!empty($idsPostalShopper)) {
+            $items = $items->merge(
+                PaqueteIntPostalShepper::query()
+                    ->whereIn('id', $idsPostalShopper)
+                    ->where(function ($query) {
+                        $query->whereNull('peso')
+                            ->orWhere('peso', '<=', 0);
+                    })
+                    ->orderBy('id')
+                    ->get(['id', 'codigo', 'peso'])
+                    ->map(function (PaqueteIntPostalShepper $paquete) use ($existingInputs) {
+                        $key = 'postal_shopper_' . (int) $paquete->id;
+
+                        return [
+                            'key' => $key,
+                            'type' => 'postal_shopper',
+                            'id' => (int) $paquete->id,
+                            'codigo' => (string) ($paquete->codigo ?: 'SIN CODIGO'),
+                            'peso' => (float) ($paquete->peso ?? 0),
+                            'input' => $existingInputs->get($key, ''),
+                        ];
+                    })
+            );
+        }
+
         $this->regionalPesoZeroItems = $items->values()->all();
         $this->regionalPesoInputs = $items
             ->mapWithKeys(fn (array $item) => [$item['key'] => $item['input']])
             ->all();
     }
 
-    protected function ensureRegionalZeroWeightResolved(array $idsEms, array $idsInt = [], array $idsContratos = [], array $idsSolicitudes = []): bool
+    protected function ensureRegionalZeroWeightResolved(array $idsEms, array $idsInt = [], array $idsContratos = [], array $idsSolicitudes = [], array $idsPostalShopper = []): bool
     {
-        $this->prepareRegionalPesoZeroData($idsEms, $idsInt, $idsContratos, $idsSolicitudes);
+        $this->prepareRegionalPesoZeroData($idsEms, $idsInt, $idsContratos, $idsSolicitudes, $idsPostalShopper);
 
         if (empty($this->regionalPesoZeroItems)) {
             return true;
@@ -10069,6 +10744,14 @@ class PaquetesEms extends Component
                         $solicitud->precio = $precio;
                         $solicitud->tarifario_tiktoker_id = (int) $tarifario->id;
                         $solicitud->save();
+
+                        continue;
+                    }
+
+                    if ($type === 'postal_shopper') {
+                        PaqueteIntPostalShepper::query()
+                            ->whereKey($id)
+                            ->update(['peso' => $peso]);
                     }
                 }
             });

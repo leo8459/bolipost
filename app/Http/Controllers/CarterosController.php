@@ -11,6 +11,7 @@ use App\Models\Evento;
 use App\Models\PaqueteCerti;
 use App\Models\PaqueteEms;
 use App\Models\PaqueteOrdi;
+use App\Models\PaqueteIntPostalShepper;
 use App\Models\Recojo as RecojoContrato;
 use App\Models\SolicitudCliente;
 use App\Models\User;
@@ -220,7 +221,7 @@ class CarterosController extends Controller
     public function entregaForm(Request $request)
     {
         $data = $request->validate([
-            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD'],
+            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
             'id' => ['required', 'integer'],
         ]);
 
@@ -269,7 +270,7 @@ class CarterosController extends Controller
             'user_id' => ['required', 'integer', 'exists:users,id'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.id' => ['required', 'integer'],
-            'items.*.tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD'],
+            'items.*.tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
         ]);
 
         $actorUser = $request->user();
@@ -385,7 +386,8 @@ class CarterosController extends Controller
             false,
             null,
             $this->normalizeUserCity((string) optional($request->user())->ciudad),
-            true
+            true,
+            ['CERTI', 'ORDI']
         );
     }
 
@@ -522,7 +524,7 @@ class CarterosController extends Controller
     public function deliverChasquiPackage(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD'],
+            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
             'id' => ['required', 'integer'],
             'recibido_por' => ['required', 'string', 'max:255'],
             'fecha_entrega' => ['required', 'date_format:Y-m-d\\TH:i'],
@@ -649,7 +651,7 @@ class CarterosController extends Controller
             'user_id' => ['nullable', 'integer', 'exists:users,id'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.id' => ['required', 'integer'],
-            'items.*.tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD'],
+            'items.*.tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
         ]);
 
         if (! $fromChasqui && $validated['assignment_mode'] === 'auto') {
@@ -730,6 +732,7 @@ class CarterosController extends Controller
             ->unique()
             ->values()
             ->all();
+        $postalShopperIds = collect($validated['items'])->where('tipo_paquete', 'POSTAL_SHOPPER')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $solicitudIds = collect($validated['items'])
             ->where('tipo_paquete', 'SOLICITUD')
             ->pluck('id')
@@ -741,11 +744,13 @@ class CarterosController extends Controller
         $updatedCerti = 0;
         $updatedOrdi = 0;
         $updatedContrato = 0;
+        $updatedPostalShopper = 0;
         $updatedSolicitud = 0;
         $previousEmsStates = PaqueteEms::query()->whereIn('id', $emsIds)->pluck('estado_id', 'id')->map(fn ($value) => (int) $value)->all();
         $previousCertiStates = PaqueteCerti::query()->whereIn('id', $certiIds)->pluck('fk_estado', 'id')->map(fn ($value) => (int) $value)->all();
         $previousOrdiStates = PaqueteOrdi::query()->whereIn('id', $ordiIds)->pluck('fk_estado', 'id')->map(fn ($value) => (int) $value)->all();
         $previousContratoStates = RecojoContrato::query()->whereIn('id', $contratoIds)->pluck('estados_id', 'id')->map(fn ($value) => (int) $value)->all();
+        $previousPostalShopperStates = PaqueteIntPostalShepper::query()->whereIn('id', $postalShopperIds)->pluck('estados_id', 'id')->map(fn ($value) => (int) $value)->all();
         $previousSolicitudStates = SolicitudCliente::query()->whereIn('id', $solicitudIds)->pluck('estado_id', 'id')->map(fn ($value) => (int) $value)->all();
         $distributionEligibilityConflicts = $this->distributionEligibilityConflicts($validated['items'], (string) ($assigneeUser?->ciudad ?? ''));
         if ($distributionEligibilityConflicts !== []) {
@@ -766,11 +771,13 @@ class CarterosController extends Controller
             &$updatedCerti,
             &$updatedOrdi,
             &$updatedContrato,
+            &$updatedPostalShopper,
             &$updatedSolicitud,
             $emsIds,
             $certiIds,
             $ordiIds,
             $contratoIds,
+            $postalShopperIds,
             $solicitudIds,
             $estadoAsignadoId,
             $assigneeUserId,
@@ -780,6 +787,7 @@ class CarterosController extends Controller
             $previousCertiStates,
             $previousOrdiStates,
             $previousContratoStates,
+            $previousPostalShopperStates,
             $previousSolicitudStates,
             $validated
         ) {
@@ -866,6 +874,24 @@ class CarterosController extends Controller
                 }
                 $this->insertEventosPorTipoDesdeIds('CONTRATO', $contratoIds, $eventoId, $assigneeUserId, $eventDetail);
             }
+            if (! empty($postalShopperIds)) {
+                $updatedPostalShopper = PaqueteIntPostalShepper::query()
+                    ->whereIn('id', $postalShopperIds)
+                    ->update(['estados_id' => $estadoAsignadoId]);
+                foreach ($postalShopperIds as $id) {
+                    $asignacion = Cartero::query()->firstOrNew(['id_paquetes_int_postalshepper' => $id]);
+                    $asignacion->id_paquetes_ems = null;
+                    $asignacion->id_paquetes_certi = null;
+                    $asignacion->id_paquetes_ordi = null;
+                    $asignacion->id_paquetes_contrato = null;
+                    $asignacion->id_solicitud_cliente = null;
+                    $asignacion->id_estados = $estadoAsignadoId;
+                    $asignacion->id_estado_anterior = $previousPostalShopperStates[$id] ?? null;
+                    $asignacion->id_user = $assigneeUserId;
+                    $asignacion->save();
+                }
+                $this->insertEventosPorTipoDesdeIds('POSTAL_SHOPPER', $postalShopperIds, $eventoId, $assigneeUserId, $eventDetail);
+            }
             if (! empty($solicitudIds)) {
                 $updatedSolicitud = SolicitudCliente::query()
                     ->whereIn('id', $solicitudIds)
@@ -930,8 +956,9 @@ class CarterosController extends Controller
                 'certi' => $updatedCerti,
                 'ordi' => $updatedOrdi,
                 'contrato' => $updatedContrato,
+                'postal_shopper' => $updatedPostalShopper,
                 'solicitud' => $updatedSolicitud,
-                'total' => $updatedEms + $updatedCerti + $updatedOrdi + $updatedContrato + $updatedSolicitud,
+                'total' => $updatedEms + $updatedCerti + $updatedOrdi + $updatedContrato + $updatedPostalShopper + $updatedSolicitud,
             ],
             'report_url' => route('carteros.distribucion.report', [
                 'token' => $this->storeAssignmentReport(
@@ -994,7 +1021,7 @@ class CarterosController extends Controller
         $validated = $request->validate([
             'items' => ['required', 'array', 'min:1'],
             'items.*.id' => ['required', 'integer'],
-            'items.*.tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD'],
+            'items.*.tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
         ]);
         $estadoRecibidoId = $this->resolveEstadoByName('RECIBIDO');
         $actorUserId = (int) $request->user()->id;
@@ -1002,13 +1029,18 @@ class CarterosController extends Controller
         $certiIds = collect($validated['items'])->where('tipo_paquete', 'CERTI')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $ordiIds = collect($validated['items'])->where('tipo_paquete', 'ORDI')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $contratoIds = collect($validated['items'])->where('tipo_paquete', 'CONTRATO')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $postalShopperIds = collect($validated['items'])->where('tipo_paquete', 'POSTAL_SHOPPER')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $postalShopperReturnedEventId = $postalShopperIds !== []
+            ? $this->resolveDynamicEventId(CarteroEvent::POSTAL_SHOPPER_DEVUELTO_ALMACEN)
+            : null;
         $solicitudIds = collect($validated['items'])->where('tipo_paquete', 'SOLICITUD')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $updatedEms = 0;
         $updatedCerti = 0;
         $updatedOrdi = 0;
         $updatedContrato = 0;
+        $updatedPostalShopper = 0;
         $updatedSolicitud = 0;
-        DB::transaction(function () use (&$updatedEms, &$updatedCerti, &$updatedOrdi, &$updatedContrato, &$updatedSolicitud, $emsIds, $certiIds, $ordiIds, $contratoIds, $solicitudIds, $estadoRecibidoId, $actorUserId) {
+        DB::transaction(function () use (&$updatedEms, &$updatedCerti, &$updatedOrdi, &$updatedContrato, &$updatedPostalShopper, &$updatedSolicitud, $emsIds, $certiIds, $ordiIds, $contratoIds, $postalShopperIds, $solicitudIds, $estadoRecibidoId, $actorUserId, $postalShopperReturnedEventId) {
             if (! empty($emsIds)) {
                 $updatedEms = PaqueteEms::query()->whereIn('id', $emsIds)->update(['estado_id' => $estadoRecibidoId]);
                 foreach ($emsIds as $id) {
@@ -1061,6 +1093,27 @@ class CarterosController extends Controller
                     $asignacion->save();
                 }
             }
+            if (! empty($postalShopperIds)) {
+                $updatedPostalShopper = PaqueteIntPostalShepper::query()->whereIn('id', $postalShopperIds)->update(['estados_id' => $estadoRecibidoId]);
+                foreach ($postalShopperIds as $id) {
+                    $asignacion = Cartero::query()->firstOrNew(['id_paquetes_int_postalshepper' => $id]);
+                    $asignacion->id_paquetes_ems = null;
+                    $asignacion->id_paquetes_certi = null;
+                    $asignacion->id_paquetes_ordi = null;
+                    $asignacion->id_paquetes_contrato = null;
+                    $asignacion->id_solicitud_cliente = null;
+                    $asignacion->id_estados = $estadoRecibidoId;
+                    $asignacion->id_user = $actorUserId;
+                    $asignacion->save();
+                }
+
+                $this->insertEventosPorTipoDesdeIds(
+                    'POSTAL_SHOPPER',
+                    $postalShopperIds,
+                    (int) $postalShopperReturnedEventId,
+                    $actorUserId
+                );
+            }
             if (! empty($solicitudIds)) {
                 $updatedSolicitud = SolicitudCliente::query()->whereIn('id', $solicitudIds)->update(['estado_id' => $estadoRecibidoId]);
                 foreach ($solicitudIds as $id) {
@@ -1083,8 +1136,9 @@ class CarterosController extends Controller
                 'certi' => $updatedCerti,
                 'ordi' => $updatedOrdi,
                 'contrato' => $updatedContrato,
+                'postal_shopper' => $updatedPostalShopper,
                 'solicitud' => $updatedSolicitud,
-                'total' => $updatedEms + $updatedCerti + $updatedOrdi + $updatedContrato + $updatedSolicitud,
+                'total' => $updatedEms + $updatedCerti + $updatedOrdi + $updatedContrato + $updatedPostalShopper + $updatedSolicitud,
             ],
         ]);
     }
@@ -1096,7 +1150,7 @@ class CarterosController extends Controller
         $validated = $request->validate([
             'items' => ['required', 'array', 'min:1'],
             'items.*.id' => ['required', 'integer'],
-            'items.*.tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD'],
+            'items.*.tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
         ]);
         $estadoCarteroId = $this->resolveEstadoCarteroId();
         $actorUserId = (int) $request->user()->id;
@@ -1104,17 +1158,23 @@ class CarterosController extends Controller
         $certiIds = collect($validated['items'])->where('tipo_paquete', 'CERTI')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $ordiIds = collect($validated['items'])->where('tipo_paquete', 'ORDI')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $contratoIds = collect($validated['items'])->where('tipo_paquete', 'CONTRATO')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $postalShopperIds = collect($validated['items'])->where('tipo_paquete', 'POSTAL_SHOPPER')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $solicitudIds = collect($validated['items'])->where('tipo_paquete', 'SOLICITUD')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $updatedEms = 0;
         $updatedCerti = 0;
         $updatedOrdi = 0;
         $updatedContrato = 0;
+        $updatedPostalShopper = 0;
         $updatedSolicitud = 0;
         $previousEmsStates = PaqueteEms::query()->whereIn('id', $emsIds)->pluck('estado_id', 'id')->map(fn ($value) => (int) $value)->all();
         $previousCertiStates = PaqueteCerti::query()->whereIn('id', $certiIds)->pluck('fk_estado', 'id')->map(fn ($value) => (int) $value)->all();
         $previousOrdiStates = PaqueteOrdi::query()->whereIn('id', $ordiIds)->pluck('fk_estado', 'id')->map(fn ($value) => (int) $value)->all();
         $previousContratoStates = RecojoContrato::query()->whereIn('id', $contratoIds)->pluck('estados_id', 'id')->map(fn ($value) => (int) $value)->all();
+        $previousPostalShopperStates = PaqueteIntPostalShepper::query()->whereIn('id', $postalShopperIds)->pluck('estados_id', 'id')->map(fn ($value) => (int) $value)->all();
         $previousSolicitudStates = SolicitudCliente::query()->whereIn('id', $solicitudIds)->pluck('estado_id', 'id')->map(fn ($value) => (int) $value)->all();
+        $postalShopperAcceptedEventId = $postalShopperIds !== []
+            ? $this->resolveDynamicEventId(CarteroEvent::POSTAL_SHOPPER_ACEPTADO)
+            : null;
         $assignmentConflicts = $this->assignedToAnotherUserConflicts($validated['items'], $actorUserId);
         if ($assignmentConflicts !== []) {
             throw ValidationException::withMessages([
@@ -1122,7 +1182,7 @@ class CarterosController extends Controller
             ]);
         }
 
-        DB::transaction(function () use (&$updatedEms, &$updatedCerti, &$updatedOrdi, &$updatedContrato, &$updatedSolicitud, $emsIds, $certiIds, $ordiIds, $contratoIds, $solicitudIds, $estadoCarteroId, $actorUserId, $validated) {
+        DB::transaction(function () use (&$updatedEms, &$updatedCerti, &$updatedOrdi, &$updatedContrato, &$updatedPostalShopper, &$updatedSolicitud, $emsIds, $certiIds, $ordiIds, $contratoIds, $postalShopperIds, $solicitudIds, $previousEmsStates, $previousCertiStates, $previousOrdiStates, $previousContratoStates, $previousPostalShopperStates, $previousSolicitudStates, $postalShopperAcceptedEventId, $estadoCarteroId, $actorUserId, $validated) {
             $assignmentConflicts = $this->assignedToAnotherUserConflicts($validated['items'], $actorUserId, true);
             if ($assignmentConflicts !== []) {
                 throw ValidationException::withMessages([
@@ -1186,6 +1246,28 @@ class CarterosController extends Controller
                     $asignacion->save();
                 }
             }
+            if (! empty($postalShopperIds)) {
+                $updatedPostalShopper = PaqueteIntPostalShepper::query()->whereIn('id', $postalShopperIds)->update(['estados_id' => $estadoCarteroId]);
+                foreach ($postalShopperIds as $id) {
+                    $asignacion = Cartero::query()->firstOrNew(['id_paquetes_int_postalshepper' => $id]);
+                    $asignacion->id_paquetes_ems = null;
+                    $asignacion->id_paquetes_certi = null;
+                    $asignacion->id_paquetes_ordi = null;
+                    $asignacion->id_paquetes_contrato = null;
+                    $asignacion->id_solicitud_cliente = null;
+                    $asignacion->id_estados = $estadoCarteroId;
+                    $asignacion->id_estado_anterior = $previousPostalShopperStates[$id] ?? null;
+                    $asignacion->id_user = $actorUserId;
+                    $asignacion->save();
+                }
+
+                $this->insertEventosPorTipoDesdeIds(
+                    'POSTAL_SHOPPER',
+                    $postalShopperIds,
+                    (int) $postalShopperAcceptedEventId,
+                    $actorUserId
+                );
+            }
             if (! empty($solicitudIds)) {
                 $updatedSolicitud = SolicitudCliente::query()->whereIn('id', $solicitudIds)->update(['estado_id' => $estadoCarteroId]);
                 foreach ($solicitudIds as $id) {
@@ -1209,8 +1291,9 @@ class CarterosController extends Controller
                 'certi' => $updatedCerti,
                 'ordi' => $updatedOrdi,
                 'contrato' => $updatedContrato,
+                'postal_shopper' => $updatedPostalShopper,
                 'solicitud' => $updatedSolicitud,
-                'total' => $updatedEms + $updatedCerti + $updatedOrdi + $updatedContrato + $updatedSolicitud,
+                'total' => $updatedEms + $updatedCerti + $updatedOrdi + $updatedContrato + $updatedPostalShopper + $updatedSolicitud,
             ],
         ]);
     }
@@ -1440,7 +1523,7 @@ class CarterosController extends Controller
         $validated = $request->validate([
             'items' => ['required', 'array', 'min:1'],
             'items.*.id' => ['required', 'integer'],
-            'items.*.tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD'],
+            'items.*.tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
         ]);
 
         $actorUser = $request->user();
@@ -1452,12 +1535,14 @@ class CarterosController extends Controller
         $certiIds = collect($validated['items'])->where('tipo_paquete', 'CERTI')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $ordiIds = collect($validated['items'])->where('tipo_paquete', 'ORDI')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $contratoIds = collect($validated['items'])->where('tipo_paquete', 'CONTRATO')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $postalShopperIds = collect($validated['items'])->where('tipo_paquete', 'POSTAL_SHOPPER')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
         $solicitudIds = collect($validated['items'])->where('tipo_paquete', 'SOLICITUD')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
 
         $updatedEms = 0;
         $updatedCerti = 0;
         $updatedOrdi = 0;
         $updatedContrato = 0;
+        $updatedPostalShopper = 0;
         $updatedSolicitud = 0;
 
         DB::transaction(function () use (
@@ -1465,11 +1550,13 @@ class CarterosController extends Controller
             &$updatedCerti,
             &$updatedOrdi,
             &$updatedContrato,
+            &$updatedPostalShopper,
             &$updatedSolicitud,
             $emsIds,
             $certiIds,
             $ordiIds,
             $contratoIds,
+            $postalShopperIds,
             $solicitudIds,
             $actorUserId,
             $eventoId,
@@ -1599,6 +1686,29 @@ class CarterosController extends Controller
 
                 $this->insertEventosPorTipoDesdeIds('SOLICITUD', $solicitudIds, $eventoId, $actorUserId, $eventDetail);
             }
+
+            if (! empty($postalShopperIds)) {
+                foreach ($postalShopperIds as $id) {
+                    $asignacion = Cartero::query()->firstOrNew(['id_paquetes_int_postalshepper' => $id]);
+                    $targetEstadoId = $this->resolvePreviousStateForAssignment('POSTAL_SHOPPER', $id, $asignacion);
+                    if ($targetEstadoId <= 0) {
+                        continue;
+                    }
+
+                    PaqueteIntPostalShepper::query()->where('id', $id)->update(['estados_id' => $targetEstadoId]);
+                    $asignacion->id_paquetes_ems = null;
+                    $asignacion->id_paquetes_certi = null;
+                    $asignacion->id_paquetes_ordi = null;
+                    $asignacion->id_paquetes_contrato = null;
+                    $asignacion->id_solicitud_cliente = null;
+                    $asignacion->id_estados = $targetEstadoId;
+                    $asignacion->id_user = null;
+                    $asignacion->save();
+                    $updatedPostalShopper++;
+                }
+
+                $this->insertEventosPorTipoDesdeIds('POSTAL_SHOPPER', $postalShopperIds, $eventoId, $actorUserId, $eventDetail);
+            }
         });
 
         return response()->json([
@@ -1608,8 +1718,9 @@ class CarterosController extends Controller
                 'certi' => $updatedCerti,
                 'ordi' => $updatedOrdi,
                 'contrato' => $updatedContrato,
+                'postal_shopper' => $updatedPostalShopper,
                 'solicitud' => $updatedSolicitud,
-                'total' => $updatedEms + $updatedCerti + $updatedOrdi + $updatedContrato + $updatedSolicitud,
+                'total' => $updatedEms + $updatedCerti + $updatedOrdi + $updatedContrato + $updatedPostalShopper + $updatedSolicitud,
             ],
         ]);
     }
@@ -1627,7 +1738,7 @@ class CarterosController extends Controller
             'peso_total' => ['nullable', 'numeric', 'min:0'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.id' => ['required', 'integer'],
-            'items.*.tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD'],
+            'items.*.tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
         ]);
 
         $estadoCarteroId = $this->resolveEstadoCarteroId();
@@ -1647,6 +1758,10 @@ class CarterosController extends Controller
         $contratoIds = $items->where('tipo_paquete', 'CONTRATO')->pluck('id')->all();
         $ordiIds = $items->where('tipo_paquete', 'ORDI')->pluck('id')->all();
         $solicitudIds = $items->where('tipo_paquete', 'SOLICITUD')->pluck('id')->all();
+        $postalShopperIds = $items->where('tipo_paquete', 'POSTAL_SHOPPER')->pluck('id')->all();
+        $postalShopperGuideEventId = $postalShopperIds !== []
+            ? $this->resolveDynamicEventId(CarteroEvent::POSTAL_SHOPPER_GUIA_PROVINCIA)
+            : null;
 
         $allowedBase = Cartero::query()
             ->where('id_user', $userId)
@@ -1680,14 +1795,20 @@ class CarterosController extends Controller
             ->pluck('id_solicitud_cliente')
             ->map(fn ($id) => (int) $id)
             ->all();
+        $allowedPostalShopperIds = (clone $allowedBase)
+            ->whereNotNull('id_paquetes_int_postalshepper')
+            ->pluck('id_paquetes_int_postalshepper')
+            ->map(fn ($id) => (int) $id)
+            ->all();
 
         $invalidEms = collect($emsIds)->diff($allowedEmsIds)->values()->all();
         $invalidCerti = collect($certiIds)->diff($allowedCertiIds)->values()->all();
         $invalidContrato = collect($contratoIds)->diff($allowedContratoIds)->values()->all();
         $invalidOrdi = collect($ordiIds)->diff($allowedOrdiIds)->values()->all();
         $invalidSolicitud = collect($solicitudIds)->diff($allowedSolicitudIds)->values()->all();
+        $invalidPostalShopper = collect($postalShopperIds)->diff($allowedPostalShopperIds)->values()->all();
 
-        if (! empty($invalidEms) || ! empty($invalidCerti) || ! empty($invalidContrato) || ! empty($invalidOrdi) || ! empty($invalidSolicitud)) {
+        if (! empty($invalidEms) || ! empty($invalidCerti) || ! empty($invalidContrato) || ! empty($invalidOrdi) || ! empty($invalidSolicitud) || ! empty($invalidPostalShopper)) {
             throw ValidationException::withMessages([
                 'items' => 'Incluiste paquetes que no pertenecen a tu bandeja CARTERO.',
             ]);
@@ -1716,6 +1837,10 @@ class CarterosController extends Controller
             ->whereIn('id', $solicitudIds ?: [0])
             ->get(['id', 'codigo_solicitud', 'barcode', 'peso', 'precio'])
             ->keyBy('id');
+        $postalShopperRows = PaqueteIntPostalShepper::query()
+            ->whereIn('id', $postalShopperIds ?: [0])
+            ->get(['id', 'codigo', 'peso'])
+            ->keyBy('id');
 
         foreach ($items as $item) {
             if ($item['tipo_paquete'] === 'EMS' && ! isset($emsRows[$item['id']])) {
@@ -1743,9 +1868,14 @@ class CarterosController extends Controller
                     'items' => 'Una o mas solicitudes ya no existen.',
                 ]);
             }
+            if ($item['tipo_paquete'] === 'POSTAL_SHOPPER' && ! isset($postalShopperRows[$item['id']])) {
+                throw ValidationException::withMessages([
+                    'items' => 'Uno o mas paquetes Postal Shopper ya no existen.',
+                ]);
+            }
         }
 
-        $result = DB::transaction(function () use ($validated, $userId, $items, $emsIds, $certiIds, $contratoIds, $ordiIds, $solicitudIds, $emsRows, $certiRows, $contratoRows, $ordiRows, $solicitudRows, $estadoProvinciaId) {
+        $result = DB::transaction(function () use ($validated, $userId, $items, $emsIds, $certiIds, $contratoIds, $ordiIds, $solicitudIds, $postalShopperIds, $postalShopperGuideEventId, $emsRows, $certiRows, $contratoRows, $ordiRows, $solicitudRows, $postalShopperRows, $estadoProvinciaId) {
             $guia = $this->nextGuideNumber();
             $rowsToInsert = [];
             $manualPesoTotal = $validated['peso_total'] ?? null;
@@ -1761,6 +1891,8 @@ class CarterosController extends Controller
                     $pkg = $ordiRows[$item['id']];
                 } elseif ($item['tipo_paquete'] === 'SOLICITUD') {
                     $pkg = $solicitudRows[$item['id']];
+                } elseif ($item['tipo_paquete'] === 'POSTAL_SHOPPER') {
+                    $pkg = $postalShopperRows[$item['id']];
                 } else {
                     $pkg = $certiRows[$item['id']];
                 }
@@ -1809,10 +1941,22 @@ class CarterosController extends Controller
                     ->whereIn('id', $solicitudIds)
                     ->update(['estado_id' => $estadoProvinciaId]);
             }
+            if (! empty($postalShopperIds)) {
+                PaqueteIntPostalShepper::query()
+                    ->whereIn('id', $postalShopperIds)
+                    ->update(['estados_id' => $estadoProvinciaId]);
+
+                $this->insertEventosPorTipoDesdeIds(
+                    'POSTAL_SHOPPER',
+                    $postalShopperIds,
+                    (int) $postalShopperGuideEventId,
+                    $userId
+                );
+            }
 
             Cartero::query()
                 ->where('id_user', $userId)
-                ->where(function ($query) use ($emsIds, $certiIds, $contratoIds, $ordiIds, $solicitudIds) {
+                ->where(function ($query) use ($emsIds, $certiIds, $contratoIds, $ordiIds, $solicitudIds, $postalShopperIds) {
                     if (! empty($emsIds)) {
                         $query->whereIn('id_paquetes_ems', $emsIds);
                     }
@@ -1827,6 +1971,9 @@ class CarterosController extends Controller
                     }
                     if (! empty($solicitudIds)) {
                         $query->orWhereIn('id_solicitud_cliente', $solicitudIds);
+                    }
+                    if (! empty($postalShopperIds)) {
+                        $query->orWhereIn('id_paquetes_int_postalshepper', $postalShopperIds);
                     }
                 })
                 ->update(['id_estados' => $estadoProvinciaId]);
@@ -1853,7 +2000,7 @@ class CarterosController extends Controller
         ]);
 
         $validated = $request->validate([
-            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD'],
+            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
             'id' => ['required', 'integer'],
             'recibido_por' => ['required', 'string', 'max:255'],
             'fecha_entrega' => ['required', 'date_format:Y-m-d\\TH:i'],
@@ -1932,7 +2079,7 @@ class CarterosController extends Controller
         ]);
 
         $validated = $request->validate([
-            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD'],
+            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
             'id' => ['required', 'integer'],
             'recibido_por' => ['required', 'string', 'max:255'],
             'fecha_entrega' => ['required', 'date_format:Y-m-d\\TH:i'],
@@ -1950,7 +2097,7 @@ class CarterosController extends Controller
             $fechaEntrega
         );
 
-        $tiposPermitidos = ['CONTRATO', 'EMS', 'SOLICITUD'];
+        $tiposPermitidos = ['CONTRATO', 'EMS', 'SOLICITUD', 'POSTAL_SHOPPER'];
         if (! in_array((string) ($validated['tipo_paquete'] ?? ''), $tiposPermitidos, true)) {
             throw ValidationException::withMessages([
                 'tipo_paquete' => 'Esta accion solo aplica a EMS, CONTRATO o SOLICITUD.',
@@ -2015,7 +2162,7 @@ class CarterosController extends Controller
         ]);
 
         $validated = $request->validate([
-            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD'],
+            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
             'id' => ['required', 'integer'],
             'descripcion' => ['nullable', 'string'],
             'foto' => ['required', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,heic,heif'],
@@ -2150,7 +2297,7 @@ class CarterosController extends Controller
                 'id' => (int) ($item['id'] ?? 0),
                 'tipo_paquete' => strtoupper(trim((string) ($item['tipo_paquete'] ?? ''))),
             ])
-            ->filter(fn ($item) => $item['id'] > 0 && in_array($item['tipo_paquete'], ['EMS', 'CERTI', 'ORDI', 'CONTRATO', 'SOLICITUD'], true))
+            ->filter(fn ($item) => $item['id'] > 0 && in_array($item['tipo_paquete'], ['EMS', 'CERTI', 'ORDI', 'CONTRATO', 'SOLICITUD', 'POSTAL_SHOPPER'], true))
             ->unique(fn ($item) => $item['tipo_paquete'].':'.$item['id'])
             ->values();
 
@@ -2159,6 +2306,7 @@ class CarterosController extends Controller
         $ordiIds = $items->where('tipo_paquete', 'ORDI')->pluck('id')->all();
         $contratoIds = $items->where('tipo_paquete', 'CONTRATO')->pluck('id')->all();
         $solicitudIds = $items->where('tipo_paquete', 'SOLICITUD')->pluck('id')->all();
+        $postalShopperIds = $items->where('tipo_paquete', 'POSTAL_SHOPPER')->pluck('id')->all();
 
         $emsRows = PaqueteEms::query()
             ->whereIn('id', $emsIds ?: [0])
@@ -2183,8 +2331,12 @@ class CarterosController extends Controller
             ->whereIn('id', $solicitudIds ?: [0])
             ->get(['id', 'codigo_solicitud', 'barcode', 'nombre_destinatario', 'direccion', 'ciudad', 'peso'])
             ->keyBy('id');
+        $postalShopperRows = PaqueteIntPostalShepper::query()
+            ->whereIn('id', $postalShopperIds ?: [0])
+            ->get(['id', 'codigo', 'direccion_destinatario', 'destino', 'peso', 'created_at'])
+            ->keyBy('id');
 
-        return $items->values()->map(function ($item, $index) use ($emsRows, $certiRows, $ordiRows, $contratoRows, $solicitudRows) {
+        return $items->values()->map(function ($item, $index) use ($emsRows, $certiRows, $ordiRows, $contratoRows, $solicitudRows, $postalShopperRows) {
             $tipo = $item['tipo_paquete'];
             $id = $item['id'];
 
@@ -2267,6 +2419,22 @@ class CarterosController extends Controller
                 ];
             }
 
+            if ($tipo === 'POSTAL_SHOPPER' && isset($postalShopperRows[$id])) {
+                $pkg = $postalShopperRows[$id];
+
+                return [
+                    'no' => $index + 1,
+                    'id' => $id,
+                    'tipo_paquete' => $tipo,
+                    'codigo' => (string) $pkg->codigo,
+                    'destinatario' => (string) ($pkg->direccion_destinatario ?? ''),
+                    'direccion' => (string) ($pkg->direccion_destinatario ?? ''),
+                    'ciudad' => (string) ($pkg->destino ?? ''),
+                    'peso' => $pkg->peso,
+                    'fecha_registro' => optional($pkg->created_at)->format('d/m/Y H:i'),
+                ];
+            }
+
             return null;
         })->filter()->values()->all();
     }
@@ -2294,7 +2462,7 @@ class CarterosController extends Controller
         return strtoupper($regional !== '' ? $regional : 'SIN REGIONAL');
     }
 
-    private function combinedDataResponse(Request $request, ?int $estadoId = null, ?int $userId = null, bool $useUpdatedAtAsFecha = false, bool $includePackageStateMatches = false, bool $matchUserCity = false, ?array $allowedPackageTypes = null, ?string $destinationCity = null, bool $distributionEligibilityOnly = false): JsonResponse
+    private function combinedDataResponse(Request $request, ?int $estadoId = null, ?int $userId = null, bool $useUpdatedAtAsFecha = false, bool $includePackageStateMatches = false, bool $matchUserCity = false, ?array $allowedPackageTypes = null, ?string $destinationCity = null, bool $distributionEligibilityOnly = false, array $excludedPackageTypes = []): JsonResponse
     {
         $page = max(1, (int) $request->query('page', 1));
         $perPage = max(1, min(100, (int) $request->query('per_page', 25)));
@@ -2315,6 +2483,7 @@ class CarterosController extends Controller
         $ordiFilterIds = null;
         $contratoFilterIds = null;
         $solicitudFilterIds = null;
+        $postalShopperFilterIds = null;
         $deliveryEventCodes = $includePackageStateMatches
             ? $this->deliveredEventCodeSubqueries(self::EVENTO_ID_PAQUETE_ENTREGADO_EXITOSAMENTE)
             : [];
@@ -2349,6 +2518,7 @@ class CarterosController extends Controller
             $contratoFilterIds = (clone $base)->whereNotNull('id_paquetes_contrato')->select('id_paquetes_contrato');
             $ordiFilterIds = (clone $base)->whereNotNull('id_paquetes_ordi')->select('id_paquetes_ordi');
             $solicitudFilterIds = (clone $base)->whereNotNull('id_solicitud_cliente')->select('id_solicitud_cliente');
+            $postalShopperFilterIds = (clone $base)->whereNotNull('id_paquetes_int_postalshepper')->select('id_paquetes_int_postalshepper');
         }
 
         $ems = PaqueteEms::query()
@@ -2664,13 +2834,83 @@ class CarterosController extends Controller
                 ];
             });
 
+        $postalShopper = PaqueteIntPostalShepper::query()
+            ->select([
+                'id',
+                'codigo',
+                'origen',
+                'destino as ciudad',
+                'direccion_destinatario as zona',
+                'peso',
+                'estados_id as estado_id',
+                'created_at',
+                'updated_at',
+            ])
+            ->when($codigo !== '', function ($query) use ($codigo) {
+                $query->whereRaw('LOWER(codigo) LIKE ?', ['%'.mb_strtolower($codigo).'%']);
+            })
+            ->when($estadoId !== null || $userId !== null, function ($query) use ($postalShopperFilterIds, $estadoId, $userId, $includePackageStateMatches, $deliveryEventCodes) {
+                if ($includePackageStateMatches && $estadoId !== null && $userId === null) {
+                    $query->where(function ($sub) use ($postalShopperFilterIds, $estadoId, $deliveryEventCodes) {
+                        $sub->whereIn('id', $postalShopperFilterIds)
+                            ->orWhere('estados_id', $estadoId)
+                            ->orWhereIn('codigo', $deliveryEventCodes['POSTAL_SHOPPER'] ?? []);
+                    });
+
+                    return;
+                }
+
+                $query->whereIn('id', $postalShopperFilterIds);
+                if ($estadoId !== null) {
+                    $query->where('estados_id', $estadoId);
+                }
+            })
+            ->get()
+            ->map(function ($item) use ($useUpdatedAtAsFecha) {
+                $fecha = $useUpdatedAtAsFecha ? $item->updated_at : $item->created_at;
+
+                return [
+                    'id' => $item->id,
+                    'tipo_paquete' => 'POSTAL_SHOPPER',
+                    'codigo' => $item->codigo,
+                    'origen' => $item->origen,
+                    'destinatario' => $item->zona,
+                    'telefono' => null,
+                    'ciudad' => $item->ciudad,
+                    'zona' => $item->zona,
+                    'peso' => $item->peso,
+                    'precio' => 0,
+                    'estado_id' => $item->estado_id,
+                    'user_id' => null,
+                    'asignado_a' => null,
+                    'intento' => 0,
+                    'recibido_por' => null,
+                    'descripcion' => null,
+                    'created_at' => optional($fecha)->toDateTimeString(),
+                ];
+            });
+
         $all = $ems
             ->concat($certi)
             ->concat($ordi)
             ->concat($contratos)
             ->concat($solicitudes)
-            ->sortByDesc('created_at')
-            ->values();
+            ->concat($postalShopper);
+
+        if ($excludedPackageTypes !== []) {
+            $excludedTypes = collect($excludedPackageTypes)
+                ->map(fn ($type) => mb_strtoupper(trim((string) $type)))
+                ->filter()
+                ->flip();
+
+            $all = $all->reject(function (array $row) use ($excludedTypes) {
+                $type = mb_strtoupper(trim((string) ($row['tipo_paquete'] ?? '')));
+
+                return $excludedTypes->has($type);
+            });
+        }
+
+        $all = $all->sortByDesc('created_at')->values();
 
         if ($distributionEligibilityOnly) {
             $all = $this->filterDistributionEligibleRows($all, (string) $destinationCity);
@@ -2842,6 +3082,7 @@ class CarterosController extends Controller
             'ORDI' => 'eventos_ordi',
             'CONTRATO' => 'eventos_contrato',
             'SOLICITUD' => 'eventos_tiktoker',
+            'POSTAL_SHOPPER' => 'eventos_postal_shopper',
         ];
 
         $codes = [];
@@ -2871,6 +3112,7 @@ class CarterosController extends Controller
             'ORDI' => 'eventos_ordi',
             'CONTRATO' => 'eventos_contrato',
             'SOLICITUD' => 'eventos_tiktoker',
+            'POSTAL_SHOPPER' => 'eventos_postal_shopper',
         ];
 
         $eventMaps = [];
@@ -2975,6 +3217,13 @@ class CarterosController extends Controller
             ->unique()
             ->values()
             ->all();
+        $postalShopperIds = collect($rows)
+            ->where('tipo_paquete', 'POSTAL_SHOPPER')
+            ->pluck('id')
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
         $solicitudIds = collect($rows)
             ->where('tipo_paquete', 'SOLICITUD')
             ->pluck('id')
@@ -2983,13 +3232,13 @@ class CarterosController extends Controller
             ->values()
             ->all();
 
-        if (empty($emsIds) && empty($certiIds) && empty($ordiIds) && empty($contratoIds) && empty($solicitudIds)) {
+        if (empty($emsIds) && empty($certiIds) && empty($ordiIds) && empty($contratoIds) && empty($solicitudIds) && empty($postalShopperIds)) {
             return $rows;
         }
 
         $asignaciones = Cartero::query()
             ->with('user:id,name,ciudad')
-            ->where(function ($query) use ($emsIds, $certiIds, $ordiIds, $contratoIds, $solicitudIds) {
+            ->where(function ($query) use ($emsIds, $certiIds, $ordiIds, $contratoIds, $solicitudIds, $postalShopperIds) {
                 if (! empty($emsIds)) {
                     $query->whereIn('id_paquetes_ems', $emsIds);
                 }
@@ -3005,6 +3254,9 @@ class CarterosController extends Controller
                 if (! empty($solicitudIds)) {
                     $query->orWhereIn('id_solicitud_cliente', $solicitudIds);
                 }
+                if (! empty($postalShopperIds)) {
+                    $query->orWhereIn('id_paquetes_int_postalshepper', $postalShopperIds);
+                }
             })
             ->orderByDesc('updated_at')
             ->orderByDesc('id')
@@ -3015,6 +3267,7 @@ class CarterosController extends Controller
         $mapOrdi = [];
         $mapContrato = [];
         $mapSolicitud = [];
+        $mapPostalShopper = [];
 
         foreach ($asignaciones as $a) {
             if ($a->id_paquetes_ems && ! isset($mapEms[$a->id_paquetes_ems])) {
@@ -3032,9 +3285,12 @@ class CarterosController extends Controller
             if ($a->id_solicitud_cliente && ! isset($mapSolicitud[$a->id_solicitud_cliente])) {
                 $mapSolicitud[$a->id_solicitud_cliente] = $a;
             }
+            if ($a->id_paquetes_int_postalshepper && ! isset($mapPostalShopper[$a->id_paquetes_int_postalshepper])) {
+                $mapPostalShopper[$a->id_paquetes_int_postalshepper] = $a;
+            }
         }
 
-        return collect($rows)->map(function ($row) use ($mapEms, $mapCerti, $mapOrdi, $mapContrato, $mapSolicitud) {
+        return collect($rows)->map(function ($row) use ($mapEms, $mapCerti, $mapOrdi, $mapContrato, $mapSolicitud, $mapPostalShopper) {
             $asignacion = null;
             if ($row['tipo_paquete'] === 'EMS' && isset($mapEms[$row['id']])) {
                 $asignacion = $mapEms[$row['id']];
@@ -3050,6 +3306,9 @@ class CarterosController extends Controller
             }
             if ($row['tipo_paquete'] === 'SOLICITUD' && isset($mapSolicitud[$row['id']])) {
                 $asignacion = $mapSolicitud[$row['id']];
+            }
+            if ($row['tipo_paquete'] === 'POSTAL_SHOPPER' && isset($mapPostalShopper[$row['id']])) {
+                $asignacion = $mapPostalShopper[$row['id']];
             }
 
             if ($asignacion) {
@@ -3082,6 +3341,7 @@ class CarterosController extends Controller
             'ORDI' => ['table' => 'paquetes_ordi', 'foreign_key' => 'id_paquetes_ordi', 'state_column' => 'fk_estado'],
             'CONTRATO' => ['table' => 'paquetes_contrato', 'foreign_key' => 'id_paquetes_contrato', 'state_column' => 'estados_id'],
             'SOLICITUD' => ['table' => 'solicitud_clientes', 'foreign_key' => 'id_solicitud_cliente', 'state_column' => 'estado_id'],
+            'POSTAL_SHOPPER' => ['table' => 'paquetes_int_postalshepper', 'foreign_key' => 'id_paquetes_int_postalshepper', 'state_column' => 'estados_id'],
         ];
 
         return collect($types)->mapWithKeys(function (array $definition, string $type) use ($userId, $pendingStateIds): array {
@@ -3122,7 +3382,7 @@ class CarterosController extends Controller
         ?string $imagePath,
         ?Carbon $occurredAt = null
     ): void {
-        if (empty($imagePath) || $tipoPaquete === 'CONTRATO') {
+        if (empty($imagePath) || in_array($tipoPaquete, ['CONTRATO', 'POSTAL_SHOPPER'], true)) {
             return;
         }
 
@@ -3385,6 +3645,10 @@ class CarterosController extends Controller
             return $estadoEntregadoId;
         }
 
+        if (str_contains($texto, 'devuelto a almacen con estado recibido')) {
+            return $estadoRecibidoId;
+        }
+
         if (str_contains($texto, 'intento fallido') || str_contains($texto, 'devoluci')) {
             return $estadoDevolucionId;
         }
@@ -3393,8 +3657,13 @@ class CarterosController extends Controller
             str_contains($texto, 'camino para entrega fisica')
             || str_contains($texto, 'asignado a cartero')
             || str_contains($texto, 'transferido al agente de entrega')
+            || str_contains($texto, 'recibido por cartero para reparto')
         ) {
             return $estadoCarteroId;
+        }
+
+        if (str_contains($texto, 'enviado a provincia con guia')) {
+            return $estadoProvinciaId;
         }
 
         if (str_contains($texto, 'retenido en punto de entrega')) {
@@ -3423,6 +3692,7 @@ class CarterosController extends Controller
 
         if (
             str_contains($texto, 'saca interna creada')
+            || str_contains($texto, 'registro postal shopper')
             || str_contains($texto, 'saca nacional recibido en ubicacion')
             || str_contains($texto, 'recibido del cliente')
             || str_contains($texto, 'documento oficial registrado')
@@ -3465,6 +3735,8 @@ class CarterosController extends Controller
             $destino = (string) (PaqueteCerti::query()->whereKey($id)->value('cuidad') ?? '');
         } elseif ($tipoPaquete === 'SOLICITUD') {
             $destino = (string) (SolicitudCliente::query()->whereKey($id)->value('ciudad') ?? '');
+        } elseif ($tipoPaquete === 'POSTAL_SHOPPER') {
+            $destino = (string) (PaqueteIntPostalShepper::query()->whereKey($id)->value('destino') ?? '');
         }
 
         $destinoNorm = strtoupper(trim($destino));
@@ -3524,6 +3796,10 @@ class CarterosController extends Controller
             $pkg = SolicitudCliente::query()->whereKey($id)->first(['origen', 'ciudad']);
             $origen = (string) ($pkg->origen ?? '');
             $destino = (string) ($pkg->ciudad ?? '');
+        } elseif ($tipoPaquete === 'POSTAL_SHOPPER') {
+            $pkg = PaqueteIntPostalShepper::query()->whereKey($id)->first(['origen', 'destino']);
+            $origen = (string) ($pkg->origen ?? '');
+            $destino = (string) ($pkg->destino ?? '');
         }
 
         $origenNorm = strtoupper(trim($origen));
@@ -3608,7 +3884,7 @@ class CarterosController extends Controller
             return [];
         }
 
-        $idsByType = collect(['EMS', 'CERTI', 'ORDI', 'CONTRATO', 'SOLICITUD'])
+        $idsByType = collect(['EMS', 'CERTI', 'ORDI', 'CONTRATO', 'SOLICITUD', 'POSTAL_SHOPPER'])
             ->mapWithKeys(function ($type) use ($items) {
                 return [
                     $type => collect($items)
@@ -3648,6 +3924,9 @@ class CarterosController extends Controller
                 if ($idsByType['SOLICITUD'] !== []) {
                     $query->orWhereIn('id_solicitud_cliente', $idsByType['SOLICITUD']);
                 }
+                if ($idsByType['POSTAL_SHOPPER'] !== []) {
+                    $query->orWhereIn('id_paquetes_int_postalshepper', $idsByType['POSTAL_SHOPPER']);
+                }
             });
 
         if ($lockForUpdate) {
@@ -3668,6 +3947,10 @@ class CarterosController extends Controller
             'SOLICITUD' => SolicitudCliente::query()
                 ->whereIn('id', $idsByType['SOLICITUD'])
                 ->select(['id', DB::raw("COALESCE(NULLIF(TRIM(codigo_solicitud), ''), NULLIF(TRIM(barcode), ''), 'SIN CODIGO') as codigo")])
+                ->pluck('codigo', 'id')
+                ->all(),
+            'POSTAL_SHOPPER' => PaqueteIntPostalShepper::query()
+                ->whereIn('id', $idsByType['POSTAL_SHOPPER'])
                 ->pluck('codigo', 'id')
                 ->all(),
         ];
@@ -3692,7 +3975,7 @@ class CarterosController extends Controller
             return [];
         }
 
-        $idsByType = collect(['EMS', 'CERTI', 'ORDI', 'CONTRATO', 'SOLICITUD'])
+        $idsByType = collect(['EMS', 'CERTI', 'ORDI', 'CONTRATO', 'SOLICITUD', 'POSTAL_SHOPPER'])
             ->mapWithKeys(function ($type) use ($items) {
                 return [
                     $type => collect($items)
@@ -3745,6 +4028,13 @@ class CarterosController extends Controller
                 ->map(fn ($item) => ['tipo' => 'SOLICITUD', 'codigo' => $item->codigo, 'ciudad' => $item->ciudad]));
         }
 
+        if ($idsByType['POSTAL_SHOPPER'] !== []) {
+            $rows = $rows->concat(PaqueteIntPostalShepper::query()
+                ->whereIn('id', $idsByType['POSTAL_SHOPPER'])
+                ->get(['id', 'codigo', 'destino'])
+                ->map(fn ($item) => ['tipo' => 'POSTAL_SHOPPER', 'codigo' => $item->codigo, 'ciudad' => $item->destino]));
+        }
+
         return $rows
             ->filter(fn ($row) => $this->normalizeUserCity((string) ($row['ciudad'] ?? '')) !== $expectedCity)
             ->map(function ($row) use ($expectedCity) {
@@ -3774,7 +4064,7 @@ class CarterosController extends Controller
 
     private function distributionEligibilityRowsForItems(array $items)
     {
-        $idsByType = collect(['EMS', 'CERTI', 'ORDI', 'CONTRATO', 'SOLICITUD'])
+        $idsByType = collect(['EMS', 'CERTI', 'ORDI', 'CONTRATO', 'SOLICITUD', 'POSTAL_SHOPPER'])
             ->mapWithKeys(function ($type) use ($items) {
                 return [
                     $type => collect($items)
@@ -3825,6 +4115,13 @@ class CarterosController extends Controller
                 ->select(['id', DB::raw("COALESCE(NULLIF(TRIM(codigo_solicitud), ''), NULLIF(TRIM(barcode), ''), 'SIN CODIGO') as codigo"), 'origen', 'ciudad', 'estado_id'])
                 ->get()
                 ->map(fn ($item) => ['tipo' => 'SOLICITUD', 'codigo' => $item->codigo, 'origen' => $item->origen, 'ciudad' => $item->ciudad, 'estado_id' => (int) $item->estado_id]));
+        }
+
+        if ($idsByType['POSTAL_SHOPPER'] !== []) {
+            $rows = $rows->concat(PaqueteIntPostalShepper::query()
+                ->whereIn('id', $idsByType['POSTAL_SHOPPER'])
+                ->get(['id', 'codigo', 'origen', 'destino', 'estados_id'])
+                ->map(fn ($item) => ['tipo' => 'POSTAL_SHOPPER', 'codigo' => $item->codigo, 'origen' => $item->origen, 'ciudad' => $item->destino, 'estado_id' => (int) $item->estados_id]));
         }
 
         return $rows;
@@ -3921,6 +4218,13 @@ class CarterosController extends Controller
             return ['tipo' => 'SOLICITUD', 'codigo' => $solicitud->codigo, 'origen' => $solicitud->origen, 'ciudad' => $solicitud->ciudad, 'estado_id' => (int) $solicitud->estado_id];
         }
 
+        $postalShopper = PaqueteIntPostalShepper::query()
+            ->whereRaw('TRIM(UPPER(codigo)) = ?', [$codigo])
+            ->first(['codigo', 'origen', 'destino', 'estados_id']);
+        if ($postalShopper) {
+            return ['tipo' => 'POSTAL_SHOPPER', 'codigo' => $postalShopper->codigo, 'origen' => $postalShopper->origen, 'ciudad' => $postalShopper->destino, 'estado_id' => (int) $postalShopper->estados_id];
+        }
+
         return null;
     }
 
@@ -3979,6 +4283,7 @@ class CarterosController extends Controller
             'CERTI' => 'eventos-certi.index',
             'ORDI' => 'eventos-ordi.index',
             'SOLICITUD', 'TIKTOKER' => 'eventos-tiktoker.index',
+            'POSTAL_SHOPPER' => 'eventos-postal-shopper.index',
             default => 'eventos-ems.index',
         };
 
@@ -3998,6 +4303,9 @@ class CarterosController extends Controller
         }
         if ((int) ($assignment->id_paquetes_contrato ?? 0) > 0) {
             return ['CONTRATO', (int) $assignment->id_paquetes_contrato];
+        }
+        if ((int) ($assignment->id_paquetes_int_postalshepper ?? 0) > 0) {
+            return ['POSTAL_SHOPPER', (int) $assignment->id_paquetes_int_postalshepper];
         }
 
         return ['SOLICITUD', (int) $assignment->id_solicitud_cliente];
@@ -4024,7 +4332,7 @@ class CarterosController extends Controller
 
         foreach ($roleNames as $role) {
             if (str_contains($role, 'ems')) {
-                $allowedTypes = array_merge($allowedTypes, ['EMS', 'CONTRATO']);
+                $allowedTypes = array_merge($allowedTypes, ['EMS', 'CONTRATO', 'POSTAL_SHOPPER']);
             }
 
             if (str_contains($role, 'urbano')) {
@@ -4103,6 +4411,7 @@ class CarterosController extends Controller
             'ORDI' => 'eventos_ordi',
             'CONTRATO' => 'eventos_contrato',
             'SOLICITUD' => 'eventos_tiktoker',
+            'POSTAL_SHOPPER' => 'eventos_postal_shopper',
         ] as $tipo => $table) {
             $supportsEventDetail = Schema::hasColumn($table, 'detalle_evento');
             $eventTextSql = $supportsEventDetail
@@ -4187,6 +4496,12 @@ class CarterosController extends Controller
                 ->pluck('codigo');
         }
 
+        if ($tipoPaquete === 'POSTAL_SHOPPER') {
+            return PaqueteIntPostalShepper::query()
+                ->whereIn('id', $ids)
+                ->pluck('codigo');
+        }
+
         return collect();
     }
 
@@ -4210,6 +4525,10 @@ class CarterosController extends Controller
 
         if ($tipoPaquete === 'SOLICITUD') {
             return 'eventos_tiktoker';
+        }
+
+        if ($tipoPaquete === 'POSTAL_SHOPPER') {
+            return 'eventos_postal_shopper';
         }
 
         throw ValidationException::withMessages([
@@ -4256,6 +4575,8 @@ class CarterosController extends Controller
                     $q->where('id_paquetes_ordi', $id);
                 } elseif ($tipoPaquete === 'CONTRATO') {
                     $q->where('id_paquetes_contrato', $id);
+                } elseif ($tipoPaquete === 'POSTAL_SHOPPER') {
+                    $q->where('id_paquetes_int_postalshepper', $id);
                 } else {
                     $q->where('id_paquetes_certi', $id);
                 }
@@ -4277,6 +4598,8 @@ class CarterosController extends Controller
                     $q->where('id_paquetes_ordi', $id);
                 } elseif ($tipoPaquete === 'CONTRATO') {
                     $q->where('id_paquetes_contrato', $id);
+                } elseif ($tipoPaquete === 'POSTAL_SHOPPER') {
+                    $q->where('id_paquetes_int_postalshepper', $id);
                 } else {
                     $q->where('id_paquetes_certi', $id);
                 }
@@ -4297,6 +4620,8 @@ class CarterosController extends Controller
                     $q->where('id_paquetes_ordi', $id);
                 } elseif ($tipoPaquete === 'CONTRATO') {
                     $q->where('id_paquetes_contrato', $id);
+                } elseif ($tipoPaquete === 'POSTAL_SHOPPER') {
+                    $q->where('id_paquetes_int_postalshepper', $id);
                 } else {
                     $q->where('id_paquetes_certi', $id);
                 }
@@ -4322,6 +4647,18 @@ class CarterosController extends Controller
             $pkg = RecojoContrato::query()
                 ->where('id', $id)
                 ->firstOrFail(['id', 'codigo', 'nombre_d as destinatario', 'destino as ciudad']);
+
+            return [
+                'codigo' => $pkg->codigo,
+                'destinatario' => $pkg->destinatario,
+                'ciudad' => $pkg->ciudad,
+            ];
+        }
+
+        if ($tipoPaquete === 'POSTAL_SHOPPER') {
+            $pkg = PaqueteIntPostalShepper::query()
+                ->where('id', $id)
+                ->firstOrFail(['id', 'codigo', 'direccion_destinatario as destinatario', 'destino as ciudad']);
 
             return [
                 'codigo' => $pkg->codigo,
@@ -4381,6 +4718,12 @@ class CarterosController extends Controller
 
         if ($tipoPaquete === 'CONTRATO') {
             RecojoContrato::query()->where('id', $id)->update(['estados_id' => $estadoId] + $timestampUpdates);
+
+            return;
+        }
+
+        if ($tipoPaquete === 'POSTAL_SHOPPER') {
+            PaqueteIntPostalShepper::query()->where('id', $id)->update(['estados_id' => $estadoId] + $timestampUpdates);
 
             return;
         }

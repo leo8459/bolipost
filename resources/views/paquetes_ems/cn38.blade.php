@@ -275,7 +275,7 @@
                         <td class="c-correos text-center"></td>
                         <td class="c-endas text-center"></td>
                         <td class="c-peso text-right">{{ $pesoTotal }}</td>
-                        <td class="c-obs"></td>
+                        <td class="c-obs">{{ data_get($row, 'observaciones', '') }}</td>
                     </tr>
                 @endforeach
             </tbody>

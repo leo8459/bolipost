@@ -280,6 +280,10 @@
                     .replace(/'/g, '&#039;');
             }
 
+            function packageTypeLabel(type) {
+                return type === 'POSTAL_SHOPPER' ? 'POSTAL SHOPPER' : (type || '');
+            }
+
             function setLoading() {
                 body.innerHTML = '<tr><td colspan="15" class="text-center py-4">Cargando datos...</td></tr>';
                 visibleKeys = [];
@@ -335,7 +339,7 @@
                         : '<span class="text-muted small">Sin foto</span>';
                     return '<tr>' +
                         '<td class="domicilio-check-cell"><input type="checkbox" class="domicilio-row-check" data-key="' + escapeHtml(key) + '"' + checked + ' aria-label="Seleccionar paquete"></td>' +
-                        '<td>' + escapeHtml(row.tipo_paquete) + '</td>' +
+                        '<td>' + escapeHtml(packageTypeLabel(row.tipo_paquete)) + '</td>' +
                         '<td>' + escapeHtml(row.codigo) + '</td>' +
                         '<td>' + escapeHtml(row.destinatario) + '</td>' +
                         '<td>' + escapeHtml(row.telefono) + '</td>' +

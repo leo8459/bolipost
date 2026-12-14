@@ -20,6 +20,11 @@ class PackageControlController extends Controller
         return $this->index($request, 'ems');
     }
 
+    public function postalShopper(Request $request): View
+    {
+        return $this->index($request, 'postal-shopper');
+    }
+
     private function index(Request $request, string $service): View
     {
         $validated = $request->validate([
@@ -80,8 +85,16 @@ class PackageControlController extends Controller
 
         return view('control-paquetes.'.$service, [
             'service' => $service,
-            'serviceLabel' => $service === 'contratos' ? 'Contratos' : 'EMS',
-            'serviceIcon' => $service === 'contratos' ? 'fas fa-file-contract' : 'fas fa-mail-bulk',
+            'serviceLabel' => match ($service) {
+                'contratos' => 'Contratos',
+                'postal-shopper' => 'Postal Shopper',
+                default => 'EMS',
+            },
+            'serviceIcon' => match ($service) {
+                'contratos' => 'fas fa-file-contract',
+                'postal-shopper' => 'fas fa-globe-americas',
+                default => 'fas fa-mail-bulk',
+            },
             'routeName' => 'control-paquetes.'.$service.'.index',
             'paquetes' => (clone $query)->orderByDesc('created_at')->orderByDesc('id')->paginate(30)->withQueryString(),
             'filters' => $filters,
@@ -108,6 +121,19 @@ class PackageControlController extends Controller
                     COALESCE(NULLIF(trim(empresa_directa.nombre), ''), NULLIF(trim(empresa_usuario.nombre), ''), paquete.nombre_r) as cliente,
                     COALESCE(NULLIF(trim(empresa_directa.codigo_cliente), ''), empresa_usuario.codigo_cliente, '') as cliente_codigo,
                     COALESCE(estado.nombre_estado, 'Sin estado') as estado_nombre");
+        }
+
+        if ($service === 'postal-shopper') {
+            return DB::table('paquetes_int_postalshepper as paquete')
+                ->leftJoin('estados as estado', 'estado.id', '=', 'paquete.estados_id')
+                ->leftJoin('users as usuario', 'usuario.id', '=', 'paquete.user_id')
+                ->selectRaw("paquete.id, paquete.codigo, '' as codigo_madre, paquete.cod_especial,
+                    paquete.origen, paquete.destino, COALESCE(paquete.destino_original, paquete.destino) as destino_original,
+                    paquete.direccion_de_origen as remitente, '' as telefono_remitente,
+                    paquete.direccion_destinatario as destinatario, '' as telefono_destinatario, paquete.provincia as direccion,
+                    '' as contenido, paquete.cantidad, paquete.peso, 0 as precio, '' as observacion,
+                    paquete.created_at, NULL as fecha_recojo, COALESCE(usuario.name, '') as cliente,
+                    '' as cliente_codigo, COALESCE(estado.nombre_estado, 'Sin estado') as estado_nombre");
         }
 
         return DB::table('paquetes_ems as paquete')

@@ -29,6 +29,11 @@ class EventoController extends Controller
         return view('eventos_contrato.index');
     }
 
+    public function postalShopperIndex()
+    {
+        return view('eventos_postal_shopper.index');
+    }
+
     public function siopIndex()
     {
         return view('eventos_siop.index');

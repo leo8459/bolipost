@@ -632,6 +632,9 @@ Route::middleware(['auth', 'internal.only', 'route.permission'])->group(function
         ->name('control-paquetes.contratos.index');
     Route::get('/control-paquetes/ems', [PackageControlController::class, 'ems'])
         ->name('control-paquetes.ems.index');
+    Route::get('/control-paquetes/postal-shopper', [PackageControlController::class, 'postalShopper'])
+        ->middleware('route.permission')
+        ->name('control-paquetes.postal-shopper.index');
     Route::get('/delivery-express/paquetes-faro/factura/{cliente}/{cart}', [DeliveryExpressControlController::class, 'downloadInvoice'])
         ->whereNumber('cliente')
         ->whereNumber('cart')
@@ -740,6 +743,8 @@ Route::middleware(['auth', 'internal.only', 'route.permission'])->group(function
     Route::get('/ips', [PaquetesIpsController::class, 'index'])->name('ips.index')->block(120, 10);
     Route::get('/internacional/postal-shopper', [PostalShopperController::class, 'create'])
         ->middleware('international.menu-access')->name('internacional.postal-shopper');
+    Route::post('/internacional/postal-shopper/importar', [PostalShopperController::class, 'import'])
+        ->middleware('international.menu-access')->name('internacional.postal-shopper.import');
     Route::post('/internacional/postal-shopper', [PostalShopperController::class, 'store'])
         ->middleware('international.menu-access')->name('internacional.postal-shopper.store')->block(120, 10);
     Route::get('/internacional/sacas/{paso}', [PaquetesIpsController::class, 'receptacleWorkbench'])
@@ -857,6 +862,9 @@ Route::middleware(['auth', 'internal.only', 'route.permission'])->group(function
     Route::get('/eventos-ordi', [EventoController::class, 'ordiIndex'])->name('eventos-ordi.index');
     Route::get('/eventos-despacho', [EventoController::class, 'despachoIndex'])->name('eventos-despacho.index');
     Route::get('/eventos-contrato', [EventoController::class, 'contratoIndex'])->name('eventos-contrato.index');
+    Route::get('/eventos-postal-shopper', [EventoController::class, 'postalShopperIndex'])
+        ->middleware('route.permission')
+        ->name('eventos-postal-shopper.index');
     Route::get('/eventos-siop', [EventoController::class, 'siopIndex'])->name('eventos-siop.index');
     Route::get('/eventos-tiktoker', [EventoController::class, 'tiktokerIndex'])->name('eventos-tiktoker.index');
     Route::get('/auditoria', [AuditoriaController::class, 'index'])->name('auditoria.index');

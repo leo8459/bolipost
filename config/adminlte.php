@@ -896,6 +896,13 @@ $config = [
                     'can' => 'control-paquetes.ems.index',
                     'active' => ['control-paquetes/ems*'],
                 ],
+                [
+                    'text' => 'Postal Shopper',
+                    'url' => 'control-paquetes/postal-shopper',
+                    'icon' => 'fas fa-globe-americas',
+                    'can' => 'control-paquetes.postal-shopper.index',
+                    'active' => ['control-paquetes/postal-shopper*'],
+                ],
             ],
         ],
         [
@@ -1031,6 +1038,13 @@ $config = [
                     'icon' => 'fas fa-list',
                     'can' => 'paquetes-ems.todos',
                     'active' => ['paquetes-ems/todos'],
+                ],
+                [
+                    'text' => 'Postal Shopper',
+                    'url' => 'internacional/postal-shopper',
+                    'icon' => 'fas fa-globe-americas',
+                    'can' => 'internacional.postal-shopper',
+                    'active' => ['internacional/postal-shopper*'],
                 ],
                 [
                     'text' => 'ALMACEN EMS',
@@ -1535,6 +1549,11 @@ $config = [
                     'text' => 'Eventos Contratos',
                     'url' => 'eventos-contrato',
                     'icon' => 'fas fa-file-contract',
+                ],
+                [
+                    'text' => 'Eventos Postal Shopper',
+                    'url' => 'eventos-postal-shopper',
+                    'icon' => 'fas fa-globe-americas',
                 ],
                 [
                     'text' => 'EVENTOS IPS',

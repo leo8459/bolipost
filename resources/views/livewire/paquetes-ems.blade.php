@@ -3185,7 +3185,7 @@
                     <div class="section-block mb-3">
                         <div class="section-title">Factura BOA desde CN-33</div>
                         @php
-                            $cn38SelectedTotal = count($selectedPaquetes) + count($selectedPaquetesInt) + count($selectedContratos) + count($selectedSolicitudes);
+                            $cn38SelectedTotal = count($selectedPaquetes) + count($selectedPaquetesInt) + count($selectedContratos) + count($selectedSolicitudes) + count($selectedPostalShopper);
                             $cn38DispatchRows = collect($cn38DispatchSummaryRows ?? collect());
                             $cn38TotalPeso = (float) $cn38DispatchRows->sum(fn ($row) => (float) ($row->peso_total ?? 0));
                         @endphp
@@ -3238,6 +3238,7 @@
                                             <tr>
                                                 <th>Despacho CN-33</th>
                                                 <th>Registros</th>
+                                                <th>Postal Shopper</th>
                                                 <th>Peso total</th>
                                             </tr>
                                         </thead>
@@ -3246,11 +3247,12 @@
                                                 <tr wire:key="cn38-cn33-{{ md5((string) ($item->despacho ?? '')) }}">
                                                     <td><span class="pill-id">{{ $item->despacho ?? '-' }}</span></td>
                                                     <td>{{ $item->registros ?? 0 }}</td>
+                                                    <td>{{ $item->postal_shopper ?? 0 }}</td>
                                                     <td>{{ \App\Support\BolivianNumber::format((float) ($item->peso_total ?? 0), 3) }} Kg</td>
                                                 </tr>
                                             @empty
                                                 <tr>
-                                                    <td colspan="3" class="text-center text-muted py-3">No hay CN-33 seleccionados.</td>
+                                                    <td colspan="4" class="text-center text-muted py-3">No hay CN-33 seleccionados.</td>
                                                 </tr>
                                             @endforelse
                                         </tbody>
@@ -3272,7 +3274,7 @@
                     @if ($this->canSelect)
                         @php
                             $seleccionadosTotal = ($this->isAlmacenEms || $this->isTransitoEms || $this->isVentanillaEms || $this->isDevolucionEms)
-                                ? (count($selectedPaquetes) + count($selectedPaquetesInt) + count($selectedContratos) + count($selectedSolicitudes))
+                                ? (count($selectedPaquetes) + count($selectedPaquetesInt) + count($selectedContratos) + count($selectedSolicitudes) + count($selectedPostalShopper))
                                 : count($selectedPaquetes);
                         @endphp
                         <div class="muted small">
@@ -3293,7 +3295,7 @@
                 @endif
 
                 @php
-                    $seleccionadosTotalGlobal = (count($selectedPaquetes) + count($selectedPaquetesInt) + count($selectedContratos) + count($selectedSolicitudes));
+                    $seleccionadosTotalGlobal = (count($selectedPaquetes) + count($selectedPaquetesInt) + count($selectedContratos) + count($selectedSolicitudes) + count($selectedPostalShopper));
                 @endphp
                 @if ($this->isAlmacenEms)
                     @include('livewire.partials.almacen-ems-prelista')
@@ -3566,6 +3568,10 @@
                                                     <input type="checkbox" value="{{ $row->record_id }}" wire:model="selectedPaquetesInt" wire:key="check-almacen-int-{{ $row->record_id }}">
                                                 @elseif (($row->record_type ?? '') === 'CONTRATO')
                                                     <input type="checkbox" value="{{ $row->record_id }}" wire:model="selectedContratos" wire:key="check-almacen-contrato-{{ $row->record_id }}">
+                                                @elseif (($row->record_type ?? '') === 'POSTAL_SHOPPER')
+                                                    @if ($this->isAlmacenEms || $this->isTransitoEms)
+                                                        <input type="checkbox" value="{{ $row->record_id }}" wire:model="selectedPostalShopper" wire:key="check-almacen-postal-shopper-{{ $row->record_id }}">
+                                                    @endif
                                                 @else
                                                     <input type="checkbox" value="{{ $row->record_id }}" wire:model="selectedSolicitudes" wire:key="check-almacen-solicitud-{{ $row->record_id }}">
                                                 @endif
@@ -3597,6 +3603,9 @@
                                                     <div class="ems-almacen-route__point">
                                                         <span>Destino</span>
                                                         <strong>{{ $row->destino ?: '-' }}</strong>
+                                                        @if (($row->record_type ?? '') === 'POSTAL_SHOPPER' && !empty($row->destino_original))
+                                                            <small class="d-block text-muted">Destino original: {{ $row->destino_original }}</small>
+                                                        @endif
                                                     </div>
                                                 </div>
                                             </td>
@@ -3662,7 +3671,8 @@
                                             <div class="action-stack">
                                             @if (($row->record_type ?? '') !== 'INT')
                                             @include('partials.rastreo-eventos-button', [
-                                                'tipo' => strtolower((string) ($row->record_type ?? 'EMS')),
+                                                'tipo' => ($row->record_type ?? '') === 'POSTAL_SHOPPER' ? 'postal-shopper' : strtolower((string) ($row->record_type ?? 'EMS')),
+                                                'routeName' => ($row->record_type ?? '') === 'POSTAL_SHOPPER' ? 'eventos-postal-shopper.index' : null,
                                                 'codigo' => $row->codigo,
                                             ])
                                             @endif
@@ -3708,6 +3718,8 @@
                                                    title="Imprimir ticket de solicitud">
                                                     <i class="fas fa-print"></i>
                                                 </a>
+                                            @elseif (($row->record_type ?? '') === 'POSTAL_SHOPPER')
+                                                <span class="badge badge-info">POSTAL SHOPPER</span>
                                             @else
                                                 <span class="badge badge-warning">INT</span>
                                             @endif
@@ -4300,7 +4312,8 @@
         $cn33SelectedTotal = count($selectedPaquetes)
             + count($selectedPaquetesInt)
             + count($selectedContratos)
-            + count($selectedSolicitudes);
+            + count($selectedSolicitudes)
+            + count($selectedPostalShopper);
         $cn33CodigoConfirmacion = strtoupper(trim((string) $cn33ManualCodigo));
     @endphp
     <div class="modal fade" id="confirmarCn33Modal" tabindex="-1" aria-labelledby="confirmarCn33ModalLabel" aria-hidden="true" wire:ignore.self>

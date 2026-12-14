@@ -4,6 +4,7 @@ function almacenEmsPrelista(wire, userId, city) {
         INT: 'selectedPaquetesInt',
         CONTRATO: 'selectedContratos',
         SOLICITUD: 'selectedSolicitudes',
+        POSTAL_SHOPPER: 'selectedPostalShopper',
     };
     const key = JSON.stringify(['almacen-ems-prelista-v1', location.pathname, userId, city]);
     const catalog = new Map();

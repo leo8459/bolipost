@@ -25,7 +25,7 @@
 </head>
 <body>
     @php
-        $types = ['EMS', 'CERTI', 'ORDI', 'CONTRATO', 'SOLICITUD'];
+        $types = ['EMS', 'CERTI', 'ORDI', 'CONTRATO', 'SOLICITUD', 'POSTAL_SHOPPER'];
     @endphp
 
     <h1>Reporte historico de paquetes por cartero</h1>
@@ -74,7 +74,7 @@
             @forelse($rows as $index => $row)
                 <tr>
                     <td class="center">{{ $index + 1 }}</td>
-                    <td class="center">{{ $row['tipo_paquete'] }}</td>
+                    <td class="center">{{ $row['tipo_paquete'] === 'POSTAL_SHOPPER' ? 'POSTAL SHOPPER' : $row['tipo_paquete'] }}</td>
                     <td>{{ $row['codigo'] }}</td>
                     <td class="center">{{ $row['fecha_evento']->format('d/m/Y H:i') }}</td>
                     <td class="event">{{ $row['evento'] }}</td>

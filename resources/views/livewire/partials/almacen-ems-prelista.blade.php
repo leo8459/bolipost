@@ -21,7 +21,7 @@
                 </div>
             </div>
             <div class="prelist-kpis">
-                @foreach (['EMS', 'INT', 'CONTRATO', 'SOLICITUD'] as $type)
+                @foreach (['EMS', 'INT', 'CONTRATO', 'SOLICITUD', 'POSTAL_SHOPPER'] as $type)
                     <span class="prelist-kpi">{{ $type }}: <strong x-text="counts['{{ $type }}']"></strong></span>
                 @endforeach
             </div>
@@ -33,6 +33,7 @@
                         <option value="INT">INT</option>
                         <option value="CONTRATO">Contrato</option>
                         <option value="SOLICITUD">Solicitud</option>
+                        <option value="POSTAL_SHOPPER">Postal Shopper</option>
                     </select>
                     <input x-model.debounce.150ms="search" type="search" class="form-control" style="max-width:520px"
                         aria-label="Filtrar prelista" placeholder="Filtrar por código, destinatario, ruta o dirección">

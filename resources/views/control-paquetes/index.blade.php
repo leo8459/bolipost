@@ -121,9 +121,9 @@
                         <thead>
                             <tr>
                                 <th>Envío</th>
-                                <th>{{ $service === 'contratos' ? 'Empresa / cliente' : 'Remitente' }}</th>
+                                <th>{{ $service === 'contratos' ? 'Empresa / cliente' : ($service === 'postal-shopper' ? 'Dirección de origen' : 'Remitente') }}</th>
                                 <th>Ruta</th>
-                                <th>Destinatario</th>
+                                <th>{{ $service === 'postal-shopper' ? 'Dirección del destinatario' : 'Destinatario' }}</th>
                                 <th>Paquetes</th>
                                 <th>Estado del envío</th>
                                 <th>Acción</th>
@@ -140,7 +140,8 @@
                                         'client-code' => $paquete->cliente_codigo ?: '—',
                                         'created' => $formatDate($paquete->created_at),
                                         'service' => $serviceLabel,
-                                        'route' => ($paquete->origen ?: '—').' → '.($paquete->destino ?: '—'),
+                                        'route' => ($paquete->origen ?: '—').' → '.($paquete->destino ?: '—')
+                                            .($service === 'postal-shopper' ? ' | Destino original: '.($paquete->destino_original ?: $paquete->destino ?: '—') : ''),
                                         'sender' => $paquete->remitente ?: '—',
                                         'sender-phone' => $paquete->telefono_remitente ?: '—',
                                         'recipient' => $paquete->destinatario ?: '—',
@@ -162,8 +163,16 @@
                                         <span class="delivery-control-code">{{ $paquete->codigo ?: 'Sin código' }}</span>
                                         <span class="delivery-control-secondary">{{ $formatDate($paquete->created_at) }}</span>
                                     </td>
-                                    <td><strong>{{ $paquete->cliente ?: 'Sin dato' }}</strong><span class="delivery-control-secondary">{{ $paquete->cliente_codigo ?: $paquete->telefono_remitente ?: '—' }}</span></td>
-                                    <td class="delivery-control-route">{{ $paquete->origen ?: '—' }}<i class="fas fa-long-arrow-alt-right"></i>{{ $paquete->destino ?: '—' }}</td>
+                                    <td>
+                                        <strong>{{ $service === 'postal-shopper' ? ($paquete->remitente ?: 'Sin dato') : ($paquete->cliente ?: 'Sin dato') }}</strong>
+                                        <span class="delivery-control-secondary">{{ $service === 'postal-shopper' ? ($paquete->cliente ?: 'Sin dato') : ($paquete->cliente_codigo ?: $paquete->telefono_remitente ?: '—') }}</span>
+                                    </td>
+                                    <td class="delivery-control-route">
+                                        {{ $paquete->origen ?: '—' }}<i class="fas fa-long-arrow-alt-right"></i>{{ $paquete->destino ?: '—' }}
+                                        @if ($service === 'postal-shopper' && !empty($paquete->destino_original))
+                                            <span class="delivery-control-secondary d-block">Destino original: {{ $paquete->destino_original }}</span>
+                                        @endif
+                                    </td>
                                     <td><strong>{{ $paquete->destinatario ?: 'Sin dato' }}</strong><span class="delivery-control-secondary">{{ $paquete->telefono_destinatario ?: '—' }}</span></td>
                                     <td><strong>{{ number_format((int) $paquete->cantidad) }}</strong><span class="delivery-control-secondary">{{ $amount }}</span></td>
                                     <td><span class="delivery-control-badge {{ $stateClass }}"><i class="{{ $stateIcon }}"></i>{{ $paquete->estado_nombre }}</span></td>
@@ -171,6 +180,11 @@
                                         <button type="button" class="btn btn-sm btn-outline-primary delivery-control-view-action" data-toggle="modal" data-target="#packageControlDetails" data-details="{{ json_encode($details, JSON_UNESCAPED_UNICODE) }}">
                                             <i class="fas fa-eye mr-1"></i>Ver
                                         </button>
+                                        @if ($service === 'postal-shopper')
+                                            <a href="{{ route('eventos-postal-shopper.index', ['q' => $paquete->codigo]) }}" class="btn btn-sm btn-outline-secondary mt-1">
+                                                <i class="fas fa-history mr-1"></i>Eventos
+                                            </a>
+                                        @endif
                                     </td>
                                 </tr>
                             @endforeach
@@ -195,13 +209,13 @@
                         <button type="button" class="close" data-dismiss="modal" aria-label="Cerrar"><span aria-hidden="true">&times;</span></button>
                     </div>
                     <div class="modal-body">
-                        <div class="delivery-control-detail"><span>{{ $service === 'contratos' ? 'Empresa / cliente' : 'Cliente' }}</span><strong data-detail="client">—</strong><small data-detail="client-code"></small></div>
+                        <div class="delivery-control-detail"><span>{{ $service === 'contratos' ? 'Empresa / cliente' : ($service === 'postal-shopper' ? 'Registrado por' : 'Cliente') }}</span><strong data-detail="client">—</strong><small data-detail="client-code"></small></div>
                         <div class="delivery-control-detail"><span>Fecha de registro</span><strong data-detail="created">—</strong></div>
                         <div class="delivery-control-detail"><span>Servicio</span><strong data-detail="service">—</strong></div>
                         <div class="delivery-control-detail"><span>Ruta</span><strong data-detail="route">—</strong></div>
-                        <div class="delivery-control-detail"><span>Remitente</span><strong data-detail="sender">—</strong><small data-detail="sender-phone"></small></div>
-                        <div class="delivery-control-detail"><span>Destinatario</span><strong data-detail="recipient">—</strong><small data-detail="recipient-phone"></small></div>
-                        <div class="delivery-control-detail"><span>Dirección de destino</span><strong data-detail="address">—</strong></div>
+                        <div class="delivery-control-detail"><span>{{ $service === 'postal-shopper' ? 'Dirección de origen' : 'Remitente' }}</span><strong data-detail="sender">—</strong><small data-detail="sender-phone"></small></div>
+                        <div class="delivery-control-detail"><span>{{ $service === 'postal-shopper' ? 'Dirección del destinatario' : 'Destinatario' }}</span><strong data-detail="recipient">—</strong><small data-detail="recipient-phone"></small></div>
+                        <div class="delivery-control-detail"><span>{{ $service === 'postal-shopper' ? 'Provincia' : 'Dirección de destino' }}</span><strong data-detail="address">—</strong></div>
                         <div class="delivery-control-detail"><span>Contenido</span><strong data-detail="content">—</strong></div>
                         <div class="delivery-control-detail"><span>Paquetes</span><strong data-detail="quantity">—</strong></div>
                         <div class="delivery-control-detail"><span>Peso</span><strong data-detail="weight">—</strong></div>

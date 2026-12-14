@@ -16,6 +16,12 @@ final class CarteroEvent
 
     public const INTENTO_VENTANILLA = 'Intento de entrega devuelto a ventanilla.';
 
+    public const POSTAL_SHOPPER_ACEPTADO = 'Paquete Postal Shopper recibido por cartero para reparto.';
+
+    public const POSTAL_SHOPPER_GUIA_PROVINCIA = 'Paquete Postal Shopper enviado a provincia con guia.';
+
+    public const POSTAL_SHOPPER_DEVUELTO_ALMACEN = 'Paquete Postal Shopper devuelto a almacen con estado recibido.';
+
     public static function filterAssignments(Builder $query, string $eventNameColumn): void
     {
         $name = 'LOWER('.$eventNameColumn.')';
@@ -39,6 +45,9 @@ final class CarteroEvent
             self::CAMBIADO,
             self::QUITADO,
             self::INTENTO_VENTANILLA,
+            self::POSTAL_SHOPPER_ACEPTADO,
+            self::POSTAL_SHOPPER_GUIA_PROVINCIA,
+            self::POSTAL_SHOPPER_DEVUELTO_ALMACEN,
         ], true)
             ? $detalleEvento
             : $nombreEvento;

@@ -70,6 +70,7 @@ class DeliveryImageController extends Controller
                 ->orderByDesc('p.id')
                 ->selectSub(ContractDeliveryImage::forPackageColumn('p.id', $kind), 'imagen')
                 ->first()?->imagen,
+            'eventos_postal_shopper' => $this->imageForPostalShopperByCode($codigo, $kind),
             'eventos_tiktoker' => $this->imageForSolicitudByCode($codigo, $kind),
             default => null,
         };
@@ -82,6 +83,7 @@ class DeliveryImageController extends Controller
             'certi' => $this->imageForPackageById('paquetes_certi', 'id_paquetes_certi', $id, $kind),
             'ordi' => $this->imageForPackageById('paquetes_ordi', 'id_paquetes_ordi', $id, $kind),
             'contrato' => ContractDeliveryImage::forPackage($id, $kind),
+            'postal_shopper' => $this->imageForPostalShopperById($id, $kind),
             'solicitud', 'tiktoker' => $this->imageForSolicitudById($id, $kind),
             default => null,
         };
@@ -136,6 +138,36 @@ class DeliveryImageController extends Controller
         return $query
             ->orderByRaw('c.updated_at DESC NULLS LAST, c.id DESC')
             ->value($this->imageExpression($kind, 's'));
+    }
+
+    private function imageForPostalShopperById(int $id, string $kind): ?string
+    {
+        if (! Schema::hasTable('cartero')) {
+            return null;
+        }
+
+        $column = strtolower($kind) === 'devolucion' ? 'imagen_devolucion' : 'imagen';
+        if (! Schema::hasColumn('cartero', $column)) {
+            return null;
+        }
+
+        return DB::table('cartero')
+            ->where('id_paquetes_int_postalshepper', $id)
+            ->whereNotNull($column)
+            ->where($column, '<>', '')
+            ->orderByDesc('updated_at')
+            ->orderByDesc('id')
+            ->value($column);
+    }
+
+    private function imageForPostalShopperByCode(string $codigo, string $kind): ?string
+    {
+        $id = DB::table('paquetes_int_postalshepper')
+            ->whereRaw('TRIM(UPPER(codigo)) = TRIM(UPPER(?))', [$codigo])
+            ->orderByDesc('id')
+            ->value('id');
+
+        return $id !== null ? $this->imageForPostalShopperById((int) $id, $kind) : null;
     }
 
     private function imageForSolicitudByCode(string $codigo, string $kind): ?string
