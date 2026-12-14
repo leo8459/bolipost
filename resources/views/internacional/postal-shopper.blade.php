@@ -28,7 +28,7 @@
                             <div class="form-group col-lg-3 col-md-6"><label for="psDireccionOrigen">Dirección de origen (opcional)</label><input id="psDireccionOrigen" class="form-control" maxlength="255" placeholder="Opcional"></div>
                             <div class="form-group col-lg-3 col-md-6"><label for="psDireccionDestinatario">Dirección del destinatario (opcional)</label><input id="psDireccionDestinatario" class="form-control" maxlength="255" placeholder="Opcional"></div>
                             <div class="form-group col-lg-3 col-md-6"><label for="psProvincia">Provincia (opcional)</label><input id="psProvincia" class="form-control" maxlength="255" placeholder="Opcional"></div>
-                            <div class="form-group col-lg-3 col-md-6 d-flex align-items-end"><div class="ps-actions mb-3"><button id="psAdd" type="button" class="btn btn-outline-primary">Añadir a prelista</button><button id="psSave" type="button" class="btn btn-primary" disabled>Guardar prelista</button></div></div>
+                            <div class="form-group col-lg-3 col-md-6 d-flex align-items-end"><div class="ps-actions mb-3"><button id="psAdd" type="button" class="btn btn-outline-primary">Añadir a prelista</button><button id="psSave" type="button" class="btn btn-primary" disabled>Guardar prelista</button><button id="psClear" type="button" class="btn btn-outline-danger" disabled>Quitar todos</button></div></div>
                         </div>
                     </div>
                 </form>
@@ -46,35 +46,51 @@
     const form=document.getElementById('postalShopperForm');
     const fields={codigo:document.getElementById('psCodigo'),peso:document.getElementById('psPeso'),cantidad:document.getElementById('psCantidad'),origen:document.getElementById('psOrigen'),destino:document.getElementById('psDestino'),direccion_de_origen:document.getElementById('psDireccionOrigen'),direccion_destinatario:document.getElementById('psDireccionDestinatario'),provincia:document.getElementById('psProvincia')};
     const rows=document.getElementById('psRows'),count=document.getElementById('psCount'),save=document.getElementById('psSave'),alertBox=document.getElementById('postalShopperAlert');
-    const csrf=form.querySelector('input[name="_token"]').value; const prelista=[];
+    const csrf=form.querySelector('input[name="_token"]').value;
+    const storageKey=@json('postalShopperPrelista:v1:user:'.$userId);
+    const prelista=[];
+    try {
+        const saved=localStorage.getItem(storageKey);
+        const parsed=saved?JSON.parse(saved):[];
+        if(Array.isArray(parsed)) parsed.forEach(item=>{
+            if(item&&typeof item==='object'&&typeof item.codigo==='string'&&typeof item.origen==='string'&&typeof item.destino==='string'&&Number(item.peso)>0) prelista.push(item);
+        });
+    } catch(error) {}
     const esc=value=>String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#039;'}[ch]));
     function message(type,text){alertBox.innerHTML='<div class="alert alert-'+type+' ps-alert">'+esc(text)+'</div>';window.scrollTo({top:0,behavior:'smooth'});}
     function render(){
         rows.innerHTML='';
         if(!prelista.length){rows.innerHTML='<tr><td colspan="10" class="text-center text-muted py-3">Aún no hay registros en la prelista.</td></tr>';}
         prelista.forEach((item,index)=>{const tr=document.createElement('tr');tr.innerHTML='<td>'+(index+1)+'</td><td>'+esc(item.codigo)+'</td><td>'+esc(item.origen)+'</td><td>'+esc(item.destino)+'</td><td>'+esc(item.peso)+'</td><td>'+esc(item.cantidad||'-')+'</td><td>'+esc(item.direccion_de_origen||'-')+'</td><td>'+esc(item.direccion_destinatario||'-')+'</td><td>'+esc(item.provincia||'-')+'</td><td><button type="button" class="btn btn-sm btn-outline-danger" data-remove="'+index+'">Quitar</button></td>';rows.appendChild(tr);});
-        count.textContent=String(prelista.length);save.disabled=!prelista.length;
+        count.textContent=String(prelista.length);save.disabled=!prelista.length;document.getElementById('psClear').disabled=!prelista.length;
     }
+    function persist(){try{localStorage.setItem(storageKey,JSON.stringify(prelista));}catch(error){message('warning','No se pudo guardar la prelista en este navegador.');}}
     document.getElementById('psAdd').addEventListener('click',()=>{
         const item={}; Object.entries(fields).forEach(([key,input])=>item[key]=input.value.trim());
         item.codigo=item.codigo.toUpperCase().replace(/\s+/g,''); item.origen=item.origen.toUpperCase(); item.destino=item.destino.toUpperCase(); item.peso=Number(item.peso).toFixed(3); item.cantidad=item.cantidad?Number(item.cantidad):null;
         ['direccion_de_origen','direccion_destinatario','provincia'].forEach(key=>item[key]=item[key]?item[key].toUpperCase():null);
         if(!item.codigo||!item.origen||!item.destino||!Number(item.peso)||Number(item.peso)<=0){message('danger','Completa código, origen, destino y un peso válido.');return;}
         if(prelista.some(row=>row.codigo===item.codigo)){message('danger','Ese código ya está en la prelista.');return;}
-        prelista.push(item);render();message('success','Paquete añadido a la prelista.');
+        prelista.push(item);persist();render();message('success','Paquete añadido a la prelista.');
         ['codigo','peso','cantidad','destino','direccion_de_origen','direccion_destinatario','provincia'].forEach(key=>fields[key].value='');fields.codigo.focus();
     });
-    rows.addEventListener('click',event=>{const button=event.target.closest('[data-remove]');if(!button)return;prelista.splice(Number(button.dataset.remove),1);render();});
+    rows.addEventListener('click',event=>{const button=event.target.closest('[data-remove]');if(!button)return;prelista.splice(Number(button.dataset.remove),1);persist();render();});
+    document.getElementById('psClear').addEventListener('click',()=>{
+        if(!prelista.length)return;
+        if(!window.confirm('¿Quieres quitar todos los registros de la prelista?'))return;
+        prelista.length=0;try{localStorage.removeItem(storageKey);}catch(error){}render();message('success','Se quitaron todos los registros de la prelista.');
+    });
     save.addEventListener('click',async()=>{
         save.disabled=true;
         try{
             const response=await fetch(form.action,{method:'POST',headers:{'Accept':'application/json','Content-Type':'application/json','X-Requested-With':'XMLHttpRequest','X-CSRF-TOKEN':csrf},body:JSON.stringify({items:prelista})});
             const data=await response.json();
             if(!response.ok){const error=data.errors?Object.values(data.errors).flat()[0]:data.message;message('danger',error||'No se pudo guardar la prelista.');return;}
-            message('success',data.message||'Prelista guardada.');prelista.length=0;render();
+            message('success',data.message||'Prelista guardada.');prelista.length=0;try{localStorage.removeItem(storageKey);}catch(error){}render();
         }catch(error){message('danger','Error de conexión al guardar la prelista.');}
         finally{save.disabled=!prelista.length;}
     });
+    render();
 })();
 </script>
 @endsection
