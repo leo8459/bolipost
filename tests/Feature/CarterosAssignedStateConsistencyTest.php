@@ -46,8 +46,9 @@ class CarterosAssignedStateConsistencyTest extends TestCase
     protected function tearDown(): void
     {
         foreach ([
-            'eventos_ems', 'eventos_certi', 'eventos_ordi', 'eventos_contrato', 'eventos_tiktoker', 'eventos',
+            'eventos_ems', 'eventos_certi', 'eventos_ordi', 'eventos_contrato', 'eventos_tiktoker', 'eventos_postal_shopper', 'eventos',
             'cartero',
+            'paquetes_int_postalshepper',
             'solicitud_clientes',
             'paquetes_contrato',
             'paquetes_ordi',
@@ -399,6 +400,8 @@ class CarterosAssignedStateConsistencyTest extends TestCase
             $table->string('name');
             $table->string('ciudad')->nullable();
         });
+        (require database_path('migrations/2026_12_14_100000_create_paquetes_int_postalshepper_table.php'))->up();
+        (require database_path('migrations/2026_12_14_100300_add_postal_shopper_tracking_tables.php'))->up();
         Schema::create('paquetes_ems', function (Blueprint $table): void {
             $table->id();
             $table->string('codigo');
@@ -471,6 +474,7 @@ class CarterosAssignedStateConsistencyTest extends TestCase
             $table->unsignedBigInteger('id_paquetes_certi')->nullable();
             $table->unsignedBigInteger('id_paquetes_ordi')->nullable();
             $table->unsignedBigInteger('id_paquetes_contrato')->nullable();
+            $table->unsignedBigInteger('id_paquetes_int_postalshepper')->nullable();
             $table->unsignedBigInteger('id_solicitud_cliente')->nullable();
             $table->unsignedBigInteger('id_estados');
             $table->unsignedBigInteger('id_user')->nullable();

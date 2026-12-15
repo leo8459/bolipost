@@ -77,9 +77,12 @@ class SitraIpsClient
             ->json();
     }
 
-    public function package(string $codigo, ?int $office = null): array
+    public function package(string $codigo, ?int $office = null, ?string $mailitmPid = null): array
     {
-        $detail = $this->client()->get($this->url('/api/v1/ips/paquetes/'.rawurlencode(strtoupper($codigo))), array_filter(['office_cd' => $office]))
+        $detail = $this->client()->get($this->url('/api/v1/ips/paquetes/'.rawurlencode(strtoupper($codigo))), array_filter([
+            'office_cd' => $office,
+            'mailitm_pid' => $mailitmPid,
+        ]))
             ->throw()->json('data');
         if ($office !== null && isset($detail['package'])) {
             $detail['package']['destination_receipt_confirmed'] = \App\Support\IpsDeliveryReceipt::fromHistory($detail['events'] ?? [], $office);

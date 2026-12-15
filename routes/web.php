@@ -64,6 +64,7 @@ use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\QzSecurityController;
 use App\Http\Controllers\RecojoController;
 use App\Http\Controllers\ReportesController;
+use App\Http\Controllers\PendingDeliveryReportController;
 use App\Http\Controllers\RegionalOperationsReportController;
 use App\Http\Controllers\RegistroApiController;
 use App\Http\Controllers\RoleController;
@@ -348,6 +349,14 @@ Route::prefix('reportes/operacion-regional')->name('reportes.operacion-regional'
             ->middleware(['can:reportes.operacion-regional', 'can:feature.reportes.operacion-regional.export-excel']);
         Route::get('/pdf', 'pdf')->name('.pdf')
             ->middleware(['can:reportes.operacion-regional', 'can:feature.reportes.operacion-regional.export-pdf']);
+    });
+Route::prefix('reportes/pendientes-entrega')->name('reportes.pendientes-entrega')
+    ->middleware(['auth', 'internal.only', 'verified', 'can:reportes.pendientes-entrega'])
+    ->controller(PendingDeliveryReportController::class)
+    ->group(function (): void {
+        Route::get('/', 'index');
+        Route::get('/excel', 'excel')->name('.excel')->middleware('can:feature.reportes.pendientes-entrega.export-excel');
+        Route::get('/pdf', 'pdf')->name('.pdf')->middleware('can:feature.reportes.pendientes-entrega.export-pdf');
     });
 Route::get('/performance', [PerformanceController::class, 'index'])
     ->middleware(['auth', 'internal.only', 'verified', 'route.permission'])

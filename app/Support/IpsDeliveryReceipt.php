@@ -64,6 +64,13 @@ class IpsDeliveryReceipt
         if (! self::confirmed($package, $office)) {
             $package['allowed_actions'] = array_values(array_diff($package['allowed_actions'] ?? [], ['EMI']));
             $event = (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0);
+            if ($event === 73) {
+                $officeName = trim((string) ($package['office_name'] ?? ''));
+                $location = $officeName !== '' ? ' en '.$officeName : ' en la oficina registrada';
+                $package['delivery_block_reason'] = 'IPS marca el paquete como retenido en el punto de entrega (evento 73)'.$location.'. Consulta a esa oficina antes de confirmar la entrega.';
+
+                return $package;
+            }
             $package['delivery_block_reason'] = $event === 37
                 ? 'Este paquete ya fue entregado en IPS (evento 37).'
                 : 'Primero debes recibir el paquete en esta oficina (evento 32). Después podrás registrar la baja.';

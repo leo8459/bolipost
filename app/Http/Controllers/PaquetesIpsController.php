@@ -533,6 +533,72 @@ class PaquetesIpsController extends Controller
         return [];
     }
 
+    private function manualReceiptAnomaly(array $package, int $officeCd, int $duplicateCount = 1): string
+    {
+        $event = (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0);
+        $state = $package['state_cd'] ?? 'sin informar';
+        $currentOffice = (int) ($package['operational_office_cd'] ?? $package['office_cd'] ?? 0);
+        $nextOffice = (int) ($package['next_office_cd'] ?? 0);
+        $officeName = trim((string) ($package['office_name'] ?? '')) ?: 'sin oficina registrada';
+        $recordId = trim((string) ($package['id'] ?? ''));
+        $anomalies = [];
+
+        if ($duplicateCount > 1) {
+            $anomalies[] = 'SITRA encontró '.$duplicateCount.' registros con este mismo código; verifica que elegiste la fila del paquete físico correcto.';
+        }
+        if (! empty($package['terminal']) || (int) $state === 5 || in_array($event, [37, 76], true)) {
+            $anomalies[] = 'El historial indica entrega o cierre previo.';
+        }
+        if (! in_array($event, [13, 30, 32, 35, 38, 72, 1251], true)) {
+            $anomalies[] = 'El evento actual no es una etapa normal de recepción.';
+        }
+        if (strtoupper(trim((string) ($package['destination_country'] ?? ''))) !== 'BO') {
+            $anomalies[] = 'El destino en IPS no figura como Bolivia o no está registrado.';
+        }
+        if ($officeCd > 0 && $currentOffice > 0 && $currentOffice !== $officeCd && $nextOffice !== $officeCd) {
+            $anomalies[] = 'La ruta de IPS apunta a otra oficina.';
+        }
+        if ($anomalies === []) {
+            $anomalies[] = 'La etapa actual no habilita la recepción por el flujo normal.';
+        }
+
+        return ($recordId !== '' ? 'Registro SITRA '.substr($recordId, 0, 8).'. ' : '')
+            .'SITRA muestra evento '.$event.', estado '.$state.' y oficina '.$officeName.'. '.implode(' ', $anomalies)
+            .' La recepción manual registrará el evento 32 en la oficina vinculada.';
+    }
+
+    private function assertUniqueIpsCode(SitraIpsClient $ips, string $code): void
+    {
+        $code = Str::upper(trim($code));
+        $page = 1;
+        $exactMatchesTotal = 0;
+
+        do {
+            $result = $ips->packages([
+                'status' => 'all',
+                'q' => $code,
+                'page' => $page,
+                'per_page' => 100,
+            ]);
+            $exactMatches = collect($result['data'] ?? [])
+                ->filter(fn ($package) => Str::upper(trim((string) ($package['codigo'] ?? ''))) === $code)
+                ->count();
+            $exactMatchesTotal += $exactMatches;
+            if ($exactMatchesTotal > 1) {
+                throw new HttpException(409,
+                    'El código está duplicado. Revisa si el envío ya está registrado y corrige el código antes de recibir o entregar.');
+            }
+
+            if (empty(data_get($result, 'meta.has_more'))) {
+                return;
+            }
+            $page++;
+        } while ($page <= 10);
+
+        throw new HttpException(409,
+            'No se pudo comprobar si el código está duplicado. Revisa el registro en SITRA antes de recibir o entregar.');
+    }
+
     private function requiresBolivianDestinationConfirmation(array $package, int $officeCd): bool
     {
         return $officeCd > 0 && ! empty($package['bolivian_destination_confirmation_required'])
@@ -913,7 +979,12 @@ class PaquetesIpsController extends Controller
                     $total = $suggestions['total'];
                     $emptyMessage = 'No hubo coincidencia exacta. Revisa los códigos parecidos antes de agregarlos.';
                 }
-            } elseif ($workflowAction && $this->isCodeSearchQuery($search)
+                if ($total === 0) {
+                    $emptyMessage = preg_match('/^[A-Z]{2}\d{8}[A-Z]{2}$/i', $recipientSearch) === 1
+                        ? 'SITRA no encuentra este código de 12 caracteres. Revisa si falta un dígito en el marbete.'
+                        : 'SITRA no encontró coincidencias similares para este código. Verifica el marbete.';
+                }
+            } elseif (! $smartReception && $workflowAction && $this->isCodeSearchQuery($search)
                 && preg_match('/^[A-Z]{2}\d{9}[A-Z]{2}$/i', $search) !== 1) {
                 $suggestions = $this->searchSimilarPackages(
                     $ips,
@@ -926,6 +997,11 @@ class PaquetesIpsController extends Controller
                 $items = $suggestions['items'];
                 $total = $suggestions['total'];
                 $emptyMessage = 'No hubo coincidencia exacta. Revisa los códigos parecidos antes de agregarlos.';
+                if ($total === 0) {
+                    $emptyMessage = preg_match('/^[A-Z]{2}\d{8}[A-Z]{2}$/i', $search) === 1
+                        ? 'SITRA no encuentra este código de 12 caracteres. Revisa si falta un dígito en el marbete.'
+                        : 'SITRA no encontró coincidencias similares para este código. Verifica el marbete.';
+                }
             } elseif ($workflowAction && $search !== '') {
                 try {
                     $package = ($combinedOffices !== []
@@ -952,9 +1028,37 @@ class PaquetesIpsController extends Controller
                         $total = 1;
                     }
                 } catch (RequestException $e) {
-                    if ($e->response->status() !== 404) {
-                        throw $e;
+                    $ambiguousCode = $e->response->status() === 409
+                        && Str::contains(Str::lower((string) $e->response->json('message', '')), 'identificador ambiguo');
+                    if ($smartReception && $ambiguousCode) {
+                        $matches = $ips->packages([
+                            'status' => 'all',
+                            'q' => strtoupper($search),
+                            'page' => 1,
+                            'per_page' => 50,
+                        ]);
+                        $items = collect($matches['data'] ?? [])
+                            ->filter(fn ($candidate) => strtoupper((string) ($candidate['codigo'] ?? '')) === strtoupper($search))
+                            ->values();
+                        $total = $items->count();
+                        if ($total === 0) {
+                            throw $e;
+                        }
+                        $items = $items->map(function ($candidate) use ($link, $total) {
+                            $candidate['_manual_duplicate_count'] = $total;
+                            $candidate['workbench_office_cd'] = (int) $link->ips_office_cd;
+                            $candidate['workbench_office_name'] = $link->ips_office_name;
+                            $candidate['workbench_office_fcd'] = $link->ips_office_fcd;
+
+                            return $candidate;
+                        });
+                        $emptyMessage = 'SITRA encontró varios registros para este código. Revisa el evento, estado y oficina de cada fila y elige el paquete físico correcto.';
+                    } else {
+                        if ($e->response->status() !== 404) {
+                            throw $e;
+                        }
                     }
+                    if (! ($smartReception && $ambiguousCode)) {
                     $suggestions = $this->isCodeSearchQuery($search)
                         ? $this->searchSimilarPackages(
                             $ips,
@@ -976,6 +1080,7 @@ class PaquetesIpsController extends Controller
                         if (preg_match('/^L[A-Z][0-9]{9}[A-Z]{2}$/', $search) === 1) {
                             $missingPackageCode = $search;
                         }
+                    }
                     }
                 }
             } elseif ($localPackageSearch) {
@@ -1040,6 +1145,14 @@ class PaquetesIpsController extends Controller
                 $items = collect($payload['data'] ?? []);
                 $total = (int) ($payload['meta']['total'] ?? 0);
             }
+        } catch (RequestException $e) {
+            $ipsMessage = trim((string) $e->response->json('message', ''));
+            if ($e->response->status() === 409 && Str::contains(Str::lower($ipsMessage), 'identificador ambiguo')) {
+                $error = 'SITRA tiene más de un registro con este código. Por seguridad, no se puede recibir ni entregar hasta que revisen y corrijan la duplicidad en IPS.';
+            } else {
+                report($e);
+                $error = 'No se pudo consultar IPS. Intente actualizar; no se modificó ningún paquete.';
+            }
         } catch (HttpException $e) {
             $error = $e->getMessage();
         } catch (\Throwable $e) {
@@ -1060,6 +1173,12 @@ class PaquetesIpsController extends Controller
                     ]);
                 }
                 $package = $this->withDestinationReceptionActions($package, $officeCd);
+                $package['manual_receipt_available'] = true;
+                $package['manual_receipt_anomaly'] = $this->manualReceiptAnomaly(
+                    $package,
+                    $receptionOffice,
+                    (int) ($package['_manual_duplicate_count'] ?? 1),
+                );
                 if ($package['allowed_actions'] === []) {
                     $package['reception_block_reason'] = $this->destinationReceptionBlockReason($package, $officeCd);
                     $package['reception_next_step'] = $this->destinationReceptionNextStep($package, $request, $readOnly);
@@ -1379,6 +1498,9 @@ class PaquetesIpsController extends Controller
         [$link, $key] = $this->context($request, $workflow);
         $data = $request->validate([
             'codigo' => ['required', 'string', 'max:35', 'regex:/^[A-Za-z0-9-]+$/'],
+            'mailitm_pid' => ['nullable', 'uuid'],
+            'manual_receipt_override' => [\Illuminate\Validation\Rule::prohibitedIf($section !== 'recepcion-oficina'), 'sometimes', 'accepted'],
+            'manual_receipt_duplicate_count' => [\Illuminate\Validation\Rule::prohibitedIf($section !== 'recepcion-oficina'), 'sometimes', 'integer', 'min:1', 'max:50'],
             'workflow' => ['nullable', 'in:delivery,my_delivery'],
             'receptacle_pid' => ['nullable', 'uuid'],
             'receipt_office_cd' => [$requiredAction === 'EMG' && $request->attributes->get('ips_combined_offices') ? 'nullable' : 'prohibited', 'integer',
@@ -1387,12 +1509,20 @@ class PaquetesIpsController extends Controller
         try {
             $combinedOffices = $request->attributes->get('ips_combined_offices', []);
             $smartReception = $section === 'recepcion-oficina';
+            $manualReceiptOverride = $smartReception && $request->boolean('manual_receipt_override');
+            $this->assertUniqueIpsCode($ips, $data['codigo']);
             $existingReceipt = $request->session()->get($key, [])[strtoupper($data['codigo'])] ?? null;
             $receiptOffice = ! $smartReception && ! empty($existingReceipt['route_mismatch_receipt']) ? ($existingReceipt['office_cd'] ?? null) : null;
             $package = ($combinedOffices !== []
                 ? (new IpsCombinedOfficeWorkbench($ips))->package(strtoupper($data['codigo']), $combinedOffices, $smartReception ? 'SMART_RECEPTION' : ($requiredAction ?? 'EMI'),
-                    $receiptOffice !== null ? (int) $receiptOffice : null, (int) $link->ips_office_cd)
-                : $ips->package(strtoupper($data['codigo']), (int) $link->ips_office_cd))['package'];
+                    $receiptOffice !== null ? (int) $receiptOffice : null, (int) $link->ips_office_cd, $data['mailitm_pid'] ?? null)
+                : $ips->package(strtoupper($data['codigo']), (int) $link->ips_office_cd, $data['mailitm_pid'] ?? null))['package'];
+            if ($manualReceiptOverride) {
+                $package['_manual_duplicate_count'] = (int) ($data['manual_receipt_duplicate_count'] ?? 1);
+                $package['workbench_office_cd'] = (int) $link->ips_office_cd;
+                $package['workbench_office_name'] = $link->ips_office_name;
+                $package['workbench_office_fcd'] = $link->ips_office_fcd;
+            }
             if ($smartReception) {
                 $package = $this->prepareUnregisteredDestinationReceipt($package, $combinedOffices);
             }
@@ -1422,6 +1552,15 @@ class PaquetesIpsController extends Controller
                 $package = $this->withDestinationReceptionActions($package, $office);
             }
             $package = IpsDeliveryReceipt::restrict($package, $office, warehouseDelivery: $workflow === 'delivery');
+            if ($manualReceiptOverride) {
+                $package['allowed_actions'] = ['EMG'];
+                $package['manual_receipt_override'] = true;
+                $package['manual_receipt_anomaly'] = $this->manualReceiptAnomaly(
+                    $package,
+                    $office,
+                    (int) ($package['_manual_duplicate_count'] ?? 1),
+                );
+            }
             $needsReceiptOffice = $requiredAction === 'EMG' && ! $smartReception && ! empty($package['receipt_office_options']) && $receiptOffice === null;
             if ($needsReceiptOffice) {
                 // Prepare the tray with a fixed office; IPS is rechecked on confirmation.
@@ -1429,7 +1568,7 @@ class PaquetesIpsController extends Controller
                 $package['needs_receipt_office'] = true;
             }
             $deliveryWorkflow = in_array($workflow, ['delivery', 'my_delivery'], true);
-            $routeMismatchReceipt = $smartReception && ! empty($package['route_mismatch_receipt']);
+            $routeMismatchReceipt = $smartReception && ! $manualReceiptOverride && ! empty($package['route_mismatch_receipt']);
             $receptaclePid = isset($data['receptacle_pid']) ? strtolower((string) $data['receptacle_pid']) : null;
             if ($smartReception && in_array('CUSTOMS_RETURN', $package['allowed_actions'] ?? [], true)) {
                 $receptaclePid = strtolower(trim((string) ($package['receptacle_pid'] ?? '')));
@@ -1451,7 +1590,7 @@ class PaquetesIpsController extends Controller
                 $this->assertAssignedCourierPackage($package, (string) $link->delivery_agent_cd);
             }
             if ($requiredAction !== null) {
-                if ($requiredAction === 'EMG' && ! $routeMismatchReceipt
+                if ($requiredAction === 'EMG' && ! $manualReceiptOverride && ! $routeMismatchReceipt
                     && (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0) === 32) {
                     if ($request->expectsJson()) {
                         return response()->json([
@@ -1467,7 +1606,7 @@ class PaquetesIpsController extends Controller
                     && (int) ($package['state_cd'] ?? -1) === 1) {
                     abort(409, $this->receptionBlockReason($package, $office));
                 }
-                if ($smartReception) {
+                if ($smartReception && ! $manualReceiptOverride) {
                     abort_unless(array_intersect(self::DESTINATION_RECEPTION_ACTIONS, $package['allowed_actions'] ?? []) !== [], 409,
                         $this->destinationReceptionBlockReason($package, $office));
                 } elseif ($requiredAction === 'EMG' && ! in_array($requiredAction, $package['allowed_actions'] ?? [], true)) {
@@ -1492,14 +1631,14 @@ class PaquetesIpsController extends Controller
                 abort_unless(array_intersect($allowedDeliveryActions, $package['allowed_actions'] ?? []) !== [], 409,
                     $package['delivery_block_reason'] ?? 'IPS no habilita movimientos de distribución para este paquete y oficina. Actualiza el listado.');
             }
-            $selectionActions = $smartReception ? self::DESTINATION_RECEPTION_ACTIONS
-                : ($requiredAction !== null ? [$requiredAction] : ($deliveryWorkflow ? $allowedDeliveryActions : null));
+            $selectionActions = $manualReceiptOverride ? ['EMG'] : ($smartReception ? self::DESTINATION_RECEPTION_ACTIONS
+                : ($requiredAction !== null ? [$requiredAction] : ($deliveryWorkflow ? $allowedDeliveryActions : null)));
             if ($selectionActions !== null) {
                 // Keep the IPS capability for re-rendering a customs delivery pending in the tray.
                 $package['allowed_actions'] = array_values(array_intersect($package['allowed_actions'] ?? [],
                     ! empty($package['customs_counter_delivery']) ? [...$selectionActions, 'DELIVER_AFTER_CUSTOMS'] : $selectionActions));
             }
-            if ($smartReception) {
+            if ($smartReception && ! $manualReceiptOverride) {
                 [$package] = $this->withUpuRecipientData([$package], forReception: true);
                 if ($routeMismatchReceipt && isset($package['upu_original_destination'])
                     && Str::upper(trim($package['upu_original_destination'])) !== Str::upper(trim((string) $request->user()->ciudad))) {
@@ -1508,6 +1647,13 @@ class PaquetesIpsController extends Controller
             }
             $selection = $request->session()->get($key, []);
             $code = $package['codigo'];
+            $selectedPid = strtolower(trim((string) ($package['id'] ?? '')));
+            $existingPid = strtolower(trim((string) data_get($selection, $code.'.package.id', '')));
+            if (isset($selection[$code]) && $existingPid !== '' && $selectedPid !== '' && $existingPid !== $selectedPid) {
+                abort_unless(in_array($selection[$code]['status'] ?? '', ['ready', 'rejected'], true), 409,
+                    'Este codigo ya tiene una operacion pendiente para otro registro de SITRA. Resuelve esa operacion antes de elegir la fila duplicada.');
+                unset($selection[$code]);
+            }
             $attemptCatalog = [];
             if ($request->expectsJson() && $workflow === 'delivery'
                 && in_array('EMH', $package['allowed_actions'] ?? [], true)) {
@@ -1516,6 +1662,13 @@ class PaquetesIpsController extends Controller
                 ])];
             }
             if (isset($selection[$code]) && ! ($smartReception && $selection[$code]['status'] === 'rejected')) {
+                if ($manualReceiptOverride && in_array($selection[$code]['status'] ?? '', ['ready', 'rejected'], true)) {
+                    $selection[$code]['package'] = $package;
+                    $selection[$code]['office_cd'] = (int) $link->ips_office_cd;
+                    $selection[$code]['manual_receipt_override'] = true;
+                    $selection[$code]['route_mismatch_receipt'] = false;
+                    $request->session()->put($key, $selection);
+                }
                 if ($requiredAction === 'CUSTOMS_RETURN'
                     && strtolower((string) ($selection[$code]['receptacle_pid'] ?? '')) !== $receptaclePid) {
                     abort(409, 'Este paquete ya está en la bandeja asociado a otra saca. Retíralo y vuelve a escanearlo desde la saca correcta.');
@@ -1527,7 +1680,9 @@ class PaquetesIpsController extends Controller
 
                     return response()->json([
                         'code' => $code,
+                        'mailitm_pid' => $selection[$code]['package']['id'] ?? null,
                         'package' => $selection[$code]['package'] ?? $package,
+                        'manual_receipt_override' => ! empty($selection[$code]['manual_receipt_override']),
                         'receptacle_pid' => $selection[$code]['receptacle_pid'] ?? null,
                         'route_mismatch_receipt' => ! empty($selection[$code]['route_mismatch_receipt']),
                         'count' => count($selection),
@@ -1548,7 +1703,7 @@ class PaquetesIpsController extends Controller
             abort_if(! isset($selection[$code]) && count($selection) >= 50, 422, $smartReception
                 ? 'Reintenta una recepción pendiente antes de consultar otro paquete.'
                 : 'La bandeja admite hasta 50 paquetes.');
-            $selection[$code] = ['package' => $package, 'office_cd' => (int) $link->ips_office_cd, 'needs_receipt_office' => $needsReceiptOffice, 'receptacle_pid' => $receptaclePid, 'route_mismatch_receipt' => $routeMismatchReceipt, 'status' => 'ready', 'message' => null, 'payload' => null];
+            $selection[$code] = ['package' => $package, 'office_cd' => (int) $link->ips_office_cd, 'needs_receipt_office' => $needsReceiptOffice, 'receptacle_pid' => $receptaclePid, 'route_mismatch_receipt' => $routeMismatchReceipt, 'manual_receipt_override' => $manualReceiptOverride, 'status' => 'ready', 'message' => null, 'payload' => null];
             $request->session()->put($key, $selection);
 
             if ($request->expectsJson()) {
@@ -1556,7 +1711,7 @@ class PaquetesIpsController extends Controller
                     ? route('internacional.workflow.selection.remove', IpsOfficeContext::parameters($request, ['section' => $section, 'codigo' => $code] + ($requiredAction === 'CUSTOMS_RETURN' ? ['receptacle_pid' => $receptaclePid] : [])))
                     : route($workflow === 'my_delivery' ? 'internacional.my-delivery.selection.remove' : ($workflow === 'delivery' ? 'internacional.selection.remove' : 'ips.selection.remove'), IpsOfficeContext::parameters($request, ['codigo' => $code]));
 
-                return response()->json(['code' => $code, 'package' => $package, 'receptacle_pid' => $receptaclePid, 'route_mismatch_receipt' => $routeMismatchReceipt, 'count' => count($selection), 'remove_url' => $removeRoute]
+                return response()->json(['code' => $code, 'mailitm_pid' => $package['id'] ?? null, 'package' => $package, 'receptacle_pid' => $receptaclePid, 'route_mismatch_receipt' => $routeMismatchReceipt, 'manual_receipt_override' => $manualReceiptOverride, 'count' => count($selection), 'remove_url' => $removeRoute]
                     + $attemptCatalog + ($discardedCode !== null ? ['discarded_code' => $discardedCode] : []));
             }
 
@@ -1568,6 +1723,12 @@ class PaquetesIpsController extends Controller
             }
 
             return back()->withErrors(['ips' => $message]);
+        } catch (HttpException $e) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $e->getMessage()], $e->getStatusCode());
+            }
+
+            return back()->withErrors(['ips' => $e->getMessage()]);
         }
     }
 
@@ -1866,12 +2027,14 @@ class PaquetesIpsController extends Controller
         });
         $data = $request->validate([
             'codigo' => ['required', 'string', 'max:35'],
+            'mailitm_pid' => ['nullable', 'uuid'],
             'action' => ['required', 'in:'.$actionRule],
             'confirmed' => ['required', 'accepted'],
             'customs_return_confirmed' => ['prohibited'],
             'customs_counter_delivery_confirmed' => [\Illuminate\Validation\Rule::prohibitedIf($workflow !== 'delivery' || $request->input('action') !== 'EMI'), 'sometimes', 'accepted'],
             'customs_return_destination_confirmed' => [\Illuminate\Validation\Rule::prohibitedIf(! $smartReception || $request->input('action') !== 'CUSTOMS_RETURN'), 'sometimes', 'accepted'],
             'physical_receipt_confirmed' => ['sometimes', 'accepted'],
+            'manual_receipt_confirmed' => [\Illuminate\Validation\Rule::prohibitedIf(! $smartReception || $request->input('action') !== 'EMG'), 'sometimes', 'accepted'],
             'route_mismatch_confirmed' => ['sometimes', 'accepted'],
             'unregistered_destination_receipt_confirmed' => [\Illuminate\Validation\Rule::prohibitedIf($request->input('action') !== 'EMG'), 'sometimes', 'accepted'],
             'bolivian_destination_confirmed' => [\Illuminate\Validation\Rule::prohibitedIf(! $smartReception || $request->input('action') !== 'EMG'), 'sometimes', 'accepted'],
@@ -1911,9 +2074,22 @@ class PaquetesIpsController extends Controller
         $effectiveAt = Carbon::now('America/La_Paz');
         $selection = $request->session()->get($key, []);
         $code = strtoupper($data['codigo']);
+        try {
+            $this->assertUniqueIpsCode($ips, $code);
+        } catch (HttpException $e) {
+            return response()->json(['status' => 'rejected', 'message' => $e->getMessage()], $e->getStatusCode());
+        }
         abort_unless(isset($selection[$code]), 422, 'Agregue el paquete a la bandeja primero.');
         $entry = $selection[$code];
-        $confirmBolivianDestination = $smartReception && $data['action'] === 'EMG'
+        $entryMailitmPid = strtolower(trim((string) ($entry['package']['id'] ?? '')));
+        $requestedMailitmPid = strtolower(trim((string) ($data['mailitm_pid'] ?? $entryMailitmPid)));
+        abort_unless($entryMailitmPid !== '' && $requestedMailitmPid !== '' && hash_equals($entryMailitmPid, $requestedMailitmPid), 409,
+                    'El registro de SITRA cambió. Vuelve a elegir el paquete por su ID exacto.');
+        $data['mailitm_pid'] = $entry['package']['id'];
+        $manualReceipt = $smartReception && $data['action'] === 'EMG' && $request->boolean('manual_receipt_confirmed');
+        abort_unless(! $manualReceipt || ! empty($entry['manual_receipt_override']), 409,
+            'Vuelve a buscar el paquete y selecciona la recepción manual antes de confirmar.');
+        $confirmBolivianDestination = ! $manualReceipt && $smartReception && $data['action'] === 'EMG'
             && $this->requiresBolivianDestinationConfirmation($entry['package'], (int) ($entry['office_cd'] ?? $entry['package']['workbench_office_cd'] ?? 0));
         abort_if(! empty($data['bolivian_destination_confirmed']) && ! $confirmBolivianDestination, 409,
             'La confirmación del país de destino no corresponde a este envío.');
@@ -1928,12 +2104,12 @@ class PaquetesIpsController extends Controller
         }
         if ($smartReception) {
             $missingDestinationCandidate = $this->isUnregisteredDestinationReceiptCandidate($entry['package'] ?? []);
-            $manualDestinationReceipt = $missingDestinationCandidate
+            $manualDestinationReceipt = ! $manualReceipt && $missingDestinationCandidate
                 && $data['action'] === 'EMG'
                 && ! empty($data['unregistered_destination_receipt_confirmed']);
             abort_unless(empty($data['unregistered_destination_receipt_confirmed']) || $missingDestinationCandidate,
                 409, 'La confirmación de destino no corresponde a este paquete.');
-            if ($missingDestinationCandidate && $data['action'] === 'EMG') {
+            if (! $manualReceipt && $missingDestinationCandidate && $data['action'] === 'EMG') {
                 abort_unless($manualDestinationReceipt, 422, 'Confirma la recepción manual de este paquete sin destino registrado.');
             }
             $entryOfficeCd = (int) ($entry['office_cd'] ?? $entry['package']['workbench_office_cd'] ?? -1);
@@ -1999,14 +2175,14 @@ class PaquetesIpsController extends Controller
             unset($selection[$code]['package']['receipt_office_options'], $selection[$code]['package']['receipt_office_note'], $selection[$code]['package']['needs_receipt_office']);
             $entry = $selection[$code];
         }
-        if (($requiredAction === 'EMG' || $destinationReceiveAction) && empty($entry['upu_receipt'])) {
+        if (($requiredAction === 'EMG' || $destinationReceiveAction) && ! $manualReceipt && empty($entry['upu_receipt'])) {
             $destination = trim((string) $request->user()->ciudad);
             abort_unless($destination !== '', 422, 'Configure el departamento del usuario antes de recibir paquetes.');
             $selection[$code]['upu_receipt'] = $this->upuReceiptData($code, $entry['package'], $destination);
             $entry = $selection[$code];
         }
         if ($entry['status'] === 'succeeded') {
-            if ($requiredAction === 'EMG' || $destinationReceiveAction) {
+            if (($requiredAction === 'EMG' || $destinationReceiveAction) && ! $manualReceipt) {
                 $this->recordUpuReceipt($code, $entry['upu_receipt'], $entry['upu_address_edit'] ?? [], $this->previousReceiptDestination($entry));
                 unset($selection[$code]);
                 $request->session()->put($key, $selection);
@@ -2014,6 +2190,12 @@ class PaquetesIpsController extends Controller
                 return response()->json(['status' => 'succeeded', 'message' => 'Este paquete ya está recibido y registrado en UPU.', 'upu_saved' => true, 'operation_id' => $entry['operation_id'] ?? null, 'selection_removed' => true, 'code' => $code, 'count' => count($selection)]);
             }
             $response = ['status' => 'succeeded', 'message' => 'Operación ya confirmada.', 'operation_id' => $entry['operation_id'] ?? null];
+            if ($manualReceipt) {
+                unset($selection[$code]);
+                $request->session()->put($key, $selection);
+
+                return response()->json(['status' => 'succeeded', 'message' => 'Recepción manual ya confirmada en SITRA (evento 32).', 'operation_id' => $entry['operation_id'] ?? null, 'selection_removed' => true, 'code' => $code, 'count' => count($selection)]);
+            }
             $billingSuggestion = $this->deliveryBillingSuggestion($workflow, $data['action'], $code, $entry['package'] ?? []);
             if ($billingSuggestion !== null) {
                 $response['billing_suggestion'] = $billingSuggestion;
@@ -2025,7 +2207,7 @@ class PaquetesIpsController extends Controller
 
             return response()->json($response);
         }
-        $routeMismatchReceipt = ! empty($entry['route_mismatch_receipt']);
+        $routeMismatchReceipt = ! $manualReceipt && ! empty($entry['route_mismatch_receipt']);
         abort_unless(! $routeMismatchReceipt || $requiredAction === 'EMG' || $destinationReceiveAction, 409, 'La recepción cruzada solo puede registrar el evento 32.');
         abort_unless(! $request->boolean('route_mismatch_confirmed') || $routeMismatchReceipt, 409, 'La confirmación de ruta distinta no corresponde a este paquete.');
         abort_unless(! $routeMismatchReceipt || $request->boolean('route_mismatch_confirmed'), 422, 'Confirma que el paquete con ruta distinta llegó físicamente a esta oficina antes de intentar recibirlo.');
@@ -2049,12 +2231,12 @@ class PaquetesIpsController extends Controller
         try {
             if (! $payload) {
                 // Recheck before writing; optimistic concurrency still runs inside IPS's SQL transaction.
-                $current = $ips->package($code, (int) $link->ips_office_cd)['package'];
+                $current = $ips->package($code, (int) $link->ips_office_cd, $entry['package']['id'] ?? null)['package'];
                 if ($workflow === 'my_delivery') {
                     $this->assertAssignedCourierPackage($current, (string) $link->delivery_agent_cd);
                 }
                 $office = (int) $link->ips_office_cd;
-                if ($destinationReceiveAction) {
+                if ($destinationReceiveAction && ! $manualReceipt) {
                     abort_unless($confirmBolivianDestination === $this->requiresBolivianDestinationConfirmation($current, $office),
                         409, 'El país o la oficina de destino cambió en IPS. Vuelve a escanear el paquete.');
                 }
@@ -2073,17 +2255,20 @@ class PaquetesIpsController extends Controller
                     && $this->isRouteMismatchReceiptCandidate($current, (int) $link->ips_office_cd);
                 $deliveryAfterAttempt = $workflow === 'delivery' && $data['action'] === 'EMI'
                     && IpsDeliveryReceipt::canDeliverAfterAttempt($current, (int) $link->ips_office_cd);
-                $currentAllowedActions = $smartReception
+                $currentAllowedActions = $manualReceipt
+                    ? ['EMG']
+                    : ($smartReception
                     ? $this->destinationReceptionActions($current, (int) $link->ips_office_cd)
-                    : ($current['allowed_actions'] ?? []);
+                    : ($current['allowed_actions'] ?? []));
                 abort_unless(
-                    in_array($data['action'], $currentAllowedActions, true) || $routeMismatchAttempt || $deliveryAfterAttempt || $deliveryAfterCustoms,
+                    in_array($data['action'], $currentAllowedActions, true) || $routeMismatchAttempt || $deliveryAfterAttempt || $deliveryAfterCustoms || $manualReceipt,
                     409,
                     'La etapa u oficina ya no permite esta acción. Actualice el paquete.'
                 );
                 abort_unless($current['event_cd'] === $entry['package']['event_cd'] && $current['event_at'] === $entry['package']['event_at'], 409, 'El paquete cambió desde que se agregó. Quítelo y vuelva a buscarlo.');
                 $payload = [
                     'event' => $data['action'], 'codigo' => $code,
+                    'mailitm_pid' => $entry['package']['id'],
                     'occurred_at' => $effectiveAt->format('Y-m-d\\TH:i:sP'),
                     'office_cd' => (int) $link->ips_office_cd,
                     'actor_user_pid' => (int) $link->ips_user_pid,
@@ -2093,6 +2278,9 @@ class PaquetesIpsController extends Controller
                 ];
                 if ($requiresPhysicalConfirmation) {
                     $payload['physical_receipt_confirmed'] = $request->boolean('physical_receipt_confirmed');
+                }
+                if ($manualReceipt) {
+                    $payload['manual_receipt_confirmed'] = true;
                 }
                 if ($data['action'] === 'CUSTOMS_INFO' && $smartReception) {
                     $payload['customs_release_status_cd'] = strtoupper((string) $data['customs_release_status_cd']);
@@ -2190,7 +2378,7 @@ class PaquetesIpsController extends Controller
                     $payload['non_delivery_measure'] = $data['non_delivery_measure'];
                 }
                 $selection[$code]['payload'] = $payload;
-                if ($requiredAction === 'EMG' || $destinationReceiveAction) {
+                if (($requiredAction === 'EMG' || $destinationReceiveAction) && ! $manualReceipt) {
                     $receipt = $this->upuReceiptData($code, $current, $selection[$code]['upu_receipt']['destino']);
                     if (array_key_exists('zona', $data)) {
                         $receipt['zona'] = $data['zona'];
@@ -2238,7 +2426,7 @@ class PaquetesIpsController extends Controller
             report($e);
             $result = ['status' => $payload ? 'uncertain' : 'rejected', 'message' => 'No se pudo confirmar. Reintente la misma acción; se conservará la solicitud original.'];
         }
-        if (($requiredAction === 'EMG' || $destinationReceiveAction) && ($result['status'] ?? null) === 'succeeded') {
+        if (($requiredAction === 'EMG' || $destinationReceiveAction) && ! $manualReceipt && ($result['status'] ?? null) === 'succeeded') {
             try {
                 $this->recordUpuReceipt($code, $selection[$code]['upu_receipt'], $selection[$code]['upu_address_edit'] ?? [], $this->previousReceiptDestination($entry));
                 $result['upu_saved'] = true;
@@ -2260,6 +2448,9 @@ class PaquetesIpsController extends Controller
                 : (($result['status'] ?? null) === 'succeeded' && $smartReception && ($payload['event'] ?? null) === 'CUSTOMS_INFO'
                     ? 'Resultado aduanero registrado en IPS (evento 34).'
                     : ($result['message'] ?? 'Movimiento registrado correctamente en IPS.'))));
+        if ($manualReceipt && ($result['status'] ?? null) === 'succeeded') {
+            $selection[$code]['message'] = 'Recepción manual confirmada en SITRA (evento 32). Se registró la llegada física indicada en el modal.';
+        }
         $selection[$code]['operation_id'] = $result['operation_id'] ?? null;
         if ($destinationCustomsHold && ($result['status'] ?? null) === 'succeeded') {
             $selection[$code]['message'] = 'Recepción registrada en IPS (evento 34, motivo de retención 65). El envío permanece en Aduana.';
@@ -2296,7 +2487,7 @@ class PaquetesIpsController extends Controller
                 }
                 $result['reception_next'] = $next;
             }
-            $result['selection_removed'] = ! isset($result['reception_next']['package']);
+            $result['selection_removed'] = $manualReceipt || ! isset($result['reception_next']['package']);
             if ($result['selection_removed']) {
                 unset($selection[$code]);
             }

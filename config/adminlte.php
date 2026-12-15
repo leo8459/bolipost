@@ -801,6 +801,12 @@ $config = [
                     'icon' => 'fas fa-truck-loading',
                 ],
                 [
+                    'text' => 'Pendientes de entrega',
+                    'url' => '/reportes/pendientes-entrega',
+                    'icon' => 'fas fa-shipping-fast',
+                    'can' => 'reportes.pendientes-entrega',
+                ],
+                [
                     'text' => 'Entregas',
                     'required_parent_can' => 'dashboard.dir-operaciones',
                     'url' => '/entregas',

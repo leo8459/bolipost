@@ -237,7 +237,7 @@
                     @forelse($selection as $code=>$entry)
                         @php($upuFormData = $entry['upu_receipt'] ?? array_replace(['destinatario' => $entry['package']['recipient'] ?? '', 'telefono' => $entry['package']['phone'] ?? '', 'zona' => $entry['package']['address'] ?? '', 'peso' => $entry['package']['weight_kg'] ?? ''], $entry['upu_draft'] ?? []))
                         @php($billingRetryable = in_array($entry['billing_add']['status'] ?? '', ['failed', 'unavailable', 'concept_unavailable'], true))
-                        <article class="ips-tray-item" data-code="{{ $code }}" data-event="{{ (int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0) }}" data-actions="{{ implode(',', $entry['package']['allowed_actions'] ?? []) }}" data-status="{{ $entry['status'] }}" data-payload-action="{{ $entry['payload']['event'] ?? '' }}" data-billing-status="{{ $entry['billing_add']['status'] ?? '' }}" data-customs-return="{{ in_array((int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0), [31, 34, 1251], true) && (int) ($entry['package']['state_cd'] ?? -1) === 1 ? '1' : '0' }}" data-route-mismatch="{{ !empty($entry['route_mismatch_receipt']) ? '1' : '0' }}" data-destination-missing-receipt="{{ !empty($entry['package']['destination_missing_receipt']) ? '1' : '0' }}" data-bolivian-destination-confirmation="{{ !empty($entry['package']['bolivian_destination_confirmation_required']) ? '1' : '0' }}" data-customs-destination-missing="{{ !empty($entry['package']['legacy_customs_return']) && empty($entry['package']['destination_country']) ? '1' : '0' }}" data-receptacle-pid="{{ $entry['receptacle_pid'] ?? $entry['package']['receptacle_pid'] ?? '' }}" data-same-office-receipt="{{ !empty($entry['package']['same_office_receipt']) ? '1' : '0' }}" data-receipt-offices="{{ json_encode($entry['package']['receipt_office_options'] ?? []) }}" data-receipt-locked-office="{{ $entry['package']['receipt_office_locked_cd'] ?? '' }}" data-workbench-office-cd="{{ $entry['office_cd'] ?? $entry['package']['workbench_office_cd'] ?? '' }}" data-upu-receipt="{{ json_encode($upuFormData) }}">
+                        <article class="ips-tray-item" data-code="{{ $entry['package']['codigo'] ?? $code }}" data-mailitm-pid="{{ $entry['package']['id'] ?? '' }}" data-manual-receipt="{{ !empty($entry['manual_receipt_override']) ? '1' : '0' }}" data-reception-anomaly="{{ $entry['package']['manual_receipt_anomaly'] ?? '' }}" data-event="{{ (int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0) }}" data-actions="{{ implode(',', $entry['package']['allowed_actions'] ?? []) }}" data-status="{{ $entry['status'] }}" data-payload-action="{{ $entry['payload']['event'] ?? '' }}" data-billing-status="{{ $entry['billing_add']['status'] ?? '' }}" data-customs-return="{{ in_array((int) ($entry['package']['operational_event_cd'] ?? $entry['package']['event_cd'] ?? 0), [31, 34, 1251], true) && (int) ($entry['package']['state_cd'] ?? -1) === 1 ? '1' : '0' }}" data-route-mismatch="{{ !empty($entry['route_mismatch_receipt']) ? '1' : '0' }}" data-destination-missing-receipt="{{ !empty($entry['package']['destination_missing_receipt']) ? '1' : '0' }}" data-bolivian-destination-confirmation="{{ !empty($entry['package']['bolivian_destination_confirmation_required']) ? '1' : '0' }}" data-customs-destination-missing="{{ !empty($entry['package']['legacy_customs_return']) && empty($entry['package']['destination_country']) ? '1' : '0' }}" data-receptacle-pid="{{ $entry['receptacle_pid'] ?? $entry['package']['receptacle_pid'] ?? '' }}" data-same-office-receipt="{{ !empty($entry['package']['same_office_receipt']) ? '1' : '0' }}" data-receipt-offices="{{ json_encode($entry['package']['receipt_office_options'] ?? []) }}" data-receipt-locked-office="{{ $entry['package']['receipt_office_locked_cd'] ?? '' }}" data-workbench-office-cd="{{ $entry['office_cd'] ?? $entry['package']['workbench_office_cd'] ?? '' }}" data-upu-receipt="{{ json_encode($upuFormData) }}">
                             <div class="d-flex align-items-center" @if(!empty($entry['package']['customs_counter_delivery'])) data-customs-counter-delivery @endif><input class="ips-choice mr-2" type="checkbox" aria-label="Seleccionar {{ $code }}" @if($deliveryOnly && !$officeDelivery) hidden @endif><strong>{{ $code }}</strong>
                                 @unless(in_array($entry['status'],['processing','uncertain'],true))<form class="ml-auto ips-selection-remove" method="POST" action="{{ route($selectionRemoveRouteName, \App\Support\IpsOfficeContext::parameters(request(), ($workflowAction ?? null) ? (['section' => $section, 'codigo' => $code] + (($workflowAction === 'CUSTOMS_RETURN' && !empty($entry['receptacle_pid'])) ? ['receptacle_pid' => $entry['receptacle_pid']] : [])) : ['codigo' => $code])) }}">@csrf @method('DELETE')<button type="submit" class="btn btn-sm text-muted" aria-label="Quitar {{ $code }}"><i class="fas fa-times"></i></button></form>@endunless
                             </div>
@@ -690,8 +690,10 @@ document.addEventListener('DOMContentLoaded', () => {
     const receptionActions = ['CUSTOMS_HOLD', 'CUSTOMS_INFO', 'CUSTOMS_RETURN', 'EMG'];
     function receptionActionForRow(row) {
         if (['processing', 'uncertain'].includes(row.dataset.status)) {
+            if (smartReception && row.dataset.manualReceipt === '1') return 'EMG';
             return receptionActions.includes(row.dataset.payloadAction) ? row.dataset.payloadAction : '';
         }
+        if (smartReception && row.dataset.manualReceipt === '1') return 'EMG';
         const allowed = row.dataset.actions.split(',');
         return row.dataset.status === 'ready' ? receptionActions.find(code => allowed.includes(code)) || '' : '';
     }
@@ -739,7 +741,7 @@ document.addEventListener('DOMContentLoaded', () => {
     let running = false;
     let confirmationRows = [], confirmationAction = '';
     const receiptSearchQueue = window.IpsReceiptConfirmation.createSearchQueue({
-        find: code => rows.find(row => row.dataset.code === code &&
+        find: (code, mailitmPid) => rows.find(row => row.dataset.code === code && (!mailitmPid || row.dataset.mailitmPid === mailitmPid) &&
             (smartReception ? receptionActionForRow(row)
                 : isReadyForWorkflow(row) || (['processing', 'uncertain'].includes(row.dataset.status) && row.dataset.payloadAction === action.value))),
         isBlocked: () => running || confirmationRows.length > 0 || Boolean(document.querySelector('dialog[open]')),
@@ -752,7 +754,7 @@ document.addEventListener('DOMContentLoaded', () => {
         },
     });
     window.addEventListener('ips:receipt-requested', event => {
-        if (fixedWorkflow === 'EMG' || smartReception) receiptSearchQueue.request(event.detail?.code);
+        if (fixedWorkflow === 'EMG' || smartReception) receiptSearchQueue.request(event.detail?.code, event.detail?.mailitm_pid);
     });
     document.querySelectorAll('dialog').forEach(modal => {
         if (modal !== dialog) modal.addEventListener('close', () => receiptSearchQueue.resume());
@@ -1044,12 +1046,18 @@ document.addEventListener('DOMContentLoaded', () => {
             rows.find(row => row.dataset.code === data.discarded_code)?.remove();
             rows = rows.filter(row => row.dataset.code !== data.discarded_code);
         }
-        if (rows.some(row => row.dataset.code === data.code)) {
-            if (fixedWorkflow === 'EMG') receiptSearchQueue.request(data.code);
+        const existingRow = rows.find(row => row.dataset.code === data.code);
+        if (existingRow && existingRow.dataset.mailitmPid !== String(packageData.id || '')) {
+            rows = rows.filter(row => row !== existingRow);
+            existingRow.remove();
+        } else if (existingRow) {
+            existingRow.dataset.manualReceipt = data.manual_receipt_override ? '1' : existingRow.dataset.manualReceipt;
+            existingRow.dataset.receptionAnomaly = packageData.manual_receipt_anomaly || existingRow.dataset.receptionAnomaly || '';
+            if (fixedWorkflow === 'EMG' || smartReception) receiptSearchQueue.request(data.code, packageData.id || data.mailitm_pid);
             return;
         }
         const article = document.createElement('article');
-        article.className = 'ips-tray-item'; article.dataset.code = data.code; article.dataset.event = Number(packageData.operational_event_cd ?? packageData.event_cd ?? 0); article.dataset.routeMismatch = data.route_mismatch_receipt ? '1' : '0'; article.dataset.destinationMissingReceipt = packageData.destination_missing_receipt ? '1' : '0';
+        article.className = 'ips-tray-item'; article.dataset.code = data.code; article.dataset.mailitmPid = String(packageData.id || data.mailitm_pid || ''); article.dataset.manualReceipt = data.manual_receipt_override ? '1' : '0'; article.dataset.receptionAnomaly = packageData.manual_receipt_anomaly || ''; article.dataset.event = Number(packageData.operational_event_cd ?? packageData.event_cd ?? 0); article.dataset.routeMismatch = data.route_mismatch_receipt ? '1' : '0'; article.dataset.destinationMissingReceipt = packageData.destination_missing_receipt ? '1' : '0';
         article.dataset.bolivianDestinationConfirmation = packageData.bolivian_destination_confirmation_required ? '1' : '0';
         article.dataset.actions = (packageData.allowed_actions || []).join(','); article.dataset.status = 'ready'; article.dataset.payloadAction = ''; article.dataset.scanned = data.scanned ? '1' : '0';
         article.dataset.receiptOffices = JSON.stringify(packageData.receipt_office_options || []);
@@ -1139,7 +1147,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }
         update();
-        if (fixedWorkflow === 'EMG' || smartReception) receiptSearchQueue.request(data.code);
+        if (fixedWorkflow === 'EMG' || smartReception) receiptSearchQueue.request(data.code, packageData.id || data.mailitm_pid);
     });
     document.addEventListener('submit', async event => {
         const form = event.target.closest('.ips-selection-remove');
@@ -1255,6 +1263,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const customsResult = smartReception && action.value === 'CUSTOMS_INFO';
         const customsReturn = smartReception && action.value === 'CUSTOMS_RETURN';
         const customsHold = smartReception && action.value === 'CUSTOMS_HOLD';
+        const manualReceipt = smartReception && action.value === 'EMG' && selected.some(row => row.dataset.manualReceipt === '1');
         const customsCounterCodes = action.value === 'EMI'
             ? selected.filter(row => row.querySelector('[data-customs-counter-delivery]')).map(row => row.dataset.code)
             : [];
@@ -1307,7 +1316,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (action.value === 'EMG' || customsResult || customsReturn) {
             window.IpsReceiptConfirmation.prepare(dialog, selected, workspaceRoot?.dataset.upuDestination || '',
-                workspaceRoot?.dataset.receiptPreferredOffice || '', action.value === 'EMG');
+                workspaceRoot?.dataset.receiptPreferredOffice || '', action.value === 'EMG', manualReceipt);
         }
         const confirmationTitles = {EMI: 'Confirmar entrega al destinatario', EMH: 'Confirmar intento de entrega fallido', EMG: 'Confirmar recepción de paquetes', CUSTOMS_INFO: 'Registrar resultado de Aduana', CUSTOMS_RETURN: 'Confirmar devolución física de Aduana', CUSTOMS_HOLD: 'Recibir y mantener en Aduana'};
         const confirmationLabels = {EMI: 'Sí, registrar entrega', EMH: 'Sí, registrar intento', EMG: 'Sí, recibir y registrar UPU', CUSTOMS_INFO: 'Registrar resultado (34)', CUSTOMS_RETURN: 'Registrar devolución (38)', CUSTOMS_HOLD: 'Confirmar recepción (34)'};
@@ -1356,6 +1365,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.getElementById('ips-confirm-physical-text').textContent = 'Confirmo que esta es la oficina de destino y que recibí físicamente el envío.';
             }
         }
+        if (manualReceipt) {
+            const row = selected[0];
+            document.getElementById('ips-confirm-title').textContent = '¿Seguro que quieres recibir este paquete?';
+            confirmSubmit.textContent = 'Sí, recibir paquete';
+            document.getElementById('ips-confirm-description').textContent = row.dataset.receptionAnomaly
+                || 'La etapa actual de SITRA no habilita la recepción normal. Se registrará la recepción en esta oficina.';
+            document.getElementById('ips-confirm-physical-text').textContent = 'Confirmo que el paquete indicado llegó físicamente a esta oficina.';
+        }
         document.getElementById('ips-confirm-codes').textContent = selected.map(row=>row.dataset.code).join(', ');
         if (fixedWorkflow && !smartReception && action.value !== 'EMG') {
             executeBatch(selected, action.value);
@@ -1377,7 +1394,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? 'Registrando recepción en IPS (' + (i+1) + ' de ' + selected.length + ')…'
                 : 'Procesando ' + (i+1) + ' de ' + selected.length + '…';
             try {
-                const operation = {codigo:row.dataset.code,action:chosenAction,confirmed:true,signatory:row.querySelector('.ips-signatory').value || null};
+                const operation = {codigo:row.dataset.code,mailitm_pid:row.dataset.mailitmPid || null,action:chosenAction,confirmed:true,signatory:row.querySelector('.ips-signatory').value || null};
                 if (chosenAction === 'EMR') operation.physical_receipt_confirmed = batchPhysicalConfirm?.checked || false;
                 if (chosenAction === 'CUSTOMS_INFO') {
                     operation.physical_receipt_confirmed = confirmation.physical;
@@ -1392,7 +1409,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     operation.receptacle_pid = smartReception ? (row.dataset.receptaclePid || '') : (workspaceRoot?.dataset.preferredReceptacle || '');
                     if (smartReception && confirmation.customsDestination) operation.customs_return_destination_confirmed = true;
                 }
-                if (chosenAction === 'EMG') operation.physical_receipt_confirmed = confirmation?.physical ?? false;
+                if (chosenAction === 'EMG') {
+                    operation.physical_receipt_confirmed = confirmation?.physical ?? false;
+                    if (smartReception && row.dataset.manualReceipt === '1') operation.manual_receipt_confirmed = true;
+                }
                 const upuZone = row.querySelector('.ips-upu-zone');
                 if (chosenAction === 'EMG' && upuZone) {
                     operation.zona = upuZone.value;
@@ -1401,9 +1421,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (chosenAction === 'EMG') {
                     const receiptOffice = confirmation?.offices[row.dataset.code];
                     if (receiptOffice) operation.receipt_office_cd = receiptOffice;
-                    if (row.dataset.bolivianDestinationConfirmation === '1' && confirmation?.bolivianDestination) operation.bolivian_destination_confirmed = true;
-                    else if (row.dataset.destinationMissingReceipt === '1') operation.unregistered_destination_receipt_confirmed = true;
-                    else if (row.dataset.routeMismatch === '1' || receiptOffice || window.IpsReceiptConfirmation.officeOptions(row).length) operation.route_mismatch_confirmed = confirmation?.routeMismatch ?? false;
+                    if (row.dataset.manualReceipt !== '1') {
+                        if (row.dataset.bolivianDestinationConfirmation === '1' && confirmation?.bolivianDestination) operation.bolivian_destination_confirmed = true;
+                        else if (row.dataset.destinationMissingReceipt === '1') operation.unregistered_destination_receipt_confirmed = true;
+                        else if (row.dataset.routeMismatch === '1' || receiptOffice || window.IpsReceiptConfirmation.officeOptions(row).length) operation.route_mismatch_confirmed = confirmation?.routeMismatch ?? false;
+                    }
                 }
                 if (chosenAction === 'EMI') {
                     operation.delivery_mode = row.querySelector('.ips-delivery-mode').value;
@@ -1430,6 +1452,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     body:JSON.stringify(operation)
                 });
                 const result = await response.json();
+                if (/código está duplicado|no se pudo comprobar si el código está duplicado/i.test(result.message || '')) window.alert(result.message);
                 const validationOnly = response.status === 422;
                 const editableRejection = ['needs_reason','needs_physical_confirmation'].includes(result.status) || validationOnly;
                 lastResult = result;

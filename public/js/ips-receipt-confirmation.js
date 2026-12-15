@@ -85,21 +85,27 @@
         return options.length ? String(options[0].office_cd) : '';
     }
 
-    function prepare(dialog, rows, destination = '', preferredOffice = '', finalReceipt = true) {
+    function prepare(dialog, rows, destination = '', preferredOffice = '', finalReceipt = true, manualReceipt = false) {
+        dialog.dataset.manualReceipt = manualReceipt ? '1' : '0';
         const fields = dialog.querySelector('#ips-receipt-confirm-fields');
         const offices = dialog.querySelector('#ips-confirm-receipt-offices');
         const physical = dialog.querySelector('#ips-confirm-physical-receipt');
         const mismatchFields = dialog.querySelector('#ips-confirm-route-fields');
         const mismatch = dialog.querySelector('#ips-confirm-receipt-route');
+        const upuFields = dialog.querySelector('#ips-confirm-upu-fields');
         fields.hidden = false;
         fields.disabled = false;
+        offices.hidden = manualReceipt;
+        const upuSection = dialog.querySelector('.ips-upu-confirm-section');
+        if (upuSection) upuSection.hidden = manualReceipt;
         physical.checked = false;
         physical.required = finalReceipt;
         physical.disabled = !finalReceipt;
         const physicalLabel = dialog.querySelector('#ips-confirm-physical-label');
         if (physicalLabel) physicalLabel.hidden = !finalReceipt;
         offices.replaceChildren();
-        prepareUpu(dialog.querySelector('#ips-confirm-upu-fields'), rows, destination, finalReceipt);
+        if (manualReceipt) upuFields.replaceChildren();
+        else prepareUpu(upuFields, rows, destination, finalReceipt);
         let needsRouteConfirmation = false;
         rows.forEach(row => {
             if (!finalReceipt) return;
@@ -133,13 +139,13 @@
             label.appendChild(select);
             offices.appendChild(label);
         });
-        mismatchFields.hidden = !needsRouteConfirmation;
-        mismatch.disabled = !needsRouteConfirmation;
-        mismatch.required = needsRouteConfirmation;
+        mismatchFields.hidden = manualReceipt || !needsRouteConfirmation;
+        mismatch.disabled = manualReceipt || !needsRouteConfirmation;
+        mismatch.required = !manualReceipt && needsRouteConfirmation;
         mismatch.checked = false;
         const destinationCheckbox = dialog.querySelector('#ips-confirm-bolivian-destination');
         if (destinationCheckbox) {
-            const needsDestinationConfirmation = finalReceipt && rows.some(row => row.dataset.bolivianDestinationConfirmation === '1'
+            const needsDestinationConfirmation = !manualReceipt && finalReceipt && rows.some(row => row.dataset.bolivianDestinationConfirmation === '1'
                 && !['processing', 'uncertain'].includes(row.dataset.status));
             dialog.querySelector('#ips-confirm-bolivian-destination-label').hidden = !needsDestinationConfirmation;
             destinationCheckbox.required = needsDestinationConfirmation;
@@ -154,7 +160,7 @@
             offices[select.dataset.code] = select.dataset.officeSelectable === '1' ? select.value : select.receiptLockedOffice;
         });
         const upu = {};
-        dialog.querySelectorAll('#ips-confirm-upu-fields fieldset[data-code]').forEach(section => {
+        if (dialog.dataset.manualReceipt !== '1') dialog.querySelectorAll('#ips-confirm-upu-fields fieldset[data-code]').forEach(section => {
             if (section.dataset.pending === '1') return;
             const values = {};
             section.querySelectorAll('[data-upu-field]').forEach(input => {
@@ -186,26 +192,30 @@
     // Each search owns its confirmation, even if more scans arrive while it is open.
     function createSearchQueue({find, isBlocked, open, onIdle = () => {}}) {
         const pending = [];
-        let activeCode = null;
+        let activeKey = null;
+        const keyFor = item => item.code + '|' + (item.mailitmPid || '');
         function resume() {
-            if (activeCode || isBlocked()) return;
+            if (activeKey || isBlocked()) return;
             while (pending.length) {
-                const code = pending.shift();
-                const row = find(code);
+                const item = pending.shift();
+                const row = find(item.code, item.mailitmPid);
                 if (!row) continue;
-                activeCode = code;
+                activeKey = keyFor(item);
                 open(row);
                 return;
             }
             onIdle();
         }
         return {
-            request(code) {
-                if (!code || activeCode === code || pending.includes(code)) return;
-                pending.push(code);
+            request(code, mailitmPid = '') {
+                if (!code) return;
+                const item = {code, mailitmPid: mailitmPid || ''};
+                const key = keyFor(item);
+                if (activeKey === key || pending.some(candidate => keyFor(candidate) === key)) return;
+                pending.push(item);
                 resume();
             },
-            complete() { activeCode = null; resume(); },
+            complete() { activeKey = null; resume(); },
             resume,
         };
     }

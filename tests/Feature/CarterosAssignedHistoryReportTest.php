@@ -19,6 +19,7 @@ class CarterosAssignedHistoryReportTest extends TestCase
         'eventos_ordi',
         'eventos_contrato',
         'eventos_tiktoker',
+        'eventos_postal_shopper',
     ];
 
     protected function setUp(): void

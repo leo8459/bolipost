@@ -41,9 +41,10 @@
         return url;
     }
 
-    function packageActionCell(code) {
+    function packageActionCell(code, mailitmPid = '') {
         const codeCell = [...listing.querySelectorAll('.ips-code')]
-            .find(node => node.textContent.trim().toUpperCase() === code.toUpperCase());
+            .find(node => node.textContent.trim().toUpperCase() === code.toUpperCase()
+                && (!mailitmPid || node.closest('tr')?.dataset.mailitmPid === mailitmPid));
         return codeCell?.closest('tr')?.querySelector('.ips-action-cell');
     }
 
@@ -187,12 +188,13 @@
             const result = await response.json().catch(() => ({}));
             if (result.error_code === 'already_received') showAlreadyReceived(result.code);
             if (!response.ok || !result.code) throw new Error(result.message || 'No se pudo guardar el paquete.');
-            const actionCell = packageActionCell(result.code);
+            const actionCell = packageActionCell(result.code, result.mailitm_pid || result.package?.id || '');
             if (actionCell && directReception) {
                 const review = document.createElement('button');
                 review.type = 'button';
                 review.className = 'btn btn-sm btn-outline-primary ips-review-reception';
                 review.dataset.code = result.code;
+                review.dataset.mailitmPid = result.mailitm_pid || result.package?.id || '';
                 review.textContent = 'Revisar recepción';
                 actionCell.replaceChildren(review);
             } else if (actionCell) {
@@ -204,7 +206,7 @@
             if (restorePendingListing(deliverySearch, 'Paquete agregado a la bandeja. Puedes buscar o seleccionar otro.')) return true;
             status.hidden = false;
             status.textContent = directReception
-                ? 'Revisa en el modal el paso habilitado por IPS para este paquete.'
+                ? (result.manual_receipt_override ? 'Revisa la anomalía y confirma la llegada física en el modal.' : 'Revisa en el modal el paso habilitado por IPS para este paquete.')
                 : fixedWorkflow === 'EMG'
                 ? 'Revisa los datos UPU y confirma la llegada f\u00edsica en el modal de recepci\u00f3n.'
                 : result.route_mismatch_receipt
@@ -218,18 +220,29 @@
             button.innerHTML = '<i class="fas fa-plus"></i> ' + (document.querySelector('.ips-workspace')?.dataset.addLabel || 'Agregar');
             status.hidden = false;
             status.textContent = error.message;
+            if (/código está duplicado|no se pudo comprobar si el código está duplicado/i.test(error.message)) window.alert(error.message);
             return false;
         }
     }
 
     async function reviewExactReception(code) {
-        const cell = packageActionCell(code);
+        const exactRows = [...listing.querySelectorAll('tr[data-package-code]')]
+            .filter(row => row.dataset.packageCode.toUpperCase() === code.toUpperCase());
+        if (exactRows.length > 1) {
+            status.hidden = false;
+            status.textContent = 'El código está duplicado. Revisa si el envío ya está registrado y corrige el código antes de recibirlo.';
+            window.alert(status.textContent);
+            return true;
+        }
+        const mailitmPid = exactRows[0]?.dataset.mailitmPid || '';
+        const cell = packageActionCell(code, mailitmPid);
         const review = cell?.querySelector('.ips-review-reception, .ips-already-received');
         if (review) {
             review.click();
             return true;
         }
-        const exactMatch = cell?.querySelector('.ips-selection-add');
+        const addForms = [...(cell?.querySelectorAll('.ips-selection-add') || [])];
+        const exactMatch = addForms.find(form => !form.querySelector('[name="manual_receipt_override"]')) || addForms[0];
         if (!exactMatch) return false;
         await addSelectionForm(exactMatch, true);
         return true;
@@ -303,7 +316,7 @@
         }
         const reviewButton = event.target.closest('.ips-review-reception');
         if (reviewButton && !listing.classList.contains('is-stale')) {
-            window.dispatchEvent(new CustomEvent('ips:receipt-requested', {detail: {code: reviewButton.dataset.code}}));
+            window.dispatchEvent(new CustomEvent('ips:receipt-requested', {detail: {code: reviewButton.dataset.code, mailitm_pid: reviewButton.dataset.mailitmPid || ''}}));
             return;
         }
         const link = event.target.closest('.ips-tabs a, .ips-pagination a, .ips-search a');

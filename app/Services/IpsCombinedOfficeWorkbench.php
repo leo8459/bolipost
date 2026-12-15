@@ -65,10 +65,10 @@ class IpsCombinedOfficeWorkbench
         ];
     }
 
-    public function package(string $code, array $offices, string $action, ?int $receiptOffice = null, ?int $preferredOffice = null): array
+    public function package(string $code, array $offices, string $action, ?int $receiptOffice = null, ?int $preferredOffice = null, ?string $mailitmPid = null): array
     {
         $first = $offices[0];
-        $detail = $this->ips->package($code, $first['office_cd']);
+        $detail = $this->ips->package($code, $first['office_cd'], $mailitmPid);
         $package = $detail['package'];
         $event = (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0);
         $unregisteredDestinationReceipt = $action === 'SMART_RECEPTION'
@@ -100,7 +100,7 @@ class IpsCombinedOfficeWorkbench
             $office = collect($offices)->firstWhere('office_cd', $receiptOffice);
         }
         if ($office['office_cd'] !== $first['office_cd']) {
-            $detail = $this->ips->package($code, $office['office_cd']);
+            $detail = $this->ips->package($code, $office['office_cd'], $mailitmPid);
         }
         $detail['package'] = $this->withOffice($detail['package'], $office);
         if ($receiptOffice === null) {

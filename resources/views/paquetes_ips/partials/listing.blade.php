@@ -62,6 +62,11 @@
                         <span>{{ $error ? 'Consulta no disponible' : trans_choice('{1} :count paquete|[0,*] :count paquetes', $packages->total()) }}</span>
                         @if(!$readOnly && !$directReception)<a class="ips-office-tray-link" href="#ips-office-tray"><i class="fas fa-clipboard-list" aria-hidden="true"></i> Ver bandeja</a>@endif
                     </div>
+                    @if($directReception && $packages->getCollection()->contains(fn ($package) => (int) ($package['_manual_duplicate_count'] ?? 1) > 1))
+                        <div class="alert alert-danger mx-3 mt-3 mb-2" role="alert">
+                            <strong>Código duplicado.</strong> Revisa si el envío ya está registrado y corrige el código antes de recibirlo. No se puede recibir mientras SITRA tenga más de un registro con ese código.
+                        </div>
+                    @endif
                 @endif
                 @if(!$officeListing && ($workflowHint ?? null))<p class="ips-footnote px-3 pt-0" role="note">{{ $workflowHint }}</p>@endif
                 @if($receptionNextStep)
@@ -115,8 +120,11 @@
                             @php
                                 $address = $package['address'] ?? null;
                                 $packageEvent = (int) ($package['operational_event_cd'] ?? $package['event_cd'] ?? 0);
-                                $selectionStatus = $selection[$package['codigo']]['status'] ?? null;
-                                $recordedAttempt = $selectionStatus === 'succeeded' && ($selection[$package['codigo']]['payload']['event'] ?? null) === 'EMH';
+                                $selectionEntry = $selection[$package['codigo']] ?? null;
+                                $selectionMatchesPackage = $selectionEntry && strtolower((string) ($selectionEntry['package']['id'] ?? '')) === strtolower((string) ($package['id'] ?? ''));
+                                $selectionStatus = $selectionMatchesPackage ? ($selectionEntry['status'] ?? null) : null;
+                                $manualReceiptSelected = $selectionMatchesPackage && !empty($selectionEntry['manual_receipt_override']);
+                                $recordedAttempt = $selectionStatus === 'succeeded' && ($selectionEntry['payload']['event'] ?? null) === 'EMH';
                                 $displayStageLabel = ($workflowAction ?? '') === 'EMG'
                                     ? match ($packageEvent) {
                                         13 => 'En saca nacional · en tránsito',
@@ -125,8 +133,8 @@
                                     }
                                     : $package['stage']['label'];
                             @endphp
-                            <tr>
-                                <td class="ips-code-cell"><strong class="ips-code">{{ $package['codigo'] }}</strong>@if(!empty($package['search_match']))<small class="ips-search-match">{{ $package['search_match'] }}</small>@endif @if(!$officeListing || filled($package['local_id']))<small>{{ $package['local_id'] ?: 'Sin ID local' }}</small>@endif</td>
+                            <tr data-package-code="{{ $package['codigo'] }}" data-mailitm-pid="{{ $package['id'] ?? '' }}">
+                                <td class="ips-code-cell"><strong class="ips-code">{{ $package['codigo'] }}</strong>@if(!empty($package['search_match']))<small class="ips-search-match">{{ $package['search_match'] }}</small>@endif @if(!empty($package['_manual_duplicate_count']) && $package['_manual_duplicate_count'] > 1)<small class="text-warning">Registro SITRA {{ substr((string) ($package['id'] ?? ''), 0, 8) }}</small>@endif @if(!$officeListing || filled($package['local_id']))<small>{{ $package['local_id'] ?: 'Sin ID local' }}</small>@endif</td>
                                 @if($officeListing)
                                     <td class="ips-recipient-cell">
                                         <strong>{{ $package['recipient'] ?: 'Destinatario sin registrar' }}</strong>
@@ -150,7 +158,8 @@
                                                 @if(!empty($package['workbench_office_name']))<dt>Oficina de trabajo</dt><dd>{{ $package['workbench_office_name'] }}{{ !empty($package['workbench_office_fcd']) ? ' · '.$package['workbench_office_fcd'] : '' }}</dd>@endif
                                                 <dt>Peso y clase</dt><dd>{{ $package['weight_kg'] !== null ? number_format($package['weight_kg'], 3, ',', '.') . ' kg' : 'Sin peso' }} · {{ $package['mail_class'] ?: 'Sin clase' }}</dd>
                                                 <dt>Tributable</dt><dd>{{ match((string)($package['dutiable_ind'] ?? '')) {'Y','1'=>'Sí','N','0'=>'No',default=>'No registrado'} }}</dd>
-                                                @if(!empty($package['reception_block_reason']))<dt>Movimiento IPS</dt><dd>Evento {{ $package['operational_event_cd'] ?? $package['event_cd'] }} · estado {{ $package['state_cd'] ?? 'no informado' }}</dd>@endif
+                                                @if(!empty($directReception) || !empty($package['reception_block_reason']))<dt>Movimiento IPS</dt><dd>Evento {{ $package['operational_event_cd'] ?? $package['event_cd'] }} · estado {{ $package['state_cd'] ?? 'no informado' }}</dd>@endif
+                                                @if(!empty($package['_manual_duplicate_count']) && $package['_manual_duplicate_count'] > 1)<dt>ID interno SITRA</dt><dd>{{ $package['id'] ?? 'No informado' }}</dd>@endif
                                             </dl>
                                         </details>
                                     </td>
@@ -161,10 +170,13 @@
                                 <td>{{ $package['office_name'] ?: 'Sin oficina' }}@if($package['next_office_name'])<small>→ {{ $package['next_office_name'] }}</small>@endif @if(!empty($package['workbench_office_name']))<small class="font-weight-bold">{{ $package['workbench_office_name'] }} · {{ $package['workbench_office_fcd'] ?? '' }}</small>@endif</td>
                                 <td>{{ $package['weight_kg'] !== null ? number_format($package['weight_kg'], 3, ',', '.') . ' kg' : 'Sin peso' }}<small>Clase {{ $package['mail_class'] ?: 'no registrada' }}</small></td>
                                 <td>{{ match((string)($package['dutiable_ind'] ?? '')) {'Y','1'=>'Sí','N','0'=>'No',default=>'No registrado'} }}</td>
-                                <td><span class="badge badge-{{ $package['stage']['tone'] }}">{{ $displayStageLabel }}</span><small>{{ !empty($package['event_at_local']) ? \Illuminate\Support\Carbon::parse($package['event_at_local'])->format('d/m/Y H:i') : 'Hora local no informada' }}</small>@if(!empty($package['reception_block_reason']))<small>Evento {{ $package['operational_event_cd'] ?? $package['event_cd'] }} · estado IPS {{ $package['state_cd'] ?? 'no informado' }}</small>@endif</td>
+                                <td><span class="badge badge-{{ $package['stage']['tone'] }}">{{ $displayStageLabel }}</span><small>{{ !empty($package['event_at_local']) ? \Illuminate\Support\Carbon::parse($package['event_at_local'])->format('d/m/Y H:i') : 'Hora local no informada' }}</small>@if(!empty($directReception) || !empty($package['reception_block_reason']))<small>Evento {{ $package['operational_event_cd'] ?? $package['event_cd'] }} · estado IPS {{ $package['state_cd'] ?? 'no informado' }}</small>@endif</td>
                                 @endif
                                 <td class="ips-action-cell">
-                                    @if(!empty($package['_bolipost_only']) && ($pendingDelivery ?? false))
+                                    @if($directReception && (int) ($package['_manual_duplicate_count'] ?? 1) > 1)
+                                        <span class="badge badge-danger">Código duplicado</span>
+                                        <small class="d-block text-danger" role="alert">Revisa si el envío ya está registrado y corrige el código. No se permite recibir este registro duplicado.</small>
+                                    @elseif(!empty($package['_bolipost_only']) && ($pendingDelivery ?? false))
                                         <form method="POST" action="{{ route('internacional.destination.local.deliver', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">
                                             @csrf
                                             <input type="hidden" name="codigo" value="{{ $package['codigo'] }}">
@@ -180,30 +192,34 @@
                                     @elseif(!empty($package['delivery_after_attempt_url']))
                                         <a class="btn btn-sm btn-outline-success" href="{{ $package['delivery_after_attempt_url'] }}">Entregar directamente</a>
                                     @elseif($readOnly ?? false)<span class="text-muted">Solo consulta</span>
-                                    @elseif($directReception && (in_array($selectionStatus, ['processing', 'uncertain'], true) || ($selectionStatus === 'ready' && ($packageEvent !== 32 || !empty($package['route_mismatch_receipt'])))))
-                                        <button type="button" class="btn btn-sm btn-outline-primary ips-review-reception" data-code="{{ $package['codigo'] }}">Revisar recepción</button>
+                                    @elseif($directReception && (in_array($selectionStatus, ['processing', 'uncertain'], true) || ($selectionStatus === 'ready' && ($manualReceiptSelected || $packageEvent !== 32 || !empty($package['route_mismatch_receipt'])))))
+                                        <button type="button" class="btn btn-sm btn-outline-primary ips-review-reception" data-code="{{ $package['codigo'] }}" data-mailitm-pid="{{ $package['id'] ?? '' }}">Revisar recepción</button>
                                     @elseif(($workflowAction ?? '') === 'EMG' && $packageEvent === 32 && empty($package['route_mismatch_receipt']))<button type="button" class="btn btn-sm btn-outline-success ips-already-received" data-code="{{ $package['codigo'] }}"><i class="fas fa-check"></i> Ya recibido</button>
                                     @elseif(!empty($package['customs_hold_recorded']))<span class="text-success">Recepción registrada</span><small role="status">{{ $package['reception_block_reason'] }}</small>
                                     @elseif(!$directReception && isset($selection[$package['codigo']]))<span class="text-success"><i class="fas fa-check" aria-hidden="true"></i> {{ $recordedAttempt ? 'Intento registrado' : ($pendingDelivery && $selectionStatus === 'succeeded' ? 'Entrega registrada' : 'En bandeja') }}</span>
                                     @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['receipt_office_options']))
                                         <form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl }}">@csrf
                                             <input type="hidden" name="codigo" value="{{ $package['codigo'] }}">
+                                            <input type="hidden" name="mailitm_pid" value="{{ $package['id'] ?? '' }}">
                                             <button class="btn btn-sm btn-outline-primary">{{ $addLabel }}</button>
                                         </form>
                                         <small class="text-warning">{{ $package['receipt_office_note'] }}</small>
                                     @elseif($receptionNextStep && $receptionPackage['codigo'] === $package['codigo'])
                                         <span class="text-muted">{{ $awaitingCustomsReturn ? 'Pendiente de devolución de Aduana' : 'Pendiente de despacho' }}</span>
                                     @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['reception_block_reason']))<span class="text-muted">No recepcionable en esta oficina</span><small class="text-warning" role="status">{{ $package['reception_block_reason'] }}</small>
-                                    @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['route_mismatch_receipt']))<form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl ?? route('ips.selection.add', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">@csrf<input type="hidden" name="codigo" value="{{ $package['codigo'] }}"><button class="btn btn-sm btn-outline-warning"><i class="fas fa-exclamation-triangle"></i> Revisar recepción aquí</button></form><small class="text-warning" role="status">{{ $package['route_mismatch_note'] }}</small>
+                                    @elseif(($workflowAction ?? '') === 'EMG' && !empty($package['route_mismatch_receipt']))<form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl ?? route('ips.selection.add', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">@csrf<input type="hidden" name="codigo" value="{{ $package['codigo'] }}">
+                                            <input type="hidden" name="mailitm_pid" value="{{ $package['id'] ?? '' }}"><button class="btn btn-sm btn-outline-warning"><i class="fas fa-exclamation-triangle"></i> Revisar recepción aquí</button></form><small class="text-warning" role="status">{{ $package['route_mismatch_note'] }}</small>
                                     @elseif(!empty($smartReception) && !empty($package['bolivian_destination_confirmation_required']))
                                         <form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl }}">@csrf
                                             <input type="hidden" name="codigo" value="{{ $package['codigo'] }}">
+                                            <input type="hidden" name="mailitm_pid" value="{{ $package['id'] ?? '' }}">
                                             <button class="btn btn-sm btn-outline-warning">Revisar recepción</button>
                                         </form>
                                         <small class="text-warning">La ruta IPS llega a esta oficina. Verifica el país de destino en el marbete.</small>
                                     @elseif(!empty($smartReception) && !empty($package['cross_office_customs_receipt_action']))
                                         <form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl }}">@csrf
                                             <input type="hidden" name="codigo" value="{{ $package['codigo'] }}">
+                                            <input type="hidden" name="mailitm_pid" value="{{ $package['id'] ?? '' }}">
                                             <button class="btn btn-sm btn-outline-warning">{{ $package['cross_office_customs_receipt_action'] === 'CUSTOMS_RETURN' ? 'Recibir devolución de Aduana aquí' : 'Recibir en Aduana aquí' }}</button>
                                         </form>
                                     @elseif(($deliveryOnly ?? false) && !empty($package['customs_return_available']))<a class="btn btn-sm btn-outline-warning" href="{{ route('internacional.section', \App\Support\IpsOfficeContext::parameters(request(), ['section' => 'recepcion-oficina', 'q' => strtoupper($package['codigo'])])) }}"><i class="fas fa-undo mr-1" aria-hidden="true"></i>Registrar retorno de Aduana (38)</a><small>Usa esta opción solo si Aduana ya lo devolvió físicamente.</small>
@@ -215,6 +231,7 @@
                                         <form class="ips-selection-add" method="POST" action="{{ $selectionAddUrl ?? route('ips.selection.add', \App\Support\IpsOfficeContext::parameters(request(), [])) }}">
                                             @csrf
                                             <input type="hidden" name="codigo" value="{{ $package['codigo'] }}">
+                                            <input type="hidden" name="mailitm_pid" value="{{ $package['id'] ?? '' }}">
                                             @if(($workflowAction ?? '') === 'CUSTOMS_RETURN' && $preferredReceptaclePid)<input type="hidden" name="receptacle_pid" value="{{ $preferredReceptaclePid }}">@endif
                                             @if($deliveryOnly ?? false)<input type="hidden" name="workflow" value="delivery">@endif
                                             <button class="btn btn-sm btn-outline-primary"><i class="fas fa-plus" aria-hidden="true"></i>
@@ -223,6 +240,17 @@
                                                 @endif
                                             </button>
                                         </form>
+                                    @endif
+                                    @if($directReception && (int) ($package['_manual_duplicate_count'] ?? 1) <= 1 && !$readOnly && !$manualReceiptSelected && !in_array($selectionStatus, ['processing', 'uncertain'], true))
+                                        <form class="ips-selection-add mt-2" method="POST" action="{{ $selectionAddUrl }}">
+                                            @csrf
+                                            <input type="hidden" name="codigo" value="{{ $package['codigo'] }}">
+                                            <input type="hidden" name="mailitm_pid" value="{{ $package['id'] ?? '' }}">
+                                            <input type="hidden" name="manual_receipt_override" value="1">
+                                            <input type="hidden" name="manual_receipt_duplicate_count" value="{{ $package['_manual_duplicate_count'] ?? 1 }}">
+                                            <button class="btn btn-sm btn-outline-warning" type="submit">Recibir con revisión manual</button>
+                                        </form>
+                                        <small class="d-block text-warning mt-1">{{ $package['manual_receipt_anomaly'] ?? 'Se verificará y mostrará la etapa de IPS antes de registrar la recepción.' }}</small>
                                     @endif
                                 </td>
                             </tr>

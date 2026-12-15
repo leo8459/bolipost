@@ -97,6 +97,8 @@ return [
         'ventas-sucursal.export.pdf',
         'reportes.operacion-regional.pdf',
         'reportes.operacion-regional.excel',
+        'reportes.pendientes-entrega.pdf',
+        'reportes.pendientes-entrega.excel',
     ],
 
     /*
@@ -111,6 +113,9 @@ return [
         'feature.reportes.operacion-regional.search',
         'feature.reportes.operacion-regional.export-pdf',
         'feature.reportes.operacion-regional.export-excel',
+        'feature.reportes.pendientes-entrega.search',
+        'feature.reportes.pendientes-entrega.export-pdf',
+        'feature.reportes.pendientes-entrega.export-excel',
         'internacional.menu',
         'internacional.menu.mi-almacen.recibir-destino',
         'internacional.menu.mi-almacen.por-entregar',
@@ -434,6 +439,7 @@ return [
         'dashboard.comercial.rendimiento-servicios' => 'Dir. Comercial - Rendimiento Servicios',
         'reportes' => 'Reportes',
         'reportes.operacion-regional' => 'Operación regional',
+        'reportes.pendientes-entrega' => 'Pendientes de entrega',
         'malencaminados' => 'Malencaminados',
         'bastiones' => 'Bastiones',
         'mis-ventas' => 'Kardex',
