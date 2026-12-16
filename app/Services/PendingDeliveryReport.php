@@ -12,6 +12,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 
 class PendingDeliveryReport
@@ -84,12 +85,17 @@ class PendingDeliveryReport
             ])
             ->selectRaw("$code AS codigo");
 
+        $this->excludePhotos($packages, $table);
+
         if ($contracts) {
+            $company = "COALESCE(NULLIF(TRIM(company.sigla), ''), NULLIF(TRIM(company.nombre), ''))";
+
             return $packages->leftJoin('users as creator', 'creator.id', '=', 'p.user_id')
-                ->leftJoin('empresa as company', 'company.id', '=', DB::raw('COALESCE(p.empresa_id, creator.empresa_id)'))
+                ->join('empresa as company', 'company.id', '=', DB::raw('COALESCE(p.empresa_id, creator.empresa_id)'))
+                ->whereRaw("$company IS NOT NULL")
                 ->whereNotExists(ContractReportScope::excludedCompanyQuery('p'))
                 ->addSelect('p.fecha_recojo as report_date')
-                ->selectRaw("COALESCE(NULLIF(TRIM(company.sigla), ''), company.nombre) AS company");
+                ->selectRaw("$company AS company");
         }
 
         // EMS y Delivery Express registran el ingreso en el historial, sin fecha_recojo.
@@ -105,6 +111,30 @@ class PendingDeliveryReport
         }
 
         return $packages->selectRaw('COALESCE(('.$admission->toSql().'), p.created_at) AS report_date', $admission->getBindings());
+    }
+
+    private function excludePhotos(Builder $packages, string $table): void
+    {
+        $columns = ['c.imagen', 'c.imagen_devolucion'];
+        $assignmentColumns = Schema::getColumnListing('cartero');
+        if (in_array('foto', $assignmentColumns, true)) {
+            $columns[] = 'c.foto';
+        }
+        if ($table === 'paquetes_contrato' && in_array('imagen_contrato_anterior', $assignmentColumns, true)) {
+            $columns[] = 'c.imagen_contrato_anterior';
+        }
+        // Las bases anteriores a la migración de imágenes de Contratos aún usan p.imagen.
+        if (Schema::hasColumn($table, 'imagen')) {
+            $columns[] = 'p.imagen';
+        }
+
+        foreach ($columns as $column) {
+            $empty = "NULLIF(TRIM($column), '') IS NULL";
+            // PostgreSQL puede consultar el tamaño sin descomprimir las fotos en base64.
+            $packages->whereRaw(DB::getDriverName() === 'pgsql'
+                ? "CASE WHEN OCTET_LENGTH($column) > 2048 THEN FALSE ELSE $empty END"
+                : $empty);
+        }
     }
 
     private function serviceRows(string $key, ?string $department, ?CarbonImmutable $start, ?CarbonImmutable $end): Collection
@@ -141,6 +171,10 @@ class PendingDeliveryReport
 
             foreach ($batch as $package) {
                 $events = $history->get($package->codigo, collect());
+                if ($events->contains('evento_id', CarteroEvent::ENTREGADO_ID)) {
+                    continue;
+                }
+
                 [$region, $holder, $reason, $holderKey] = $this->responsibility($package, $events);
                 if ($department !== null && $region !== $department) {
                     continue;
@@ -196,6 +230,7 @@ class PendingDeliveryReport
 
             return [$region ?? $destination, 'Regional', $region ? 'Oficina de recepción' : 'Regional de destino', 'regional'];
         }
+
         return [BoliviaDepartments::forLocation($events->first()?->city) ?? $destination, 'Sin asignación', 'Sin cartero activo', 'unknown'];
     }
 

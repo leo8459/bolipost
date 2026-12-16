@@ -185,6 +185,7 @@
             <details id="pr-help" class="pr-help">
                 <summary><i class="far fa-question-circle" aria-hidden="true"></i> ¿Cómo se lee el reporte?</summary>
                 <p><strong>Fechas.</strong> En Contratos se usa el día del recojo. En EMS y Delivery Express se usa el primer ingreso a almacén o, si falta, el registro del envío. El reporte muestra el estado al consultar. El último evento puede ser posterior al período elegido.</p>
+                <p><strong>¿Qué guías quedan fuera?</strong> Las que tienen foto de entrega o devolución, o una entrega exitosa en su historial. En Contratos también se excluyen las guías sin empresa. Un intento fallido sin foto sigue pendiente si cumple los demás requisitos.</p>
                 <p><strong>Responsable actual.</strong> La regional de origen responde por las guías en almacén. En tránsito responde la regional de destino. Para las recibidas se usa la oficina de recepción o, si falta ese dato, la de destino. Si hay un cartero con asignación activa, se muestra su nombre.</p>
                 <p><strong>Historial.</strong> «Último cartero» indica la última asignación conocida. «Registrado por» identifica a quien registró el último evento. Ambos pueden ser distintos del responsable actual. Un guion indica que falta el dato.</p>
             </details>

@@ -35,16 +35,17 @@ class PendingDeliveryReportTest extends TestCase
                 estados_id INTEGER, fecha_recojo TEXT, origen TEXT, destino TEXT);
             CREATE TABLE eventos_contrato (id INTEGER PRIMARY KEY, codigo TEXT, user_id INTEGER, evento_id INTEGER,
                 created_at TEXT, detalle_evento TEXT);
-            CREATE TABLE paquetes_ems (id INTEGER PRIMARY KEY, codigo TEXT, estado_id INTEGER, created_at TEXT, origen TEXT, ciudad TEXT);
+            CREATE TABLE paquetes_ems (id INTEGER PRIMARY KEY, codigo TEXT, estado_id INTEGER, created_at TEXT, origen TEXT, ciudad TEXT, imagen TEXT);
             CREATE TABLE solicitud_clientes (id INTEGER PRIMARY KEY, codigo_solicitud TEXT, barcode TEXT,
-                estado_id INTEGER, created_at TEXT, origen TEXT, ciudad TEXT);
+                estado_id INTEGER, created_at TEXT, origen TEXT, ciudad TEXT, imagen TEXT);
             CREATE TABLE clientes (id INTEGER PRIMARY KEY, name TEXT);
             CREATE TABLE eventos_ems (id INTEGER PRIMARY KEY, codigo TEXT, user_id INTEGER, evento_id INTEGER,
                 created_at TEXT, detalle_evento TEXT);
             CREATE TABLE eventos_tiktoker (id INTEGER PRIMARY KEY, codigo TEXT, user_id INTEGER, cliente_id INTEGER, evento_id INTEGER,
                 created_at TEXT, detalle_evento TEXT);
             CREATE TABLE cartero (id_paquetes_contrato INTEGER UNIQUE, id_paquetes_ems INTEGER UNIQUE,
-                id_solicitud_cliente INTEGER UNIQUE, id_estados INTEGER, id_user INTEGER);
+                id_solicitud_cliente INTEGER UNIQUE, id_estados INTEGER, id_user INTEGER,
+                imagen TEXT, imagen_devolucion TEXT, foto TEXT, imagen_contrato_anterior TEXT);
         ');
         (require database_path('migrations/2025_06_11_195557_create_permission_tables.php'))->up();
         (require database_path('migrations/2026_06_02_100000_create_cartero_assignment_reports_tables.php'))->up();
@@ -65,6 +66,7 @@ class PendingDeliveryReportTest extends TestCase
             DB::table('estados')->insert(['id' => $i + 1, 'nombre_estado' => $name]);
         }
         foreach ([240 => 'Saca interna creada (salida).', 297 => 'Recepción de guía', 401 => CarteroEvent::ASIGNADO,
+            315 => 'Intento fallido de entrega del paquete.', CarteroEvent::ENTREGADO_ID => 'Paquete entregado exitosamente.',
             402 => 'Peso actualizado', 403 => CarteroEvent::CAMBIADO, 404 => CarteroEvent::QUITADO] as $id => $name) {
             DB::table('eventos')->insert(['id' => $id, 'nombre_evento' => $name]);
         }
@@ -156,12 +158,60 @@ class PendingDeliveryReportTest extends TestCase
         $this->assertSame('Regional', $rows['C004']['holder']);
     }
 
+    public function test_failed_attempts_without_photos_stay_pending_only_with_a_company_and_no_successful_delivery(): void
+    {
+        DB::table('empresa')->insert(['id' => 3, 'nombre' => '  ', 'sigla' => '']);
+        DB::table('users')->where('id', 5)->update(['empresa_id' => 1]);
+        foreach ([1 => 1, 2 => null, 3 => null, 4 => 3, 5 => 99, 6 => 1, 7 => 1, 8 => 1, 9 => 1, 10 => 1] as $id => $company) {
+            $this->package($id, 1, $company);
+            $this->event($id, 315, 2, '2026-08-03 10:00:00');
+        }
+        DB::table('paquetes_contrato')->where('id', 2)->update(['user_id' => 5]);
+        DB::table('cartero')->insert(['id_paquetes_contrato' => 1, 'imagen' => ' ', 'imagen_devolucion' => '']);
+        foreach ([6 => 'imagen', 7 => 'imagen_devolucion', 8 => 'foto', 9 => 'imagen_contrato_anterior'] as $id => $column) {
+            DB::table('cartero')->insert(['id_paquetes_contrato' => $id, $column => 'evidencia.jpg']);
+        }
+        $this->event(10, CarteroEvent::ENTREGADO_ID, 2, '2026-08-01 10:00:00');
+
+        $report = app(PendingDeliveryReport::class)->build(null, '2026-07-01', '2026-07-31', 'contratos');
+        $rows = $report['sections']['contratos']['rows'];
+        $this->assertSame(['C001', 'C002'], $rows->pluck('code')->all());
+        $this->assertSame('Intento fallido de entrega del paquete.', $rows->first()['event']);
+    }
+
+    public function test_package_photos_and_delivery_events_are_checked_only_in_the_corresponding_service(): void
+    {
+        DB::statement('ALTER TABLE paquetes_contrato ADD COLUMN imagen TEXT');
+        $this->package(1, 1);
+        DB::table('paquetes_contrato')->update(['imagen' => 'entrega.jpg']);
+        foreach ([1, 2, 3] as $id) {
+            $base = ['id' => $id, 'created_at' => '2026-07-01', 'estado_id' => 1];
+            DB::table('paquetes_ems')->insert($base + ['codigo' => 'C00'.$id, 'imagen' => $id === 2 ? 'foto.jpg' : null]);
+            DB::table('solicitud_clientes')->insert($base + ['codigo_solicitud' => 'C00'.$id, 'imagen' => $id === 3 ? 'foto.jpg' : null]);
+        }
+        DB::table('eventos_tiktoker')->insert(['codigo' => 'C001', 'evento_id' => CarteroEvent::ENTREGADO_ID]);
+        DB::table('cartero')->insert(['id_paquetes_ems' => 3, 'imagen_devolucion' => 'devolucion.jpg']);
+
+        $sections = app(PendingDeliveryReport::class)->build(null, null, null)['sections'];
+        $this->assertCount(0, $sections['contratos']['rows']);
+        $this->assertSame(['C001'], $sections['ems']['rows']->pluck('code')->all());
+        $this->assertSame(['C002'], $sections['express']['rows']->pluck('code')->all());
+    }
+
     public function test_exports_include_all_filtered_rows_and_keep_dates_and_codes(): void
     {
         for ($id = 1; $id <= 35; $id++) {
             $this->package($id, 1);
         }
         $this->package(36, 2);
+        $this->package(37, 1, null);
+        $this->package(38, 1);
+        $this->package(39, 1);
+        $this->package(40, 1);
+        DB::table('cartero')->insert(['id_paquetes_contrato' => 38, 'imagen' => 'entrega.jpg']);
+        DB::table('cartero')->insert(['id_paquetes_contrato' => 39, 'imagen_devolucion' => 'devolucion.jpg']);
+        $this->event(40, CarteroEvent::ENTREGADO_ID, 4, '2026-08-01 10:00:00');
+        $this->event(40, 402, 4, '2026-08-02 10:00:00');
         $this->event(1, 402, 4, '2026-08-01 10:02:03');
         $filters = ['desde' => '2026-07-31', 'hasta' => '2026-07-31', 'departamento' => 'LA PAZ'];
         $this->get(route(self::ROUTE, $filters))->assertOk()->assertDontSee('C035')->assertSee('C001');
@@ -211,7 +261,9 @@ class PendingDeliveryReportTest extends TestCase
         foreach (['C001', 'C035', 'Peso actualizado', 'Beatriz Paz', '01/08/2026 10:02:03', 'Potosí'] as $value) {
             $this->assertStringContainsString($value, $text);
         }
-        $this->assertStringNotContainsString('C036', $text);
+        foreach (['C036', 'C037', 'C038', 'C039', 'C040'] as $code) {
+            $this->assertStringNotContainsString($code, $text);
+        }
         $this->assertStringNotContainsString('Precio', $text);
     }
 
@@ -423,7 +475,7 @@ class PendingDeliveryReportTest extends TestCase
         }
     }
 
-    private function package(int $id, int $state, int $company = 1): void
+    private function package(int $id, int $state, ?int $company = 1): void
     {
         DB::table('paquetes_contrato')->insert([
             'id' => $id, 'codigo' => sprintf('C%03d', $id), 'estados_id' => $state, 'empresa_id' => $company,
