@@ -108,7 +108,7 @@ class PendingDeliverySummarySheet extends StringValueBinder implements FromArray
         }
         usort($personalRows, fn ($a, $b) => strcasecmp($a[0], $b[0]) ?: strnatcasecmp($a[1], $b[1]));
         array_push($rows, ...$personalRows);
-        $rows[] = $this->countRow('Total a cargo de carteros y personal de despacho', null, $personal);
+        $rows[] = $this->countRow('Total a cargo de personas', null, $personal);
 
         return $rows;
     }

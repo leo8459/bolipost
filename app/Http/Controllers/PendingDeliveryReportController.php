@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Exports\PendingDeliveryExport;
+use App\Services\PendingDeliveryDashboard;
 use App\Services\PendingDeliveryPdf;
 use App\Services\PendingDeliveryReport;
 use App\Support\BoliviaDepartments;
@@ -20,6 +21,7 @@ class PendingDeliveryReportController extends Controller
     public function index(Request $request)
     {
         $data = $this->data($request);
+        $data['dashboard'] = PendingDeliveryDashboard::summarize($data['sections'], $data['filters']);
         $pages = $request->only(['page', 'page_ems', 'page_express']);
         foreach ($data['sections'] as $key => $section) {
             $pageName = $key === 'contratos' ? 'page' : 'page_'.$key;

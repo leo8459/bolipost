@@ -110,8 +110,8 @@ class PendingDeliveryReportTest extends TestCase
         $this->assertSame('Beatriz Paz', $rows['C002']['courier']);
         $this->assertSame('Ana Ríos', $rows['C002']['actor']);
         $this->assertSame('Peso actualizado', $rows['C002']['event']);
-        $this->assertSame('Potosí', $rows['C003']['region']);
-        $this->assertSame('Beatriz Paz', $rows['C003']['holder']);
+        $this->assertSame('Santa Cruz', $rows['C003']['region']);
+        $this->assertSame('Regional', $rows['C003']['holder']);
         $this->assertSame('Darío Sol', $rows['C003']['actor']);
         $this->assertSame('Darío Sol', $rows['C004']['holder']);
         $this->assertSame('Ana Ríos', $rows['C004']['actor']);
@@ -166,6 +166,7 @@ class PendingDeliveryReportTest extends TestCase
         $filters = ['desde' => '2026-07-31', 'hasta' => '2026-07-31', 'departamento' => 'LA PAZ'];
         $this->get(route(self::ROUTE, $filters))->assertOk()->assertDontSee('C035')->assertSee('C001');
         $this->get(route(self::ROUTE, ['page' => 2, ...$filters]))->assertOk()->assertSee('C035')->assertDontSee('C036')
+            ->assertSeeTextInOrder(['A cargo de regionales', '35', '100 %', 'En almacén', '35', 'La Paz', '35'])
             ->assertSeeTextInOrder(['Elige qué consultar', 'Ver resultados', 'Revisa los resultados', '35 guías pendientes',
                 'Descarga el reporte', '35 guías de todas las páginas', 'Descargar Excel', 'Descargar PDF',
                 'Guías 31 a 35 de 35', 'Volver a los pasos', 'Página 2 de 2'])
@@ -235,6 +236,8 @@ class PendingDeliveryReportTest extends TestCase
         ]);
         $filters = ['desde' => '2026-07-01', 'hasta' => '2026-07-31'];
         $this->get(route(self::ROUTE, $filters))->assertOk()->assertSeeText('3 guías pendientes')
+            ->assertSeeTextInOrder(['A cargo de regionales', '2', 'Con cartero asignado', '1', 'En tránsito',
+                'Guías por responsable', 'Santa Cruz', 'Darío Sol', 'Resumen para compartir'])
             ->assertSeeInOrder(['id="contratos-heading"', 'Peso actualizado', 'id="ems-heading"', 'Darío Sol',
                 'id="express-heading"', 'Beatriz Paz'], false);
 
@@ -250,18 +253,17 @@ class PendingDeliveryReportTest extends TestCase
                 ['Regional responsable', null, 'Contratos', 'EMS', 'Delivery Express', 'Total'],
                 ['Chuquisaca (Sucre)', null, 0, 1, 0, 1],
                 ['La Paz', null, 1, 0, 0, 1],
-                ['Potosí', null, 0, 0, 1, 1],
+                ['Santa Cruz', null, 0, 0, 1, 1],
             ], $summary->rangeToArray('A6:F9', null, false, false));
-            $this->assertSame('De las 3 guías pendientes, 2 tienen una persona responsable.', $summary->getCell('A12')->getValue());
+            $this->assertSame('Solo 1 de las 3 guías pendientes tiene una persona responsable.', $summary->getCell('A12')->getValue());
             $this->assertSame([
                 ['Chuquisaca (Sucre)', 'Darío Sol', 0, 1, 0, 1],
-                ['Potosí', 'Beatriz Paz', 0, 0, 1, 1],
-                ['Total a cargo de carteros y personal de despacho', null, 0, 1, 1, 2],
-            ], $summary->rangeToArray('A14:F16', null, false, false));
+                ['Total a cargo de personas', null, 0, 1, 0, 1],
+            ], $summary->rangeToArray('A14:F15', null, false, false));
             foreach ([
                 ['31/07/2026', 'Regional', '—', 'Peso actualizado'],
                 ['02/07/2026', 'Darío Sol', 'Darío Sol', CarteroEvent::ASIGNADO],
-                ['03/07/2026', 'Beatriz Paz', '—', TiktokerEvent::ENVIADA_SACA_INTERNA],
+                ['03/07/2026', 'Regional', '—', TiktokerEvent::ENVIADA_SACA_INTERNA],
             ] as $index => $expected) {
                 $sheet = $book->getSheet($index + 1);
                 $this->assertSame(4, $sheet->getHighestDataRow());
@@ -294,7 +296,8 @@ class PendingDeliveryReportTest extends TestCase
             $summary = $book->getSheetByName('Resumen');
             $this->assertSame('C', $summary->getHighestDataColumn());
             $this->assertSame('Delivery Express', $summary->getCell('C6')->getValue());
-            $this->assertSame(['Potosí', 'Beatriz Paz', 1], $summary->rangeToArray('A12:C12', null, false, false)[0]);
+            $this->assertSame('Santa Cruz', $summary->getCell('A7')->getValue());
+            $this->assertSame('Ninguna guía tiene una persona responsable identificada.', $summary->getCell('A10')->getValue());
             $book->disconnectWorksheets();
         } finally {
             unlink($file);
@@ -317,22 +320,28 @@ class PendingDeliveryReportTest extends TestCase
         ]);
         DB::table('paquetes_ems')->insert(['codigo' => 'E1', 'estado_id' => 3, 'origen' => 'La Paz']);
         DB::table('eventos_ems')->insert(['codigo' => 'E1', 'evento_id' => 240, 'user_id' => 2, 'created_at' => '2026-08-04 14:00:00']);
+        $ems = DB::table('paquetes_ems')->insertGetId(['codigo' => 'E2', 'estado_id' => 4, 'origen' => 'La Paz']);
+        DB::table('cartero')->insert(['id_paquetes_ems' => $ems, 'id_user' => 2, 'id_estados' => 4]);
+
+        $this->get(route(self::ROUTE))->assertOk()
+            ->assertSeeTextInOrder(['Guías por responsable', 'La Paz', '4', 'Santa Cruz', '1', 'Sin identificar', '1',
+                '=1+1 (usuario 2)', '2', '=1+1 (usuario 3)', '1', 'Resumen para compartir']);
 
         $file = $this->get(route(self::ROUTE.'.excel'))->assertOk()->baseResponse->getFile()->getPathname();
         try {
             Cell::setValueBinder(new DefaultValueBinder);
             $book = IOFactory::load($file);
             $sheet = $book->getSheetByName('Resumen');
-            $this->assertSame(DataType::TYPE_STRING, $sheet->getCell('B12')->getDataType());
+            $this->assertSame(DataType::TYPE_STRING, $sheet->getCell('B14')->getDataType());
             $this->assertSame(DataType::TYPE_NUMERIC, $sheet->getCell('C1')->getDataType());
             $this->assertNotContains('Por confirmar', array_column($sheet->toArray(), 0));
-            $this->assertSame(5, $sheet->getCell('C1')->getValue());
-            $this->assertSame(['La Paz', null, 4, 1, 0, 5], $sheet->rangeToArray('A7:F7', null, false, false)[0]);
+            $this->assertSame(6, $sheet->getCell('C1')->getValue());
+            $this->assertSame(['La Paz', null, 3, 1, 0, 4], $sheet->rangeToArray('A7:F7', null, false, false)[0]);
             $this->assertSame([
                 ['La Paz', '=1+1 (usuario 2)', 1, 1, 0, 2],
                 ['La Paz', '=1+1 (usuario 3)', 1, 0, 0, 1],
-                ['Total a cargo de carteros y personal de despacho', null, 2, 1, 0, 3],
-            ], $sheet->rangeToArray('A12:F14', null, false, false));
+                ['Total a cargo de personas', null, 2, 1, 0, 3],
+            ], $sheet->rangeToArray('A14:F16', null, false, false));
             $book->disconnectWorksheets();
         } finally {
             unlink($file);

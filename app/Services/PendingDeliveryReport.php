@@ -178,6 +178,9 @@ class PendingDeliveryReport
         $origin = BoliviaDepartments::forLocation($package->origen);
         $destination = BoliviaDepartments::forLocation($package->destino);
 
+        if ($state === 'TRANSITO') {
+            return [$destination, 'Regional', 'Regional de destino', 'regional'];
+        }
         if ($this->hasCourier($package)) {
             return [BoliviaDepartments::forLocation($package->courier_city) ?? $destination, $package->courier, 'Cartero asignado', 'user:'.$package->courier_id];
         }
@@ -193,20 +196,6 @@ class PendingDeliveryReport
 
             return [$region ?? $destination, 'Regional', $region ? 'Oficina de recepción' : 'Regional de destino', 'regional'];
         }
-        if ($state === 'TRANSITO') {
-            $dispatch = $events->first(fn ($ev) => (int) $ev->evento_id === 240
-                || in_array($ev->nombre_evento, ['Saca interna creada (salida).', TiktokerEvent::ENVIADA_SACA_INTERNA,
-                    'Solicitud Delivery Express enviada en saca interna.'], true));
-
-            $holderKey = 'unknown';
-            if ($dispatch?->actor) {
-                $holderKey = $dispatch->user_id ? 'user:'.$dispatch->user_id : 'client:'.$dispatch->cliente_id;
-            }
-
-            return [BoliviaDepartments::forLocation($dispatch?->city) ?? $origin, $dispatch?->actor ?: 'Sin identificar',
-                $dispatch ? 'Última salida en saca' : 'Sin salida registrada', $holderKey];
-        }
-
         return [BoliviaDepartments::forLocation($events->first()?->city) ?? $destination, 'Sin asignación', 'Sin cartero activo', 'unknown'];
     }
 
