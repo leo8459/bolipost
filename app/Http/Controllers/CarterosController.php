@@ -19,6 +19,7 @@ use App\Support\CarteroEvent;
 use App\Support\ChasquiCartero;
 use App\Support\StoredImage;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -52,6 +53,15 @@ class CarterosController extends Controller
     ];
 
     private const DISTRIBUTION_ASSIGNEE_ROLES = ChasquiCartero::ROLES;
+
+    private const PACKAGE_TYPES = [
+        'EMS' => ['table' => 'paquetes_ems', 'foreign_key' => 'id_paquetes_ems', 'state_column' => 'estado_id'],
+        'CERTI' => ['table' => 'paquetes_certi', 'foreign_key' => 'id_paquetes_certi', 'state_column' => 'fk_estado'],
+        'ORDI' => ['table' => 'paquetes_ordi', 'foreign_key' => 'id_paquetes_ordi', 'state_column' => 'fk_estado'],
+        'CONTRATO' => ['table' => 'paquetes_contrato', 'foreign_key' => 'id_paquetes_contrato', 'state_column' => 'estados_id'],
+        'SOLICITUD' => ['table' => 'solicitud_clientes', 'foreign_key' => 'id_solicitud_cliente', 'state_column' => 'estado_id'],
+        'POSTAL_SHOPPER' => ['table' => 'paquetes_int_postalshepper', 'foreign_key' => 'id_paquetes_int_postalshepper', 'state_column' => 'estados_id'],
+    ];
 
     private const DEPARTMENT_CAPITALS = [
         'COCHABAMBA',
@@ -227,12 +237,11 @@ class CarterosController extends Controller
 
         $estadoCarteroId = $this->resolveEstadoCarteroId();
         $estadoProvinciaId = $this->resolveEstadoProvinciaId();
-        $asignacion = $this->findAssignmentForUserByStates(
+        $asignacion = $this->deliveryAssignmentQuery(
             $data['tipo_paquete'],
             (int) $data['id'],
-            (int) $request->user()->id,
-            [$estadoCarteroId, $estadoProvinciaId]
-        );
+            (int) $request->user()->id
+        )->whereIn('id_estados', [$estadoCarteroId, $estadoProvinciaId])->firstOrFail();
 
         $paquete = $this->getPackageForType($data['tipo_paquete'], (int) $data['id']);
         $ultimoEventoAt = $this->latestPackageEventTimestamp($data['tipo_paquete'], (int) $data['id']);
@@ -541,77 +550,19 @@ class CarterosController extends Controller
         $userId = (int) $request->user()->id;
         $fechaEntrega = Carbon::createFromFormat('Y-m-d\\TH:i', $validated['fecha_entrega']);
 
-        $this->validateDeliveryDateAgainstLastEvent($tipoPaquete, $paqueteId, $fechaEntrega);
-
-        $eventoExiste = DB::table('eventos')
-            ->where('id', self::EVENTO_ID_PAQUETE_ENTREGADO_EXITOSAMENTE)
-            ->exists();
-
-        if (! $eventoExiste) {
-            throw ValidationException::withMessages([
-                'id' => 'No existe el evento de paquete entregado exitosamente (ID '
-                    .self::EVENTO_ID_PAQUETE_ENTREGADO_EXITOSAMENTE.').',
-            ]);
-        }
-
-        $asignacion = $this->findAssignmentForUserByStates(
-            $tipoPaquete,
-            $paqueteId,
-            $userId,
-            [$this->resolveEstadoCarteroId(), $this->resolveEstadoProvinciaId()]
-        );
-        $paquete = $this->getPackageForType($tipoPaquete, $paqueteId);
-        $estadoEntregadoId = $this->resolveEstadoByName('ENTREGADO');
-        $imagenPath = $this->storeDeliveryPhoto($request, $asignacion->imagen ?? $asignacion->foto);
-
-        DB::transaction(function () use (
-            $validated,
-            $tipoPaquete,
-            $paqueteId,
-            $userId,
-            $fechaEntrega,
-            $asignacion,
-            $estadoEntregadoId,
-            $imagenPath
-        ): void {
-            $this->updatePackageState($tipoPaquete, $paqueteId, $estadoEntregadoId, $fechaEntrega);
-            $asignacion->id_estados = $estadoEntregadoId;
-            $asignacion->recibido_por = $validated['recibido_por'];
-            $asignacion->descripcion = $validated['descripcion'] ?? null;
-            $asignacion->imagen = $imagenPath;
-            $asignacion->updated_at = $fechaEntrega;
-            $asignacion->save();
-
-            $this->updatePackageImage($tipoPaquete, $paqueteId, $imagenPath, $fechaEntrega);
-            if ($tipoPaquete === 'SOLICITUD') {
-                $this->updateSolicitudDeliveryData(
-                    $paqueteId,
-                    $validated['recibido_por'],
-                    $validated['descripcion'] ?? null,
-                    $imagenPath,
-                    $fechaEntrega
-                );
-            }
-            $this->insertEventoPorPaquete(
-                $tipoPaquete,
-                $paqueteId,
-                self::EVENTO_ID_PAQUETE_ENTREGADO_EXITOSAMENTE,
-                $userId,
-                $fechaEntrega
-            );
-        });
+        $codigo = $this->recordDeliveryAction($validated, $userId, 'ENTREGADO');
 
         return response()->json([
             'message' => 'Correspondencia entregada correctamente.',
             'data' => [
                 'id' => $paqueteId,
                 'tipo_paquete' => $tipoPaquete,
-                'codigo' => (string) ($paquete['codigo'] ?? ''),
+                'codigo' => $codigo,
                 'estado' => 'ENTREGADO',
                 'recibido_por' => $validated['recibido_por'],
                 'descripcion' => $validated['descripcion'] ?? null,
                 'fecha_entrega' => $fechaEntrega->toIso8601String(),
-                'foto_guardada' => ! empty($imagenPath),
+                'foto_guardada' => true,
             ],
         ]);
     }
@@ -1994,225 +1945,191 @@ class CarterosController extends Controller
 
     public function deliverPackage(Request $request)
     {
-        $this->authorizeAnyFeaturePermission([
-            'feature.carteros.entrega.deliver',
-            'feature.carteros.cartero.deliver',
-        ]);
-
-        $validated = $request->validate([
-            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
-            'id' => ['required', 'integer'],
-            'recibido_por' => ['required', 'string', 'max:255'],
-            'fecha_entrega' => ['required', 'date_format:Y-m-d\\TH:i'],
-            'descripcion' => ['nullable', 'string'],
-            'foto' => ['required', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,heic,heif'],
-        ], [
-            'fecha_entrega.required' => 'Coloque fecha de entrega, por favor.',
-            'fecha_entrega.date_format' => 'La fecha y hora de entrega no tienen un formato valido.',
-        ]);
-
-        $fechaEntrega = Carbon::createFromFormat('Y-m-d\\TH:i', $validated['fecha_entrega']);
-        $this->validateDeliveryDateAgainstLastEvent(
-            $validated['tipo_paquete'],
-            (int) $validated['id'],
-            $fechaEntrega
-        );
-
-        $estadoCarteroId = $this->resolveEstadoCarteroId();
-        $estadoProvinciaId = $this->resolveEstadoProvinciaId();
-        // Para entregas por cartero, marcar como ENTREGADO
-        $estadoEntregadoId = $this->resolveEstadoByName('ENTREGADO');
-        $userId = (int) $request->user()->id;
-        $eventoEntregaId = self::EVENTO_ID_PAQUETE_ENTREGADO_EXITOSAMENTE;
-
-        $eventoExiste = DB::table('eventos')
-            ->where('id', $eventoEntregaId)
-            ->exists();
-
-        if (! $eventoExiste) {
-            throw ValidationException::withMessages([
-                'id' => "No existe el evento con ID {$eventoEntregaId} (Paquete entregado exitosamente.).",
-            ]);
-        }
-
-        $asignacion = $this->findAssignmentForUserByStates(
-            $validated['tipo_paquete'],
-            (int) $validated['id'],
-            $userId,
-            [$estadoCarteroId, $estadoProvinciaId]
-        );
-        $imagenPath = $this->storeDeliveryPhoto($request, $asignacion->imagen ?? $asignacion->foto);
-
-        DB::transaction(function () use ($validated, $asignacion, $estadoEntregadoId, $userId, $eventoEntregaId, $imagenPath, $fechaEntrega) {
-            $this->updatePackageState($validated['tipo_paquete'], (int) $validated['id'], $estadoEntregadoId, $fechaEntrega);
-            $asignacion->id_estados = $estadoEntregadoId;
-            $asignacion->recibido_por = $validated['recibido_por'];
-            $asignacion->descripcion = $validated['descripcion'] ?? null;
-            $asignacion->imagen = $imagenPath;
-            $asignacion->updated_at = $fechaEntrega;
-            $asignacion->save();
-            $this->updatePackageImage($validated['tipo_paquete'], (int) $validated['id'], $imagenPath, $fechaEntrega);
-            if ($validated['tipo_paquete'] === 'SOLICITUD') {
-                $this->updateSolicitudDeliveryData(
-                    (int) $validated['id'],
-                    $validated['recibido_por'],
-                    $validated['descripcion'] ?? null,
-                    $imagenPath,
-                    $fechaEntrega
-                );
-            }
-            $this->insertEventoPorPaquete($validated['tipo_paquete'], (int) $validated['id'], $eventoEntregaId, $userId, $fechaEntrega);
-        });
-
-        $redirect = redirect()
-            ->route('carteros.cartero')
-            ->with('success', 'Correspondencia entregada correctamente.');
-
-        return $redirect;
+        return $this->submitDeliveryForm($request, 'ENTREGADO');
     }
 
     public function deliverRoundTripPackage(Request $request)
     {
-        $this->authorizeAnyFeaturePermission([
-            'feature.carteros.entrega.deliver',
-            'feature.carteros.cartero.deliver',
-        ]);
-
-        $validated = $request->validate([
-            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
-            'id' => ['required', 'integer'],
-            'recibido_por' => ['required', 'string', 'max:255'],
-            'fecha_entrega' => ['required', 'date_format:Y-m-d\\TH:i'],
-            'descripcion' => ['nullable', 'string'],
-            'foto' => ['required', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,heic,heif'],
-        ], [
-            'fecha_entrega.required' => 'Coloque fecha de entrega, por favor.',
-            'fecha_entrega.date_format' => 'La fecha y hora de entrega no tienen un formato valido.',
-        ]);
-
-        $fechaEntrega = Carbon::createFromFormat('Y-m-d\\TH:i', $validated['fecha_entrega']);
-        $this->validateDeliveryDateAgainstLastEvent(
-            $validated['tipo_paquete'],
-            (int) $validated['id'],
-            $fechaEntrega
-        );
-
-        $tiposPermitidos = ['CONTRATO', 'EMS', 'SOLICITUD', 'POSTAL_SHOPPER'];
-        if (! in_array((string) ($validated['tipo_paquete'] ?? ''), $tiposPermitidos, true)) {
-            throw ValidationException::withMessages([
-                'tipo_paquete' => 'Esta accion solo aplica a EMS, CONTRATO o SOLICITUD.',
-            ]);
-        }
-
-        $estadoCarteroId = $this->resolveEstadoCarteroId();
-        $estadoProvinciaId = $this->resolveEstadoProvinciaId();
-        $estadoRecibidoId = $this->resolveEstadoByName('RECIBIDO');
-        $userId = (int) $request->user()->id;
-        $eventoEntregaId = self::EVENTO_ID_PAQUETE_ENTREGADO_EXITOSAMENTE;
-
-        $eventoExiste = DB::table('eventos')
-            ->where('id', $eventoEntregaId)
-            ->exists();
-
-        if (! $eventoExiste) {
-            throw ValidationException::withMessages([
-                'id' => "No existe el evento con ID {$eventoEntregaId} (Paquete entregado exitosamente.).",
-            ]);
-        }
-
-        $asignacion = $this->findAssignmentForUserByStates(
-            $validated['tipo_paquete'],
-            (int) $validated['id'],
-            $userId,
-            [$estadoCarteroId, $estadoProvinciaId]
-        );
-        $imagenPath = $this->storeDeliveryPhoto($request, $asignacion->imagen ?? $asignacion->foto);
-
-        DB::transaction(function () use ($validated, $asignacion, $estadoRecibidoId, $userId, $eventoEntregaId, $imagenPath, $fechaEntrega) {
-            $this->updatePackageState($validated['tipo_paquete'], (int) $validated['id'], $estadoRecibidoId, $fechaEntrega);
-            $asignacion->id_estados = $estadoRecibidoId;
-            $asignacion->recibido_por = $validated['recibido_por'];
-            $asignacion->descripcion = $validated['descripcion'] ?? null;
-            $asignacion->imagen = $imagenPath;
-            $asignacion->updated_at = $fechaEntrega;
-            $asignacion->save();
-            $this->updatePackageImage($validated['tipo_paquete'], (int) $validated['id'], $imagenPath, $fechaEntrega);
-            if ($validated['tipo_paquete'] === 'SOLICITUD') {
-                $this->updateSolicitudDeliveryData(
-                    (int) $validated['id'],
-                    $validated['recibido_por'],
-                    $validated['descripcion'] ?? null,
-                    $imagenPath,
-                    $fechaEntrega
-                );
-            }
-            $this->insertEventoPorPaquete($validated['tipo_paquete'], (int) $validated['id'], $eventoEntregaId, $userId, $fechaEntrega);
-        });
-
-        return redirect()
-            ->route('carteros.cartero')
-            ->with('success', 'Paquete ida y vuelta enviado a ALMACEN con estado RECIBIDO.');
+        return $this->submitDeliveryForm($request, 'RECIBIDO');
     }
 
     public function addAttempt(Request $request)
     {
+        return $this->submitDeliveryForm($request, 'DEVOLUCION');
+    }
+
+    private function submitDeliveryForm(Request $request, string $targetState)
+    {
+        $attempt = $targetState === 'DEVOLUCION';
         $this->authorizeAnyFeaturePermission([
-            'feature.carteros.entrega.attempt',
+            $attempt ? 'feature.carteros.entrega.attempt' : 'feature.carteros.entrega.deliver',
             'feature.carteros.cartero.deliver',
         ]);
 
-        $validated = $request->validate([
-            'tipo_paquete' => ['required', 'in:EMS,CERTI,CONTRATO,ORDI,SOLICITUD,POSTAL_SHOPPER'],
-            'id' => ['required', 'integer'],
+        $rules = [
+            'tipo_paquete' => ['required', 'in:'.implode(',', array_keys(self::PACKAGE_TYPES))],
+            'id' => ['required', 'integer', 'min:1'],
             'descripcion' => ['nullable', 'string'],
             'foto' => ['required', 'file', 'max:10240', 'mimes:jpg,jpeg,png,webp,heic,heif'],
+        ];
+        if (! $attempt) {
+            $rules['recibido_por'] = ['required', 'string', 'max:255'];
+            $rules['fecha_entrega'] = ['required', 'date_format:Y-m-d\\TH:i'];
+        }
+
+        $validated = $request->validate($rules, [
+            'fecha_entrega.required' => 'Coloque fecha de entrega, por favor.',
+            'fecha_entrega.date_format' => 'La fecha y hora de entrega no tienen un formato válido.',
+            'recibido_por.required' => 'Indique quién recibió el paquete.',
+            'foto.required' => 'Seleccione una foto para continuar.',
+            'foto.mimes' => 'Seleccione una foto JPG, PNG, WebP, HEIC o HEIF.',
         ]);
 
-        $estadoCarteroId = $this->resolveEstadoCarteroId();
-        $estadoProvinciaId = $this->resolveEstadoProvinciaId();
-        $estadoDevolucionId = $this->resolveEstadoDevolucionId();
-        $userId = (int) $request->user()->id;
-        $eventoIntentoId = self::EVENTO_ID_INTENTO_FALLIDO_ENTREGA;
-
-        $eventoExiste = DB::table('eventos')
-            ->where('id', $eventoIntentoId)
-            ->exists();
-
-        if (! $eventoExiste) {
+        if ($targetState === 'RECIBIDO' && ! in_array($validated['tipo_paquete'], ['CONTRATO', 'EMS', 'SOLICITUD', 'POSTAL_SHOPPER'], true)) {
             throw ValidationException::withMessages([
-                'id' => "No existe el evento con ID {$eventoIntentoId} (Intento fallido de entrega del paquete.).",
+                'tipo_paquete' => 'Este servicio no admite entregas de ida y vuelta.',
             ]);
         }
 
-        $asignacion = $this->findAssignmentForUserByStates(
-            $validated['tipo_paquete'],
-            (int) $validated['id'],
-            $userId,
-            [$estadoCarteroId, $estadoProvinciaId]
-        );
-        $imagenDevolucionPath = $this->storeDeliveryPhoto($request, $asignacion->imagen_devolucion);
+        $this->recordDeliveryAction($validated, (int) $request->user()->id, $targetState);
 
-        DB::transaction(function () use ($validated, $asignacion, $estadoDevolucionId, $userId, $eventoIntentoId, $imagenDevolucionPath) {
-            $this->updatePackageState($validated['tipo_paquete'], (int) $validated['id'], $estadoDevolucionId);
-            $asignacion->intento = ((int) $asignacion->intento) + 1;
-            $asignacion->id_estados = $estadoDevolucionId;
-            $asignacion->descripcion = $validated['descripcion'] ?? $asignacion->descripcion;
-            $asignacion->imagen_devolucion = $imagenDevolucionPath;
-            $asignacion->save();
-            if ($validated['tipo_paquete'] === 'SOLICITUD') {
-                $this->updateSolicitudDeliveryData(
-                    (int) $validated['id'],
-                    null,
-                    $validated['descripcion'] ?? $asignacion->descripcion,
-                    $imagenDevolucionPath
-                );
+        $route = $attempt ? 'carteros.devolucion' : 'carteros.cartero';
+        $message = match ($targetState) {
+            'ENTREGADO' => 'Correspondencia entregada correctamente.',
+            'RECIBIDO' => 'Paquete de ida y vuelta enviado a almacén con estado RECIBIDO.',
+            'DEVOLUCION' => 'Intento registrado y paquete enviado a DEVOLUCIÓN.',
+        };
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'success' => true,
+                'message' => $message,
+                'estado' => $targetState,
+                'redirect' => route($route),
+            ]);
+        }
+
+        return redirect()->route($route)->with('success', $message);
+    }
+
+    private function recordDeliveryAction(array $data, int $userId, string $targetState): string
+    {
+        $type = $data['tipo_paquete'];
+        $id = (int) $data['id'];
+        $attempt = $targetState === 'DEVOLUCION';
+        $eventId = $attempt ? self::EVENTO_ID_INTENTO_FALLIDO_ENTREGA : self::EVENTO_ID_PAQUETE_ENTREGADO_EXITOSAMENTE;
+        $date = $attempt ? null : Carbon::createFromFormat('Y-m-d\\TH:i', $data['fecha_entrega']);
+        $image = StoredImage::fromUploadedFile($data['foto']);
+        if (! $image) {
+            throw ValidationException::withMessages(['foto' => 'No se pudo leer la foto. Vuelva a seleccionarla.']);
+        }
+
+        try {
+            return DB::transaction(function () use ($type, $id, $userId, $targetState, $attempt, $eventId, $date, $image, $data) {
+                $pending = [$this->resolveEstadoCarteroId(), $this->resolveEstadoProvinciaId()];
+                $stateId = $this->resolveEstadoByName($targetState);
+                $definition = self::PACKAGE_TYPES[$type];
+                $stateColumn = $definition['state_column'];
+                $package = DB::table($definition['table'])->where('id', $id);
+
+                // Volver a comprobar ambas filas bajo bloqueo, incluso si se reenvía el formulario.
+                $assignments = $this->deliveryAssignmentQuery($type, $id, $userId);
+                $assignment = (clone $assignments)->whereIn('id_estados', $pending)->lockForUpdate()->first();
+                $pendingPackage = $assignment && (clone $package)->whereIn($stateColumn, $pending)->lockForUpdate()->first(['id']);
+                if (! $pendingPackage) {
+                    throw ValidationException::withMessages([
+                        'id' => 'El paquete ya no está pendiente para este cartero. Revise el listado antes de continuar.',
+                    ])->status(409);
+                }
+
+                $code = trim((string) $this->getCodigosPorTipo($type, [$id])->first());
+                if ($code === '') {
+                    throw ValidationException::withMessages(['id' => 'El paquete no tiene código para registrar el evento.']);
+                }
+                if (! DB::table('eventos')->where('id', $eventId)->exists()) {
+                    throw ValidationException::withMessages(['evento' => 'El evento de seguimiento no está configurado. Avise al responsable.']);
+                }
+                if ($date) {
+                    $this->validateDeliveryDateAgainstLastEvent($type, $id, $date);
+                }
+
+                $oldPhoto = $attempt ? $assignment->imagen_devolucion : ($assignment->imagen ?? $assignment->foto);
+                $assignment->id_estados = $stateId;
+                if ($attempt) {
+                    $assignment->intento = (int) $assignment->intento + 1;
+                    $assignment->descripcion = $data['descripcion'] ?? $assignment->descripcion;
+                    $assignment->imagen_devolucion = $image;
+                } else {
+                    $assignment->recibido_por = $data['recibido_por'];
+                    $assignment->descripcion = $data['descripcion'] ?? null;
+                    $assignment->imagen = $image;
+                    $assignment->updated_at = $date;
+                }
+
+                if ($this->updatePackageState($type, $id, $stateId, $date) !== 1 || ! $assignment->save()) {
+                    throw ValidationException::withMessages(['estado' => 'No se pudo actualizar el estado. Vuelva a intentarlo.']);
+                }
+                if ($type === 'SOLICITUD') {
+                    $this->updateSolicitudDeliveryData($id, $data['recibido_por'] ?? null, $assignment->descripcion, $image, $date);
+                } elseif (! $attempt) {
+                    $this->updatePackageImage($type, $id, $image, $date);
+                }
+
+                $this->insertVerifiedDeliveryEvent($type, $code, $eventId, $userId, $date ?? now());
+
+                if (! $package->where($stateColumn, $stateId)->exists()
+                    || ! $assignments->whereKey($assignment->id)->where('id_estados', $stateId)->exists()) {
+                    throw ValidationException::withMessages(['estado' => 'No se pudo verificar el estado. Vuelva a intentarlo.']);
+                }
+
+                $this->deletePreviousPhotoAfterCommit($oldPhoto);
+
+                return $code;
+            }, 3);
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            Log::error('Error al registrar la entrega del cartero', [
+                'tipo' => $type, 'id' => $id, 'usuario' => $userId, 'estado' => $targetState,
+                'error' => $e::class, 'codigo' => $e->getCode(), 'linea' => $e->getLine(),
+            ]);
+            throw ValidationException::withMessages([
+                'entrega' => 'No se pudo confirmar el evento y el estado del paquete. Vuelva a intentarlo.',
+            ])->status(503);
+        }
+    }
+
+    private function insertVerifiedDeliveryEvent(string $type, string $code, int $eventId, int $userId, Carbon $timestamp): void
+    {
+        $table = $this->resolveTablaEventosPorTipo($type);
+        $event = [
+            'codigo' => $code,
+            'evento_id' => $eventId,
+            'user_id' => $userId,
+            'created_at' => $timestamp,
+            'updated_at' => $timestamp,
+        ];
+        $rowId = DB::table($table)->insertGetId($event);
+
+        // Un evento histórico con el mismo código no confirma esta operación.
+        if (! $rowId || ! DB::table($table)->where('id', $rowId)->where($event)->exists()) {
+            throw ValidationException::withMessages(['evento' => 'No se pudo verificar el evento. Vuelva a intentarlo.']);
+        }
+    }
+
+    private function deletePreviousPhotoAfterCommit(?string $oldPhoto): void
+    {
+        if (! $oldPhoto || ! StoredImage::isStoragePath($oldPhoto)) {
+            return;
+        }
+
+        DB::afterCommit(static function () use ($oldPhoto) {
+            try {
+                Storage::disk('public')->delete($oldPhoto);
+            } catch (\Throwable $e) {
+                report($e);
             }
-            $this->insertEventoPorPaquete($validated['tipo_paquete'], (int) $validated['id'], $eventoIntentoId, $userId);
         });
-
-        return redirect()
-            ->route('carteros.devolucion')
-            ->with('success', 'Intento registrado y paquete enviado a DEVOLUCION.');
     }
 
     private function storeAssignmentReport(Request $request, array $items, int $assigneeUserId, int $actorUserId): string
@@ -3335,16 +3252,8 @@ class CarterosController extends Controller
             $this->resolveEstadoCarteroId(),
             $this->resolveEstadoProvinciaId(),
         ];
-        $types = [
-            'EMS' => ['table' => 'paquetes_ems', 'foreign_key' => 'id_paquetes_ems', 'state_column' => 'estado_id'],
-            'CERTI' => ['table' => 'paquetes_certi', 'foreign_key' => 'id_paquetes_certi', 'state_column' => 'fk_estado'],
-            'ORDI' => ['table' => 'paquetes_ordi', 'foreign_key' => 'id_paquetes_ordi', 'state_column' => 'fk_estado'],
-            'CONTRATO' => ['table' => 'paquetes_contrato', 'foreign_key' => 'id_paquetes_contrato', 'state_column' => 'estados_id'],
-            'SOLICITUD' => ['table' => 'solicitud_clientes', 'foreign_key' => 'id_solicitud_cliente', 'state_column' => 'estado_id'],
-            'POSTAL_SHOPPER' => ['table' => 'paquetes_int_postalshepper', 'foreign_key' => 'id_paquetes_int_postalshepper', 'state_column' => 'estados_id'],
-        ];
 
-        return collect($types)->mapWithKeys(function (array $definition, string $type) use ($userId, $pendingStateIds): array {
+        return collect(self::PACKAGE_TYPES)->mapWithKeys(function (array $definition, string $type) use ($userId, $pendingStateIds): array {
             if (! Schema::hasTable($definition['table'])) {
                 return [$type => 0];
             }
@@ -3359,21 +3268,6 @@ class CarterosController extends Controller
 
             return [$type => $count];
         })->all();
-    }
-
-    private function storeDeliveryPhoto(Request $request, ?string $currentPath = null): ?string
-    {
-        if (! $request->hasFile('foto')) {
-            return $currentPath;
-        }
-
-        $newPath = StoredImage::fromUploadedFile($request->file('foto'));
-
-        if (! empty($currentPath) && StoredImage::isStoragePath($currentPath) && Storage::disk('public')->exists($currentPath)) {
-            Storage::disk('public')->delete($currentPath);
-        }
-
-        return $newPath;
     }
 
     private function updatePackageImage(
@@ -4584,27 +4478,11 @@ class CarterosController extends Controller
             ->firstOrFail();
     }
 
-    private function findAssignmentForUserByStates(string $tipoPaquete, int $id, int $userId, array $estadoIds): Cartero
+    private function deliveryAssignmentQuery(string $type, int $id, int $userId): Builder
     {
         return Cartero::query()
             ->where('id_user', $userId)
-            ->whereIn('id_estados', $estadoIds)
-            ->where(function ($q) use ($tipoPaquete, $id) {
-                if ($tipoPaquete === 'EMS') {
-                    $q->where('id_paquetes_ems', $id);
-                } elseif ($tipoPaquete === 'SOLICITUD') {
-                    $q->where('id_solicitud_cliente', $id);
-                } elseif ($tipoPaquete === 'ORDI') {
-                    $q->where('id_paquetes_ordi', $id);
-                } elseif ($tipoPaquete === 'CONTRATO') {
-                    $q->where('id_paquetes_contrato', $id);
-                } elseif ($tipoPaquete === 'POSTAL_SHOPPER') {
-                    $q->where('id_paquetes_int_postalshepper', $id);
-                } else {
-                    $q->where('id_paquetes_certi', $id);
-                }
-            })
-            ->firstOrFail();
+            ->where(self::PACKAGE_TYPES[$type]['foreign_key'], $id);
     }
 
     private function findAssignmentByStates(string $tipoPaquete, int $id, array $estadoIds): Cartero
@@ -4707,40 +4585,13 @@ class CarterosController extends Controller
         int $id,
         int $estadoId,
         ?Carbon $occurredAt = null
-    ): void {
-        $timestampUpdates = $occurredAt !== null ? ['updated_at' => $occurredAt] : [];
+    ): int {
+        $definition = self::PACKAGE_TYPES[$tipoPaquete];
 
-        if ($tipoPaquete === 'EMS') {
-            PaqueteEms::query()->where('id', $id)->update(['estado_id' => $estadoId] + $timestampUpdates);
-
-            return;
-        }
-
-        if ($tipoPaquete === 'CONTRATO') {
-            RecojoContrato::query()->where('id', $id)->update(['estados_id' => $estadoId] + $timestampUpdates);
-
-            return;
-        }
-
-        if ($tipoPaquete === 'POSTAL_SHOPPER') {
-            PaqueteIntPostalShepper::query()->where('id', $id)->update(['estados_id' => $estadoId] + $timestampUpdates);
-
-            return;
-        }
-
-        if ($tipoPaquete === 'ORDI') {
-            PaqueteOrdi::query()->where('id', $id)->update(['fk_estado' => $estadoId] + $timestampUpdates);
-
-            return;
-        }
-
-        if ($tipoPaquete === 'SOLICITUD') {
-            SolicitudCliente::query()->where('id', $id)->update(['estado_id' => $estadoId] + $timestampUpdates);
-
-            return;
-        }
-
-        PaqueteCerti::query()->where('id', $id)->update(['fk_estado' => $estadoId] + $timestampUpdates);
+        return DB::table($definition['table'])->where('id', $id)->update([
+            $definition['state_column'] => $estadoId,
+            'updated_at' => $occurredAt ?? now(),
+        ]);
     }
 
     private function resolveEstadoByName(string $estadoNombre): int

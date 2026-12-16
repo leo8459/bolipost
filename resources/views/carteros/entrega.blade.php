@@ -243,6 +243,43 @@
         </div>
     </div>
 
+    <div class="modal" id="entregaProgress" tabindex="-1" role="dialog" aria-modal="true"
+        aria-labelledby="entregaTitle" aria-describedby="entregaMessage" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered" role="document">
+            <div class="modal-content border-0 shadow">
+                <div class="modal-body p-4">
+                    <div class="d-flex align-items-center mb-3">
+                        <i id="entregaIcon" aria-hidden="true"></i>
+                        <div class="text-break">
+                            <small class="text-muted">{{ $tipo_paquete }} · {{ $paquete['codigo'] ?? '' }}</small>
+                            <h5 class="mb-0 font-weight-bold" id="entregaTitle" aria-live="polite">Validando datos</h5>
+                        </div>
+                    </div>
+                    <p id="entregaMessage" role="status"></p>
+                    <div class="progress mb-3" id="entregaUpload" hidden>
+                        <div class="progress-bar" role="progressbar" aria-label="Envío de la foto"
+                            aria-valuemin="0" aria-valuemax="100"></div>
+                    </div>
+                    <ul class="list-unstyled mb-0 p-3" id="entregaChecks">
+                        <li class="mb-2"><i aria-hidden="true"></i> Evento de seguimiento</li>
+                        <li><i aria-hidden="true"></i> Estado del paquete <strong id="entregaState"></strong></li>
+                    </ul>
+                    <p id="entregaWait" class="small text-muted mt-3 mb-0">
+                        <i class="fas fa-lock mr-1" aria-hidden="true"></i>
+                        La página está bloqueada mientras se verifica el registro.
+                    </p>
+                    <div class="text-right mt-3" id="entregaButtons" hidden>
+                        <button type="button" class="btn btn-outline-secondary" data-dismiss="modal">Revisar datos</button>
+                        <button type="button" class="btn btn-carteros-primary" id="entregaRetry">
+                            <i class="fas fa-redo mr-1" aria-hidden="true"></i> Reintentar
+                        </button>
+                        <a class="btn btn-carteros-primary" id="entregaList" href="{{ route('carteros.cartero') }}" hidden>Ver listado</a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <div class="modal fade" id="fechaEntregaRequiredModal" tabindex="-1" role="dialog"
         aria-labelledby="fechaEntregaRequiredModalLabel" aria-hidden="true">
         <div class="modal-dialog modal-dialog-centered" role="document">
@@ -269,6 +306,38 @@
 @section('css')
     @include('carteros.partials.theme')
     <style>
+        #entregaProgress {
+            z-index: 2147483647;
+            overscroll-behavior: contain;
+        }
+
+        #entregaProgress[aria-busy="true"] {
+            cursor: wait;
+            user-select: none;
+        }
+
+        #entregaProgress .modal-content {
+            border-radius: 16px;
+        }
+
+        #entregaIcon {
+            font-size: 2rem;
+            margin-right: 1rem;
+        }
+
+        #entregaChecks {
+            background: var(--carteros-bg);
+            border-radius: 10px;
+        }
+
+        #entregaUpload {
+            height: 8px;
+        }
+
+        #entregaUpload .progress-bar {
+            background: var(--carteros-primary);
+        }
+
         .entrega-wrap .card-body {
             background: #f8faff;
         }
@@ -584,87 +653,179 @@
                 });
             };
 
+            const modal = window.jQuery('#entregaProgress').appendTo(document.body);
+            const title = document.getElementById('entregaTitle');
+            const message = document.getElementById('entregaMessage');
+            const icon = document.getElementById('entregaIcon');
+            const upload = document.getElementById('entregaUpload');
+            const bar = upload.querySelector('.progress-bar');
+            const checks = document.querySelectorAll('#entregaChecks i');
+            const state = document.getElementById('entregaState');
+            const waitNotice = document.getElementById('entregaWait');
+            const buttons = document.getElementById('entregaButtons');
+            const review = buttons.querySelector('[data-dismiss]');
+            const retry = document.getElementById('entregaRetry');
+            const list = document.getElementById('entregaList');
+            const submitters = document.querySelectorAll('.entrega-upload-form [type="submit"]');
+            const background = [];
+            let activeButton = null;
+            let busy = false;
+
+            // El modal está directamente en body. Aislar también los menús y accesos rápidos.
+            modal.on('shown.bs.modal', () => {
+                for (const element of document.body.children) {
+                    if (element === modal[0] || element.inert || element.matches('script, style, link, .modal-backdrop')) continue;
+                    element.inert = true;
+                    background.push(element);
+                }
+            });
+            modal.on('hide.bs.modal', event => {
+                if (busy) event.preventDefault();
+            });
+            modal.on('hidden.bs.modal', () => {
+                background.splice(0).forEach(element => element.inert = false);
+                activeButton?.focus();
+            });
+
+            const blockInteraction = (event) => {
+                event.preventDefault();
+                event.stopImmediatePropagation();
+            };
+            const warnBeforeLeaving = (event) => {
+                event.preventDefault();
+                event.returnValue = true;
+            };
+
+            const setBusy = (value) => {
+                busy = value;
+                waitNotice.hidden = !value;
+                modal.attr('aria-busy', String(value));
+                submitters.forEach(button => button.disabled = value);
+                for (const type of ['keydown', 'keyup', 'click', 'auxclick', 'submit', 'drop']) {
+                    if (value) window.addEventListener(type, blockInteraction, true);
+                    else window.removeEventListener(type, blockInteraction, true);
+                }
+                if (value) window.addEventListener('beforeunload', warnBeforeLeaving);
+                else window.removeEventListener('beforeunload', warnBeforeLeaving);
+            };
+
+            const showProgress = (detail) => {
+                setBusy(true);
+                title.textContent = 'Validando datos';
+                message.textContent = detail;
+                icon.className = 'fas fa-circle-notch fa-spin text-primary';
+                checks.forEach(item => item.className = 'far fa-clock fa-fw mr-2 text-muted');
+                state.textContent = '';
+                buttons.hidden = true;
+                upload.hidden = true;
+                modal.modal({ backdrop: 'static', keyboard: false, show: true });
+                modal[0].focus();
+            };
+
+            const showError = (detail, conflict = false) => {
+                setBusy(false);
+                title.textContent = 'No se pudo confirmar';
+                message.textContent = detail;
+                icon.className = 'fas fa-exclamation-circle text-danger';
+                checks.forEach(item => item.className = 'fas fa-minus-circle fa-fw mr-2 text-muted');
+                upload.hidden = true;
+                buttons.hidden = false;
+                review.hidden = false;
+                retry.hidden = conflict;
+                list.hidden = !conflict;
+                (conflict ? list : retry).focus();
+            };
+
+            const showSuccess = (result) => {
+                setBusy(false);
+                title.textContent = 'Registro verificado';
+                message.textContent = result.message;
+                icon.className = 'fas fa-check-circle text-success';
+                checks.forEach(item => item.className = 'fas fa-check-circle fa-fw mr-2 text-success');
+                state.textContent = result.estado;
+                upload.hidden = true;
+                buttons.hidden = false;
+                retry.hidden = review.hidden = true;
+                list.hidden = false;
+                list.href = result.redirect;
+                list.focus();
+                window.setTimeout(() => window.location.assign(result.redirect), 2200);
+            };
+
+            const sendAction = (url, data) => {
+                const request = new XMLHttpRequest();
+                request.open('POST', url);
+                request.setRequestHeader('Accept', 'application/json');
+                request.responseType = 'json';
+                request.timeout = 120000;
+                message.textContent = 'Enviando la foto y los datos. Mantenga esta ventana abierta.';
+                request.upload.onprogress = (event) => {
+                    if (!event.lengthComputable) return;
+                    const percent = Math.round(event.loaded * 100 / event.total);
+                    bar.style.width = percent + '%';
+                    bar.setAttribute('aria-valuenow', percent);
+                    upload.hidden = false;
+                };
+                request.upload.onload = () => {
+                    upload.hidden = true;
+                    message.textContent = 'Verificando el evento y el estado del paquete. Espere la confirmación.';
+                    checks.forEach(item => item.className = 'fas fa-circle-notch fa-spin fa-fw mr-2 text-primary');
+                };
+                request.onabort = request.onerror = request.ontimeout = () => showError(
+                    'Se perdió la conexión o el servidor tardó en responder. Revise su conexión y vuelva a intentarlo.'
+                );
+                request.onload = () => {
+                    const result = request.response;
+                    if (request.status === 200 && result?.success === true && result.redirect && result.estado) {
+                        showSuccess(result);
+                    } else if (request.status === 401 || request.status === 419) {
+                        showError('La sesión venció. Vuelva a iniciar sesión y revise el listado.', true);
+                    } else if (request.status === 413) {
+                        showError('La foto es demasiado grande. Seleccione una más liviana.');
+                    } else if (request.status === 403) {
+                        showError('No tiene permiso para realizar esta acción.', true);
+                    } else {
+                        const errors = Object.values(result?.errors || {}).flat();
+                        showError(errors.join(' ') || 'No se recibió la confirmación. Vuelva a intentarlo.', request.status === 409);
+                    }
+                };
+                request.send(data);
+            };
+
+            const submitAction = async (button) => {
+                if (busy) return;
+                const form = button.form;
+                const file = Array.from(form.querySelectorAll('.foto-input')).find(input => input.files[0])?.files[0];
+                if (!file) {
+                    setStatus(form, 'Seleccione una foto de la cámara o de la galería antes de continuar.');
+                    return;
+                }
+
+                activeButton = button;
+                syncDescripcion();
+                setStatus(form, '');
+                showProgress('Preparando la foto. Mantenga esta ventana abierta.');
+                try {
+                    const photo = file.size > MAX_UPLOAD_BYTES ? await compressImage(file) : file;
+                    if (photo.size > MAX_UPLOAD_BYTES) {
+                        showError('La foto sigue siendo muy grande. Tome una foto de menor resolución.');
+                        return;
+                    }
+
+                    const data = new FormData(form);
+                    data.set('foto', photo, photo.name);
+                    sendAction(button.getAttribute('formaction') || form.action, data);
+                } catch (error) {
+                    showError('No se pudo preparar el envío. Revise la foto y vuelva a intentarlo.');
+                }
+            };
+
+            retry.addEventListener('click', () => submitAction(activeButton));
+
             document.querySelectorAll('.entrega-upload-form').forEach((form) => {
-                form.addEventListener('submit', async function(event) {
-                    if (form.dataset.compressed === '1') {
-                        return;
-                    }
-
-                    const deliveryDate = form.querySelector('[name="fecha_entrega"]');
-                    if (deliveryDate && !deliveryDate.value) {
-                        event.preventDefault();
-                        showFechaEntregaModal();
-                        return;
-                    }
-
-                    if (deliveryDate && deliveryDate.min && deliveryDate.value < deliveryDate.min) {
-                        event.preventDefault();
-                        showFechaEntregaModal(
-                            'La fecha de entrega no puede ser anterior al ultimo evento registrado.'
-                        );
-                        return;
-                    }
-
-                    if (deliveryDate && deliveryDate.max && deliveryDate.value > deliveryDate.max) {
-                        event.preventDefault();
-                        showFechaEntregaModal(
-                            'La fecha y hora de entrega no pueden ser posteriores al momento actual.'
-                        );
-                        return;
-                    }
-
-                    const fileInputs = Array.from(form.querySelectorAll('.foto-input'));
-                    const fileInput = fileInputs.find((input) => input.files && input.files[0]) || null;
-                    const sizeLabel = form.querySelector('.foto-size-label');
-                    const submitButton = form.querySelector('button[type="submit"]');
-                    const file = fileInput && fileInput.files ? fileInput.files[0] : null;
-
-                    if (!file) {
-                        event.preventDefault();
-                        setStatus(form, 'Selecciona Tomar fotografia o Galeria / Archivos antes de continuar.');
-                        return;
-                    }
-
-                    fileInputs.forEach((input) => {
-                        input.disabled = input !== fileInput;
-                    });
-
-                    if (file.size <= MAX_UPLOAD_BYTES) {
-                        return;
-                    }
-
+                form.addEventListener('submit', (event) => {
                     event.preventDefault();
-                    setStatus(form, 'Reduciendo foto antes de enviar...');
-
-                    try {
-                        const processedFile = await compressImage(file);
-
-                        if (processedFile.size > MAX_UPLOAD_BYTES) {
-                            setStatus(form, 'La foto sigue siendo muy grande. Toma una foto con menor resolucion.');
-                            return;
-                        }
-
-                        if (processedFile !== file && typeof DataTransfer !== 'undefined') {
-                            const transfer = new DataTransfer();
-                            transfer.items.add(processedFile);
-                            fileInput.files = transfer.files;
-                        }
-
-                        if (sizeLabel) {
-                            sizeLabel.textContent = 'Peso actual: ' + formatBytesToMb(processedFile.size);
-                        }
-
-                        form.dataset.compressed = '1';
-                        setStatus(form, 'Foto lista. Enviando...');
-
-                        if (submitButton) {
-                            submitButton.disabled = true;
-                        }
-
-                        form.submit();
-                    } catch (error) {
-                        setStatus(form, 'No se pudo optimizar la foto. Intenta con una imagen mas liviana.');
-                    }
+                    submitAction(event.submitter || form.querySelector('[type="submit"]'));
                 });
             });
         })();
