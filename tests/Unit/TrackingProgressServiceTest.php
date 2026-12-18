@@ -21,6 +21,25 @@ class TrackingProgressServiceTest extends TestCase
         $this->assertSame('En transito', $progress['status']);
     }
 
+    public function test_sitra_closed_national_dispatch_marks_national_transit_as_expedition(): void
+    {
+        $service = app(TrackingProgressService::class);
+
+        $openDispatch = $service->resolve([
+            (object) ['codigo_evento' => 700, 'nombre_evento' => 'Crear despacho nacional'],
+        ], 'EMS');
+        $closedDispatch = $service->resolve([
+            (object) ['codigo_evento' => 701, 'nombre_evento' => 'Cerrar despacho nacional'],
+            (object) ['codigo_evento' => 700, 'nombre_evento' => 'Crear despacho nacional'],
+            (object) ['codigo_evento' => 35, 'nombre_evento' => 'Enviar envio a ubicacion nacional (entrada)'],
+        ], 'EMS');
+
+        $this->assertSame(1, $openDispatch['current_index']);
+        $this->assertSame(2, $closedDispatch['current_index']);
+        $this->assertSame('Expedicion', $closedDispatch['steps'][$closedDispatch['current_index']]);
+        $this->assertSame('En transito', $closedDispatch['status']);
+    }
+
     public function test_national_delivery_event_marks_delivered(): void
     {
         $progress = app(TrackingProgressService::class)->resolve([

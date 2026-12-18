@@ -47,6 +47,12 @@ class TrackingProgressService
     ];
 
     /** @var array<int, int> */
+    private const SITRA_STAGES = [
+        // El cierre del despacho nacional indica el inicio del tránsito nacional.
+        701 => self::STAGE_EXPEDITION,
+    ];
+
+    /** @var array<int, int> */
     private const LOCAL_STAGES = [
         165 => self::STAGE_COURIER,
         181 => self::STAGE_DISPATCH,
@@ -95,12 +101,9 @@ class TrackingProgressService
             && $this->isCustomsReadyAtDestination((object) $latestEvent, $events);
         $pickupAtNonDestinationOffice = $latestEvent !== null
             && $this->isPickupAtNonDestinationOffice((object) $latestEvent, $events);
-        $pickupAtDestinationOffice = $latestEvent !== null
-            && $this->isPickupAtDestinationOffice((object) $latestEvent, $events);
         $pickupAvailable = $latestEvent !== null
             && (($this->isPickupAvailable((object) $latestEvent)
-                    && !$pickupAtNonDestinationOffice
-                    && (!$hasCustomsCounterFlow || $pickupAtDestinationOffice))
+                    && !$pickupAtNonDestinationOffice)
                 || $pickupReadyAtDestination);
         if ($pickupReadyAtDestination && !$isHeldByCustoms && !$customsActionRequired) {
             $isInCustoms = false;
@@ -246,6 +249,10 @@ class TrackingProgressService
     {
         $event = (object) $event;
         $upuCode = $this->numericValue($event->codigo_evento ?? null);
+        if ($upuCode !== null && array_key_exists($upuCode, self::SITRA_STAGES)) {
+            return self::SITRA_STAGES[$upuCode];
+        }
+
         if ($upuCode !== null && array_key_exists($upuCode, self::UPU_STAGES)) {
             return self::UPU_STAGES[$upuCode];
         }
@@ -452,32 +459,6 @@ class TrackingProgressService
         $office = trim(preg_replace('/\\s+/u', ' ', preg_replace('/[^a-z0-9]+/u', ' ', $office) ?? $office) ?? $office);
 
         return $destination !== '' && $office !== '' && !str_contains($office, $destination);
-    }
-
-    private function isPickupAtDestinationOffice(object $event, iterable $events): bool
-    {
-        if (!$this->isPickupAvailable($event)) {
-            return false;
-        }
-
-        $destination = '';
-        foreach ($events as $candidate) {
-            $value = trim((string) (((object) $candidate)->ciudad_destino ?? ''));
-            if ($value !== '' && !in_array($this->normalize($value), ['bo', 'bolivia', 'plurinational state of bolivia'], true)) {
-                $destination = $this->normalize($value);
-                break;
-            }
-        }
-
-        $office = $this->normalize((string) ($event->office ?? ''));
-        if ($destination === '' || $office === '') {
-            return false;
-        }
-
-        $destination = trim(preg_replace('/\s+/u', ' ', preg_replace('/[^a-z0-9]+/u', ' ', $destination) ?? $destination) ?? $destination);
-        $office = trim(preg_replace('/\s+/u', ' ', preg_replace('/[^a-z0-9]+/u', ' ', $office) ?? $office) ?? $office);
-
-        return $destination !== '' && $office !== '' && str_contains($office, $destination);
     }
 
     private function isCustomsReadyAtDestination(object $event, iterable $events): bool

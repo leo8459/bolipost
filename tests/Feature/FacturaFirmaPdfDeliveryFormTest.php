@@ -179,6 +179,56 @@ class FacturaFirmaPdfDeliveryFormTest extends TestCase
         $this->assertSame('Bs 25.00', $packages[0]['monto'] ?? null);
     }
 
+    public function test_delivery_form_includes_package_when_sitra_closes_national_dispatch(): void
+    {
+        config()->set('services.tracking_sqlserver.base_url', 'https://tracking.test/api/tracking/eventos');
+        config()->set('services.tracking_sqlserver.token', '');
+        config()->set('services.tracking_sqlserver.eventos_batch_url', '');
+        config()->set('services.tracking_sqlserver.fallback_base_url', '');
+        Http::preventStrayRequests();
+        Http::fake([
+            'https://tracking.test/api/tracking/eventos*' => Http::response([
+                'tipo' => 'tracking_eventos',
+                'existe_paquete' => true,
+                'resultado' => [[
+                    'codigo' => 'UU003145684DE',
+                    'eventos' => [
+                        [
+                            'codigo_evento' => 701,
+                            'nombre_evento' => 'Cerrar despacho nacional',
+                            'created_at' => '2026-10-16 20:04:29',
+                        ],
+                        [
+                            'codigo_evento' => 700,
+                            'nombre_evento' => 'Crear despacho nacional',
+                            'created_at' => '2026-10-16 19:37:52',
+                        ],
+                        [
+                            'codigo_evento' => 35,
+                            'nombre_evento' => 'Enviar envio a ubicacion nacional (entrada)',
+                            'created_at' => '2026-10-16 19:34:05',
+                        ],
+                    ],
+                ]],
+            ], 200),
+        ]);
+
+        $packages = $this->deliveryPackagesFromItems(collect([
+            (object) [
+                'codigo_paquete' => 'UU003145684DE',
+                'tipo' => 'EMS Internacional',
+                'peso' => 1.389,
+                'precio' => 10,
+            ],
+        ]));
+
+        $this->assertSame(['UU003145684DE'], array_column($packages, 'codigo'));
+        $this->assertSame('1.389 kg', $packages[0]['peso'] ?? null);
+        Http::assertSent(fn ($request) => $request->method() === 'GET'
+            && str_starts_with($request->url(), 'https://tracking.test/api/tracking/eventos')
+            && $request['codigo'] === 'UU003145684DE');
+    }
+
     public function test_delivery_form_uses_tracking_batch_endpoint_for_multiple_packages(): void
     {
         config()->set('services.tracking_sqlserver.base_url', 'https://tracking-primary.test/api/tracking/eventos');
