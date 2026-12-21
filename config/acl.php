@@ -313,6 +313,7 @@ return [
         'taller',
         'conductor',
         'empresa',
+        'postal_shopper',
     ],
 
     /*
@@ -332,6 +333,10 @@ return [
         'AUXILIAR URBANO' => 'auxiliar',
         'AUXILIAR URBANO 7' => 'auxiliar',
         'AUXILIAR TRATAMIENTO' => 'auxiliar',
+        'POSTALSHOPPER' => 'postal_shopper',
+        'postalshopper' => 'postal_shopper',
+        'postal shopper' => 'postal_shopper',
+        'postal-shopper' => 'postal_shopper',
     ],
 
     /*
@@ -393,6 +398,9 @@ return [
             'livewire.workshops',
             'feature.workshops.*',
             'workshops.*',
+        ],
+        'postal_shopper' => [
+            'postal-shopper.index',
         ],
         'conductor' => [
             'solicitudes-cambio.*',

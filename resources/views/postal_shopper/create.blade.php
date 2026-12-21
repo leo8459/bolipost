@@ -16,7 +16,7 @@
                 <a class="ps-header-back" href="{{ route('dashboard') }}">Volver</a>
             </div>
             <div class="card-body">
-                <form id="postalShopperForm" action="{{ route('internacional.postal-shopper.store') }}" method="POST">
+                <form id="postalShopperForm" action="{{ route('postal-shopper.store') }}" method="POST">
                     @csrf
                     <div class="ps-panel">
                         <div class="row">
@@ -62,7 +62,7 @@
     const excelInput=document.getElementById('psExcel'),importButton=document.getElementById('psImport');
     const csrf=form.querySelector('input[name="_token"]').value;
     const storageKey=@json('postalShopperPrelista:v1:user:'.$userId);
-    const importUrl=@json(route('internacional.postal-shopper.import'));
+    const importUrl=@json(route('postal-shopper.import'));
     const prelista=[];
     try {
         const saved=localStorage.getItem(storageKey);

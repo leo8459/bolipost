@@ -565,9 +565,9 @@ class AclPermissionRegistry
         'tarifa-contrato.tarifarios-aprobar' => ['feature.tarifa-contrato.save'],
         'tarifa-contrato.tarifarios-asignar' => ['feature.tarifa-contrato.save'],
         'internacional.section' => ['internacional.menu'],
-        'internacional.postal-shopper' => ['internacional.menu', 'internacional.postal-shopper'],
-        'internacional.postal-shopper.import' => ['internacional.menu', 'internacional.postal-shopper'],
-        'internacional.postal-shopper.store' => ['internacional.menu', 'internacional.postal-shopper'],
+        'postal-shopper.index' => ['postal-shopper.index'],
+        'postal-shopper.import' => ['postal-shopper.index'],
+        'postal-shopper.store' => ['postal-shopper.index'],
         'internacional.warehouse' => ['internacional.menu'],
         'internacional.sacas' => ['internacional.menu'],
         'internacional.sacas.operate' => ['internacional.menu'],
@@ -2095,7 +2095,7 @@ class AclPermissionRegistry
             'internacional.menu.rezago-devoluciones' => 'Submenú: Rezago y devoluciones',
             'internacional.menu.todos-paquetes' => 'Submenú: Todos los paquetes',
             'internacional.menu.entregados-oficina' => 'Submenú: Entregados en la oficina',
-            'internacional.postal-shopper' => 'Acceso: Postal Shopper',
+            'postal-shopper.index' => 'Acceso: Postal Shopper',
             'eventos-postal-shopper.index' => 'Acceso: Eventos Postal Shopper',
             'mis-ventas.kardex' => 'Ventana: Kardex personal',
             'mis-ventas.kardex-regional' => 'Ventana: Kardex por Sucursal',
@@ -2560,7 +2560,7 @@ class AclPermissionRegistry
             'internacional.menu.rezago-devoluciones' => 'Permite consultar rezago y devoluciones internacionales.',
             'internacional.menu.todos-paquetes' => 'Permite consultar todos los paquetes internacionales asociados a la oficina.',
             'internacional.menu.entregados-oficina' => 'Permite consultar paquetes entregados en la oficina.',
-            'internacional.postal-shopper' => 'Permite abrir Postal Shopper y registrar envíos en su prelista.',
+            'postal-shopper.index' => 'Permite abrir Postal Shopper, registrar envíos en su prelista y cargar manifiestos Excel.',
             'paquetes-ems.todos' => 'Controla el acceso al listado de consulta de EMS, contratos y Delivery Express.',
             'delivery-express.paquetes-faro.index' => 'Permite consultar el resumen, filtrar envios y ver los detalles y facturas de Faro en Control de paquetes.',
             'control-paquetes.contratos.index' => 'Permite consultar el resumen, filtrar envios y ver los detalles de Contratos en Control de paquetes.',
@@ -2836,13 +2836,14 @@ class AclPermissionRegistry
         }
 
         // These technical route permissions are superseded by the explicit
-        // Internacional menu + submenu ACL. Keeping them assignable in the
-        // role matrix would suggest they grant access on their own.
+        // module ACL. Keeping them assignable in the role matrix would
+        // suggest they grant access on their own.
         if (
             in_array($permissionName, [
                 'internacional.section',
                 'internacional.warehouse',
-                'internacional.postal-shopper.import',
+                'postal-shopper.import',
+                'postal-shopper.store',
                 'internacional.sacas',
                 'internacional.inbound.create',
                 'internacional.destination.create',

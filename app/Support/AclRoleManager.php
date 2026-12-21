@@ -4,6 +4,7 @@ namespace App\Support;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Spatie\Permission\Models\Permission;
 use Spatie\Permission\Models\Role;
 use Spatie\Permission\PermissionRegistrar;
 
@@ -30,6 +31,14 @@ class AclRoleManager
     {
         $permissionNames = AclPermissionRegistry::syncPermissions();
         $guardName = (string) config('auth.defaults.guard', 'web');
+        Permission::query()
+            ->where('guard_name', $guardName)
+            ->whereIn('name', [
+                'internacional.postal-shopper',
+                'internacional.postal-shopper.import',
+                'internacional.postal-shopper.store',
+            ])
+            ->delete();
         $superAdminRole = (string) config('acl.super_admin_role', 'administrador');
         $defaultRoles = self::canonicalRoleNames();
         $templates = (array) config('acl.role_templates', []);
@@ -61,6 +70,17 @@ class AclRoleManager
                 if ($currentPermissions !== $expectedPermissions) {
                     $role->syncPermissions($resolvedPermissions);
                 }
+                continue;
+            }
+
+            // Postal Shopper is a dedicated operational role. Keep its page
+            // permission in place even when the role already has other
+            // permissions assigned manually.
+            if ($roleName === 'postal_shopper') {
+                if ($resolvedPermissions !== []) {
+                    $role->givePermissionTo($resolvedPermissions);
+                }
+
                 continue;
             }
 

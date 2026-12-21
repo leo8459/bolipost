@@ -1047,10 +1047,10 @@ $config = [
                 ],
                 [
                     'text' => 'Postal Shopper',
-                    'url' => 'internacional/postal-shopper',
+                    'url' => 'postal-shopper',
                     'icon' => 'fas fa-globe-americas',
-                    'can' => 'internacional.postal-shopper',
-                    'active' => ['internacional/postal-shopper*'],
+                    'can' => 'postal-shopper.index',
+                    'active' => ['postal-shopper*'],
                 ],
                 [
                     'text' => 'ALMACEN EMS',
@@ -1216,13 +1216,6 @@ $config = [
                     'icon' => 'fas fa-check-circle',
                     'can' => 'internacional.menu.entregados-oficina',
                     'active' => ['internacional/almacen/entregados'],
-                ],
-                [
-                    'text' => 'Postal Shopper',
-                    'url' => 'internacional/postal-shopper',
-                    'icon' => 'fas fa-box',
-                    'can' => 'internacional.postal-shopper',
-                    'active' => ['internacional/postal-shopper*'],
                 ],
             ],
         ],

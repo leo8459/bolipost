@@ -754,12 +754,13 @@ Route::middleware(['auth', 'internal.only', 'route.permission'])->group(function
     Route::get('/todos-paquetes', [TodosPaquetesController::class, 'index'])->name('todos-paquetes.index');
     Route::redirect('/paquetes-ips', '/ips', 301)->name('paquetes-ips.index');
     Route::get('/ips', [PaquetesIpsController::class, 'index'])->name('ips.index')->block(120, 10);
-    Route::get('/internacional/postal-shopper', [PostalShopperController::class, 'create'])
-        ->middleware('international.menu-access')->name('internacional.postal-shopper');
-    Route::post('/internacional/postal-shopper/importar', [PostalShopperController::class, 'import'])
-        ->middleware('international.menu-access')->name('internacional.postal-shopper.import');
-    Route::post('/internacional/postal-shopper', [PostalShopperController::class, 'store'])
-        ->middleware('international.menu-access')->name('internacional.postal-shopper.store')->block(120, 10);
+    Route::redirect('/internacional/postal-shopper', '/postal-shopper');
+    Route::get('/postal-shopper', [PostalShopperController::class, 'create'])
+        ->middleware('can:postal-shopper.index')->name('postal-shopper.index');
+    Route::post('/postal-shopper/importar', [PostalShopperController::class, 'import'])
+        ->middleware('can:postal-shopper.index')->name('postal-shopper.import');
+    Route::post('/postal-shopper', [PostalShopperController::class, 'store'])
+        ->middleware('can:postal-shopper.index')->name('postal-shopper.store')->block(120, 10);
     Route::get('/internacional/sacas/{paso}', [PaquetesIpsController::class, 'receptacleWorkbench'])
         ->where('paso', 'recibir|abrir')->middleware('international.menu-access')->name('internacional.sacas');
     Route::post('/internacional/sacas/{paso}/operar', [PaquetesIpsController::class, 'operateReceptacle'])

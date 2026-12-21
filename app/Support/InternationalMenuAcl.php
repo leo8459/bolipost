@@ -20,7 +20,6 @@ class InternationalMenuAcl
     public const SUBMENU_RETURNS = 'internacional.menu.rezago-devoluciones';
     public const SUBMENU_ALL_PACKAGES = 'internacional.menu.todos-paquetes';
     public const SUBMENU_DELIVERED_AT_OFFICE = 'internacional.menu.entregados-oficina';
-    public const SUBMENU_POSTAL_SHOPPER = 'internacional.postal-shopper';
 
     /** @return array<string, string> */
     public static function submenuPermissions(): array
@@ -35,7 +34,6 @@ class InternationalMenuAcl
             'returns' => self::SUBMENU_RETURNS,
             'all-packages' => self::SUBMENU_ALL_PACKAGES,
             'delivered-at-office' => self::SUBMENU_DELIVERED_AT_OFFICE,
-            'postal-shopper' => self::SUBMENU_POSTAL_SHOPPER,
         ];
     }
 
@@ -83,10 +81,6 @@ class InternationalMenuAcl
 
         if ($routeName === 'internacional.sacas' || str_starts_with($routeName, 'internacional.sacas.')) {
             return self::SUBMENU_RECEIVE_SACK;
-        }
-
-        if (str_starts_with($routeName, 'internacional.postal-shopper')) {
-            return self::SUBMENU_POSTAL_SHOPPER;
         }
 
         if (in_array($routeName, [

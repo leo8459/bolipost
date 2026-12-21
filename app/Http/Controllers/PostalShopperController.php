@@ -41,7 +41,7 @@ class PostalShopperController extends Controller
         $destinos = self::DESTINOS;
         $userId = (int) $user->id;
 
-        return view('internacional.postal-shopper', compact('origen', 'destinos', 'userId'));
+        return view('postal_shopper.create', compact('origen', 'destinos', 'userId'));
     }
 
     public function import(Request $request): JsonResponse
