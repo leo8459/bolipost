@@ -89,6 +89,18 @@ class ContratoCodigoServiceTest extends TestCase
         $this->assertSame(90501, $service->reservarSiguiente('0003'));
     }
 
+    public function test_la_letra_del_codigo_cambia_con_el_anio(): void
+    {
+        $service = app(ContratoCodigoService::class);
+
+        $this->assertSame('C0001A00001BO', $service->construirCodigo('0001', 1, 2026));
+        $this->assertSame('C0001B00001BO', $service->construirCodigo('0001', 1, 2027));
+        $this->assertSame('C0001C00001BO', $service->construirCodigo('0001', 1, 2028));
+
+        $this->travelTo(\Illuminate\Support\Carbon::create(2027, 1, 1));
+        $this->assertSame('C0001B00001BO', $service->construirCodigo('0001', 1));
+    }
+
     public function test_la_base_de_datos_rechaza_codigos_de_contrato_duplicados(): void
     {
         DB::table('paquetes_contrato')->insert([

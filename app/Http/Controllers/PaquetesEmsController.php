@@ -2834,7 +2834,7 @@ class PaquetesEmsController extends Controller
             return (int) $empresaIdPorCodigo;
         }
 
-        if (preg_match('/^C([A-Z0-9]+)A\d{5}BO$/', $codigoNormalizado, $matches)) {
+        if (preg_match('/^C([A-Z0-9]+)[A-Z]\d{5}BO$/', $codigoNormalizado, $matches)) {
             $codigoCliente = strtoupper(trim((string) ($matches[1] ?? '')));
             if ($codigoCliente !== '') {
                 $empresaIdPorCliente = Empresa::query()

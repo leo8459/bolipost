@@ -59,21 +59,23 @@ class ContratoCodigoService
         });
     }
 
-    public function construirCodigo(string $codigoCliente, int $correlativo): string
+    public function construirCodigo(string $codigoCliente, int $correlativo, ?int $year = null): string
     {
-        return 'C'.$this->normalizarCodigoCliente($codigoCliente).'A'.str_pad((string) $correlativo, 5, '0', STR_PAD_LEFT).'BO';
+        $year ??= now()->year;
+
+        return 'C'.$this->normalizarCodigoCliente($codigoCliente).$this->letraDelAnio($year).str_pad((string) $correlativo, 5, '0', STR_PAD_LEFT).'BO';
     }
 
     public function sincronizarDesdeCodigo(string $codigo): void
     {
         $codigo = strtoupper(trim($codigo));
 
-        if (! preg_match('/^C(.+)A(\d+)BO$/', $codigo, $matches)) {
+        if (! preg_match('/^C(.+)([A-Z])(\d+)BO$/', $codigo, $matches)) {
             return;
         }
 
         $cliente = $this->normalizarCodigoCliente($matches[1]);
-        $correlativo = (int) $matches[2];
+        $correlativo = (int) $matches[3];
 
         if ($cliente === '' || $correlativo < 1) {
             return;
@@ -115,10 +117,17 @@ class ContratoCodigoService
         return preg_replace('/\s+/', '', $cliente) ?: '';
     }
 
+    private function letraDelAnio(int $year): string
+    {
+        $offset = max(0, $year - 2026);
+
+        return chr(ord('A') + ($offset % 26));
+    }
+
     private function maximoExistente(string $cliente): int
     {
-        $prefix = 'C'.$cliente.'A';
-        $pattern = '/^C'.preg_quote($cliente, '/').'A(\d+)BO$/';
+        $prefix = 'C'.$cliente;
+        $pattern = '/^C'.preg_quote($cliente, '/').'[A-Z](\d+)BO$/';
         $maximo = 0;
 
         $codigosReservados = CodigoEmpresa::query()

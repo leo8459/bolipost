@@ -371,7 +371,12 @@
                     <h5 class="mb-1">Crear contrato</h5>
                     <p class="hint-text mb-0" style="color:#dbe2ff;">Formulario simplificado para uso rapido</p>
                 </div>
-                <a href="{{ route('paquetes-contrato.index', [], false) }}" class="btn btn-light btn-sm">Volver</a>
+                <div class="top-actions">
+                    <a href="{{ asset('videos/empresa-presentacion.mp4') }}" target="_blank" rel="noopener noreferrer" class="btn btn-warning btn-sm">
+                        <i class="fas fa-play-circle mr-1" aria-hidden="true"></i> Ver video tutorial
+                    </a>
+                    <a href="{{ route('paquetes-contrato.index', [], false) }}" class="btn btn-light btn-sm">Volver</a>
+                </div>
             </div>
 
             <div class="card-body">
