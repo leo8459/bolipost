@@ -679,8 +679,9 @@
         const form = document.getElementById('formContratoCreate');
         if (!form) return;
 
-        const userId = @json((string) (auth()->id() ?? 'guest'));
-        const storageKeyBase = `paquetes_contrato_envios_frecuentes_${userId}`;
+        const buscarEnviosFrecuentesUrl = @json($buscarEnviosFrecuentesUrl);
+        const guardarEnvioFrecuenteUrl = @json($guardarEnvioFrecuenteUrl);
+        const csrfToken = form.querySelector('input[name="_token"]')?.value || '';
         const statusBox = document.getElementById('envioFrecuenteStatus');
         const savedModal = document.getElementById('envioFrecuenteSavedModal');
         const copiasGuiaModal = document.getElementById('copiasGuiaModal');
@@ -737,6 +738,8 @@
             'provincia'
         ];
         let enviandoContrato = false;
+        let frecuentesSearchRequest = 0;
+        let frecuentesSearchController = null;
 
         const mostrarCreandoPaquete = () => {
             if (!creandoPaqueteOverlay) return;
@@ -926,43 +929,12 @@
                 }
             }
         };
-        const normalizeText = (value) => String(value || '').trim().toUpperCase();
         const escapeHtml = (value) => String(value || '')
             .replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#039;');
-        const storageKeyForTipo = (tipoEnvio = getTipoEnvio()) => {
-            const normalized = String(tipoEnvio || '').trim().toLowerCase();
-            return normalized !== '' ? `${storageKeyBase}_${normalized}` : '';
-        };
-
-        const getFrecuentes = (tipoEnvio = getTipoEnvio()) => {
-            const storageKey = storageKeyForTipo(tipoEnvio);
-            if (storageKey === '') {
-                return [];
-            }
-
-            try {
-                const raw = localStorage.getItem(storageKey);
-                const parsed = raw ? JSON.parse(raw) : [];
-                return Array.isArray(parsed) ? parsed : [];
-            } catch (error) {
-                console.error(error);
-                return [];
-            }
-        };
-
-        const saveFrecuentes = (items, tipoEnvio = getTipoEnvio()) => {
-            const storageKey = storageKeyForTipo(tipoEnvio);
-            if (storageKey === '') {
-                return;
-            }
-
-            localStorage.setItem(storageKey, JSON.stringify(items));
-        };
-
         const getFieldValue = (name) => {
             if (name === 'tipo_envio') {
                 return getTipoEnvio();
@@ -991,37 +963,21 @@
         };
 
         const hideDropdown = () => {
+            frecuentesSearchRequest += 1;
+            frecuentesSearchController?.abort();
             if (!dropdown) return;
             dropdown.innerHTML = '';
             dropdown.style.display = 'none';
         };
 
-        const showSuggestions = (query) => {
+        const renderSuggestions = (frecuentes) => {
             if (!dropdown || !remitenteInput) return;
-            const tipoEnvio = getTipoEnvio();
-            if (!tipoEnvio) {
+            if (!Array.isArray(frecuentes) || frecuentes.length === 0) {
                 hideDropdown();
                 return;
             }
 
-            const frecuentes = getFrecuentes(tipoEnvio);
-            const term = String(query || '').trim().toLowerCase();
-
-            if (term.length === 0) {
-                hideDropdown();
-                return;
-            }
-
-            const filtered = frecuentes
-                .filter((item) => String(item.nombre_r || '').toLowerCase().includes(term))
-                .slice(0, 8);
-
-            if (filtered.length === 0) {
-                hideDropdown();
-                return;
-            }
-
-            dropdown.innerHTML = filtered.map((item, index) => `
+            dropdown.innerHTML = frecuentes.map((item, index) => `
                 <button type="button" class="frecuente-item" data-index="${index}">
                     <div><strong>${escapeHtml(item.nombre_r || '-')}</strong></div>
                     <small>Destinatario: ${escapeHtml(item.nombre_d || '-')}</small>
@@ -1035,13 +991,54 @@
             buttons.forEach((button) => {
                 button.addEventListener('click', () => {
                     const idx = Number(button.getAttribute('data-index'));
-                    const selected = filtered[idx];
+                    const selected = frecuentes[idx];
                     if (!selected) return;
                     fillForm(selected);
                     hideDropdown();
                     setStatus('Envio frecuente cargado.', 'info');
                 });
             });
+        };
+
+        const showSuggestions = async (query) => {
+            if (!dropdown || !remitenteInput) return;
+            const tipoEnvio = getTipoEnvio();
+            const term = String(query || '').trim();
+            if (!tipoEnvio || term.length === 0) {
+                hideDropdown();
+                return;
+            }
+
+            frecuentesSearchController?.abort();
+            frecuentesSearchController = new AbortController();
+            const requestId = ++frecuentesSearchRequest;
+            const params = new URLSearchParams({ q: term, tipo_envio: tipoEnvio });
+
+            try {
+                const response = await fetch(`${buscarEnviosFrecuentesUrl}?${params.toString()}`, {
+                    credentials: 'same-origin',
+                    signal: frecuentesSearchController.signal,
+                    headers: {
+                        'Accept': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                    },
+                });
+                if (!response.ok) throw new Error('No se pudieron consultar los envios frecuentes.');
+
+                const payload = await response.json();
+                if (requestId !== frecuentesSearchRequest
+                    || getTipoEnvio() !== tipoEnvio
+                    || remitenteInput.value.trim() !== term) {
+                    return;
+                }
+
+                renderSuggestions(payload.data || []);
+            } catch (error) {
+                if (error.name !== 'AbortError') {
+                    console.error(error);
+                    if (requestId === frecuentesSearchRequest) hideDropdown();
+                }
+            }
         };
 
         if (remitenteInput) {
@@ -1257,7 +1254,7 @@
         }
 
         if (saveBtn) {
-            saveBtn.addEventListener('click', () => {
+            saveBtn.addEventListener('click', async () => {
                 const payload = {};
                 fields.forEach((name) => {
                     payload[name] = getFieldValue(name);
@@ -1273,21 +1270,33 @@
                     return;
                 }
 
+                saveBtn.disabled = true;
                 try {
-                    const frecuentes = getFrecuentes(payload.tipo_envio);
-                    const key = `${normalizeText(payload.nombre_r)}|${normalizeText(payload.nombre_d)}`;
-
-                    const withoutCurrent = frecuentes.filter((item) => {
-                        const currentKey = `${normalizeText(item.nombre_r)}|${normalizeText(item.nombre_d)}`;
-                        return currentKey !== key;
+                    const response = await fetch(guardarEnvioFrecuenteUrl, {
+                        method: 'POST',
+                        credentials: 'same-origin',
+                        headers: {
+                            'Accept': 'application/json',
+                            'Content-Type': 'application/json',
+                            'X-CSRF-TOKEN': csrfToken,
+                            'X-Requested-With': 'XMLHttpRequest',
+                        },
+                        body: JSON.stringify(payload),
                     });
+                    const result = await response.json();
+                    if (!response.ok) {
+                        const validationErrors = result?.errors
+                            ? Object.values(result.errors).flat().join(' ')
+                            : '';
+                        throw new Error(validationErrors || result?.message || 'No se pudo guardar el envio frecuente.');
+                    }
 
-                    withoutCurrent.unshift(payload);
-                    saveFrecuentes(withoutCurrent.slice(0, 100), payload.tipo_envio);
                     showSavedModal();
                 } catch (error) {
                     console.error(error);
-                    setStatus('No se pudo guardar el envio frecuente en cache local.', 'danger');
+                    setStatus(error.message || 'No se pudo guardar el envio frecuente.', 'danger');
+                } finally {
+                    saveBtn.disabled = false;
                 }
             });
         }

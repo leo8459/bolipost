@@ -6,6 +6,7 @@ use App\Exports\Cn33DespachoExport;
 use App\Exports\ContratoCn33Export;
 use App\Models\CodigoEmpresa;
 use App\Models\Empresa;
+use App\Models\EnvioContratoFrecuente;
 use App\Models\Estado;
 use App\Models\PaqueteEms;
 use App\Models\Recojo;
@@ -636,7 +637,87 @@ class RecojoController extends Controller
             'canContratoCreateSubmit' => $this->canSubmitContratoCreate($user),
             'canContratoCreateFrecuente' => $this->canManageContratoFrecuente($user),
             'servicioIdaVueltaHabilitado' => (bool) Empresa::query()->whereKey($user->empresa_id)->value('servicio_ida_vuelta'),
+            'buscarEnviosFrecuentesUrl' => route('paquetes-contrato.envios-frecuentes.search', [], false),
+            'guardarEnvioFrecuenteUrl' => route('paquetes-contrato.envios-frecuentes.store', [], false),
         ]);
+    }
+
+    public function buscarEnviosFrecuentes(Request $request)
+    {
+        $user = $request->user();
+        abort_unless($user && $this->canSubmitContratoCreate($user), 403);
+
+        $filters = $request->validate([
+            'q' => ['required', 'string', 'min:1', 'max:255'],
+            'tipo_envio' => ['required', Rule::in(['periurbano', 'departamental', 'provincial'])],
+        ]);
+
+        $term = mb_strtolower(trim((string) $filters['q']), 'UTF-8');
+        $envios = EnvioContratoFrecuente::query()
+            ->where('user_id', (int) $user->id)
+            ->where('tipo_envio', $filters['tipo_envio'])
+            ->whereRaw('LOWER(nombre_r) LIKE ?', ['%'.$term.'%'])
+            ->orderByDesc('id')
+            ->limit(100)
+            ->get()
+            ->unique(fn (EnvioContratoFrecuente $envio) => implode('|', [
+                mb_strtoupper(trim((string) $envio->nombre_r), 'UTF-8'),
+                trim((string) $envio->telefono_r),
+                mb_strtoupper(trim((string) $envio->nombre_d), 'UTF-8'),
+                trim((string) $envio->telefono_d),
+                mb_strtoupper(trim((string) $envio->destino), 'UTF-8'),
+                mb_strtoupper(trim((string) $envio->provincia), 'UTF-8'),
+                mb_strtoupper(trim((string) $envio->direccion_d), 'UTF-8'),
+            ]))
+            ->take(8)
+            ->map(fn (EnvioContratoFrecuente $envio) => [
+                'tipo_envio' => $envio->tipo_envio,
+                'nombre_r' => $envio->nombre_r,
+                'telefono_r' => $envio->telefono_r,
+                'contenido' => $envio->contenido,
+                'direccion_r' => $envio->direccion_r,
+                'cantidad' => $envio->cantidad,
+                'peso' => $envio->peso,
+                'nombre_d' => $envio->nombre_d,
+                'telefono_d' => $envio->telefono_d,
+                'destino' => $envio->destino,
+                'direccion' => $envio->direccion_d,
+                'provincia' => $envio->provincia,
+            ])
+            ->values();
+
+        return response()->json(['data' => $envios]);
+    }
+
+    public function guardarEnvioFrecuente(Request $request)
+    {
+        $user = $request->user();
+        abort_unless($user && $this->canManageContratoFrecuente($user), 403);
+
+        $request->merge([
+            'destino' => $this->normalizeDepartamentoContrato((string) $request->input('destino', '')),
+        ]);
+
+        $rules = $this->storeRules();
+        $rules['tipo_envio'] = ['required', Rule::in(['periurbano', 'departamental', 'provincial'])];
+        $rules['provincia'] = [
+            'nullable',
+            'string',
+            'max:255',
+            Rule::requiredIf(strtolower(trim((string) $request->input('tipo_envio'))) === 'provincial'),
+        ];
+        $data = $request->validate($rules, array_merge($this->storeValidationMessages(), [
+            'tipo_envio.required' => 'Debe seleccionar el tipo de envio.',
+            'tipo_envio.in' => 'El tipo de envio seleccionado no es valido.',
+            'provincia.required' => 'La provincia es obligatoria cuando el tipo de envio es PROVINCIAL.',
+        ]), $this->storeValidationAttributes());
+
+        $envio = $this->crearRegistroEnvioFrecuente($data, $user);
+
+        return response()->json([
+            'message' => 'Envio frecuente guardado correctamente.',
+            'id' => (int) $envio->id,
+        ], 201);
     }
 
     public function createConTarifa()
@@ -942,6 +1023,7 @@ class RecojoController extends Controller
         try {
             [$contrato, $contratoVuelta] = DB::transaction(function () use ($data, $user) {
                 $contratoIda = $this->createContratoDesdePayload($data, $user);
+                $this->crearRegistroEnvioFrecuente($data, $user, $contratoIda);
                 $contratoRegreso = null;
 
                 if ((bool) ($data['ida_vuelta'] ?? false)) {
@@ -960,6 +1042,7 @@ class RecojoController extends Controller
                         'destino' => $contratoIda->origen,
                         'provincia' => $contratoIda->provincia_origen,
                     ]);
+                    $this->crearRegistroEnvioFrecuente($datosRegreso, $user, $contratoRegreso);
                 }
 
                 return [$contratoIda, $contratoRegreso];
@@ -1704,6 +1787,41 @@ class RecojoController extends Controller
             'peso' => 'nullable|numeric|min:0',
             'numero_copias' => 'nullable|integer|min:1|max:3',
         ];
+    }
+
+    protected function crearRegistroEnvioFrecuente(array $data, User $user, ?Recojo $contrato = null): EnvioContratoFrecuente
+    {
+        $payload = $contrato ? [
+            'tipo_envio' => $data['tipo_envio'] ?? '',
+            'nombre_r' => $contrato->nombre_r,
+            'telefono_r' => $contrato->telefono_r,
+            'contenido' => $contrato->contenido,
+            'direccion_r' => $contrato->direccion_r,
+            'cantidad' => $contrato->cantidad,
+            'peso' => $contrato->peso,
+            'nombre_d' => $contrato->nombre_d,
+            'telefono_d' => $contrato->telefono_d,
+            'destino' => $contrato->destino,
+            'direccion' => $contrato->direccion_d,
+            'provincia' => $contrato->provincia,
+        ] : $data;
+
+        return EnvioContratoFrecuente::query()->create([
+            'user_id' => (int) $user->id,
+            'paquetes_contrato_id' => $contrato?->id,
+            'tipo_envio' => strtolower(trim((string) $payload['tipo_envio'])),
+            'nombre_r' => strtoupper(trim((string) $payload['nombre_r'])),
+            'telefono_r' => trim((string) $payload['telefono_r']),
+            'contenido' => trim((string) $payload['contenido']),
+            'direccion_r' => strtoupper(trim((string) $payload['direccion_r'])),
+            'cantidad' => (int) $payload['cantidad'],
+            'peso' => isset($payload['peso']) && $payload['peso'] !== '' ? $payload['peso'] : null,
+            'nombre_d' => strtoupper(trim((string) $payload['nombre_d'])),
+            'telefono_d' => trim((string) $payload['telefono_d']),
+            'destino' => strtoupper(trim((string) $payload['destino'])),
+            'direccion_d' => strtoupper(trim((string) $payload['direccion'])),
+            'provincia' => ! empty($payload['provincia']) ? strtoupper(trim((string) $payload['provincia'])) : null,
+        ]);
     }
 
     protected function createContratoDesdePayload(array $data, User $user, array $ruta = []): Recojo

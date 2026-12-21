@@ -410,6 +410,10 @@ Route::get('/mis-ventas/{cart}/ticket', [MisVentasController::class, 'ticket'])
     ->middleware(['auth', 'internal.only', 'verified'])
     ->name('mis-ventas.ticket');
 Route::middleware(['auth', 'internal.only', 'verified'])->group(function () {
+    Route::get('/paquetes-contrato/envios-frecuentes', [RecojoController::class, 'buscarEnviosFrecuentes'])
+        ->name('paquetes-contrato.envios-frecuentes.search');
+    Route::post('/paquetes-contrato/envios-frecuentes', [RecojoController::class, 'guardarEnvioFrecuente'])
+        ->name('paquetes-contrato.envios-frecuentes.store');
     Route::post('/empresa/solicitud-llenado/responder', [EmpresaSolicitudLlenadoController::class, 'respond'])
         ->name('empresa.solicitud-llenado.responder');
     Route::get('/alertas-empresa/{alertaEmpresa}/portada', [AlertaEmpresaController::class, 'portada'])
