@@ -218,22 +218,22 @@ class PaqueteContactoApiController extends Controller
             $query->select([
                 DB::raw("'{$type}' as tipo"),
                 $config['table'].'.id',
-                $this->textColumn($config['code'], 'codigo'),
-                $this->textColumn($config['origin'], 'origen'),
-                $this->textColumn($config['destination'], 'destino'),
-                $this->textColumn($config['state_key'], 'estado_id'),
+                $this->textColumn($this->qualifiedPackageColumn($config['table'], $config['code']), 'codigo'),
+                $this->textColumn($this->qualifiedPackageColumn($config['table'], $config['origin']), 'origen'),
+                $this->textColumn($this->qualifiedPackageColumn($config['table'], $config['destination']), 'destino'),
+                $this->textColumn($this->qualifiedPackageColumn($config['table'], $config['state_key']), 'estado_id'),
                 $this->textColumn('estados.nombre_estado', 'estado'),
-                $this->textColumn($config['sender_name'], 'nombre_remitente'),
-                $this->textColumn($config['sender_phone'], 'telefono_remitente'),
-                $this->textColumn($config['recipient_name'], 'nombre_destinatario'),
-                $this->textColumn($config['recipient_phone'], 'telefono_destinatario'),
-                $this->textColumn($config['recipient_address'], 'direccion_destinatario'),
+                $this->textColumn($this->qualifiedPackageColumn($config['table'], $config['sender_name']), 'nombre_remitente'),
+                $this->textColumn($this->qualifiedPackageColumn($config['table'], $config['sender_phone']), 'telefono_remitente'),
+                $this->textColumn($this->qualifiedPackageColumn($config['table'], $config['recipient_name']), 'nombre_destinatario'),
+                $this->textColumn($this->qualifiedPackageColumn($config['table'], $config['recipient_phone']), 'telefono_destinatario'),
+                $this->textColumn($this->qualifiedPackageColumn($config['table'], $config['recipient_address']), 'direccion_destinatario'),
                 $emailColumn,
                 $config['table'].'.created_at',
             ]);
 
             if ($codigo !== null && trim($codigo) !== '') {
-                $query->where($config['code'], 'like', '%'.trim($codigo).'%');
+                $query->where($config['table'].'.'.$config['code'], 'like', '%'.trim($codigo).'%');
             }
 
             return $query;
@@ -303,6 +303,11 @@ class PaqueteContactoApiController extends Controller
             ->implode('.');
 
         return DB::raw('CAST('.$qualifiedColumn.' AS TEXT) as '.$alias);
+    }
+
+    private function qualifiedPackageColumn(string $table, ?string $column): ?string
+    {
+        return $column === null ? null : $table.'.'.$column;
     }
 
     /**

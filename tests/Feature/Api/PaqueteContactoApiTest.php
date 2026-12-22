@@ -47,6 +47,13 @@ class PaqueteContactoApiTest extends TestCase
         $this->createPackageTable('paquetes_ems', [
             'codigo', 'origen', 'ciudad', 'estado_id', 'nombre_remitente', 'telefono_remitente', 'nombre_destinatario', 'telefono_destinatario', 'direccion', 'correo_electronico',
         ]);
+        Schema::create('paquetes_ems_formulario', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('paquete_ems_id');
+            $table->string('codigo')->nullable();
+            $table->string('correo_electronico')->nullable();
+            $table->timestamps();
+        });
         $this->createPackageTable('paquetes_ordi', [
             'codigo', 'ciudad', 'fk_estado', 'destinatario', 'telefono', 'zona',
         ]);
@@ -85,13 +92,20 @@ class PaqueteContactoApiTest extends TestCase
             'direccion_d' => 'Av. Blanco Galindo 123',
             'created_at' => $now->copy()->subMinutes(4), 'updated_at' => $now,
         ]);
-        DB::table('paquetes_ems')->insert([
+        $emsId = DB::table('paquetes_ems')->insertGetId([
             'codigo' => 'EMS-1', 'nombre_remitente' => 'Remitente EMS', 'telefono_remitente' => '70000004',
             'nombre_destinatario' => 'Destino EMS', 'telefono_destinatario' => '70000005',
             'origen' => 'ORURO', 'ciudad' => 'TARIJA', 'estado_id' => $estadoId,
             'direccion' => 'Calle Bolivar 456',
             'correo_electronico' => 'destino@example.com',
             'created_at' => $now->copy()->subMinutes(3), 'updated_at' => $now,
+        ]);
+        DB::table('paquetes_ems_formulario')->insert([
+            'paquete_ems_id' => $emsId,
+            'codigo' => 'FORM-EMS-1',
+            'correo_electronico' => 'formulario@example.com',
+            'created_at' => $now,
+            'updated_at' => $now,
         ]);
         DB::table('paquetes_ordi')->insert([
             'codigo' => 'ORDI-1', 'destinatario' => 'Destino Ordinario', 'telefono' => '70000006',
