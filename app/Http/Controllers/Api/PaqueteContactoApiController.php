@@ -212,23 +212,25 @@ class PaqueteContactoApiController extends Controller
         $queries = collect($types)->map(function (string $type) use ($codigo): Builder {
             $config = self::RESOURCES[$type];
             $query = DB::table($config['table'])
-                ->leftJoin('estados', $config['table'].'.'.$config['state_key'], '=', 'estados.id')
-                ->select([
-                    DB::raw("'{$type}' as tipo"),
-                    $config['table'].'.id',
-                    $this->textColumn($config['code'], 'codigo'),
-                    $this->textColumn($config['origin'], 'origen'),
-                    $this->textColumn($config['destination'], 'destino'),
-                    $this->textColumn($config['state_key'], 'estado_id'),
-                    $this->textColumn('estados.nombre_estado', 'estado'),
-                    $this->textColumn($config['sender_name'], 'nombre_remitente'),
-                    $this->textColumn($config['sender_phone'], 'telefono_remitente'),
-                    $this->textColumn($config['recipient_name'], 'nombre_destinatario'),
-                    $this->textColumn($config['recipient_phone'], 'telefono_destinatario'),
-                    $this->textColumn($config['recipient_address'], 'direccion_destinatario'),
-                    $this->emailColumn($query, $type, $config['table']),
-                    $config['table'].'.created_at',
-                ]);
+                ->leftJoin('estados', $config['table'].'.'.$config['state_key'], '=', 'estados.id');
+            $emailColumn = $this->emailColumn($query, $type, $config['table']);
+
+            $query->select([
+                DB::raw("'{$type}' as tipo"),
+                $config['table'].'.id',
+                $this->textColumn($config['code'], 'codigo'),
+                $this->textColumn($config['origin'], 'origen'),
+                $this->textColumn($config['destination'], 'destino'),
+                $this->textColumn($config['state_key'], 'estado_id'),
+                $this->textColumn('estados.nombre_estado', 'estado'),
+                $this->textColumn($config['sender_name'], 'nombre_remitente'),
+                $this->textColumn($config['sender_phone'], 'telefono_remitente'),
+                $this->textColumn($config['recipient_name'], 'nombre_destinatario'),
+                $this->textColumn($config['recipient_phone'], 'telefono_destinatario'),
+                $this->textColumn($config['recipient_address'], 'direccion_destinatario'),
+                $emailColumn,
+                $config['table'].'.created_at',
+            ]);
 
             if ($codigo !== null && trim($codigo) !== '') {
                 $query->where($config['code'], 'like', '%'.trim($codigo).'%');

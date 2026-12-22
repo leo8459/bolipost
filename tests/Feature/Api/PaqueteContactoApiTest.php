@@ -45,7 +45,7 @@ class PaqueteContactoApiTest extends TestCase
             'codigo', 'origen', 'destino', 'estados_id', 'nombre_r', 'telefono_r', 'nombre_d', 'telefono_d', 'direccion_d',
         ]);
         $this->createPackageTable('paquetes_ems', [
-            'codigo', 'origen', 'ciudad', 'estado_id', 'nombre_remitente', 'telefono_remitente', 'nombre_destinatario', 'telefono_destinatario', 'direccion',
+            'codigo', 'origen', 'ciudad', 'estado_id', 'nombre_remitente', 'telefono_remitente', 'nombre_destinatario', 'telefono_destinatario', 'direccion', 'correo_electronico',
         ]);
         $this->createPackageTable('paquetes_ordi', [
             'codigo', 'ciudad', 'fk_estado', 'destinatario', 'telefono', 'zona',
@@ -90,6 +90,7 @@ class PaqueteContactoApiTest extends TestCase
             'nombre_destinatario' => 'Destino EMS', 'telefono_destinatario' => '70000005',
             'origen' => 'ORURO', 'ciudad' => 'TARIJA', 'estado_id' => $estadoId,
             'direccion' => 'Calle Bolivar 456',
+            'correo_electronico' => 'destino@example.com',
             'created_at' => $now->copy()->subMinutes(3), 'updated_at' => $now,
         ]);
         DB::table('paquetes_ordi')->insert([
@@ -124,6 +125,7 @@ class PaqueteContactoApiTest extends TestCase
         $this->assertSame('EN TRANSITO', $items['contrato']['estado']['nombre']);
         $this->assertSame('Remitente EMS', $items['ems']['remitente']['nombre']);
         $this->assertSame('Calle Bolivar 456', $items['ems']['destinatario']['direccion']);
+        $this->assertSame('destino@example.com', $items['ems']['correo_electronico']);
         $this->assertSame('ORURO', $items['ems']['origen']);
         $this->assertSame('TARIJA', $items['ems']['destino']);
         $this->assertSame('Destino Solicitud', $items['solicitud']['destinatario']['nombre']);
