@@ -74,6 +74,7 @@ class PaquetesEms extends Component
         'COBIJA' => 'CIJ',
         'COBIJA' => 'CIJ',
     ];
+    public const CREATE_EMS_SPECIAL_SERVICES = ['IDA', 'IDA Y VUELTA'];
     private const EMS_CODE_SERVICE_NAMES = [
         'EMS',
         'EMS_NACIONAL',
@@ -199,6 +200,12 @@ class PaquetesEms extends Component
     public $devolucionImagen = null;
     public $recibirRegionalPreview = [];
     public $recibirRegionalPesos = [];
+    public $recibirRegionalSeleccionados = [];
+    public $recibirRegionalCodigoBusqueda = '';
+    public $recibirRegionalMensajeBusqueda = '';
+    public $recibirRegionalOmitidosConfirmacion = [];
+    public $recibirRegionalOmitidosNoVolverAvisar = false;
+    public $recibirRegionalOmitidosConfirmados = false;
     public $showRecibirRegionalCn33Input = false;
     public $recibirRegionalCn33 = '';
     public $regionalMismatchItems = [];
@@ -290,6 +297,7 @@ class PaquetesEms extends Component
     {
         $allowedModes = ['admision', 'almacen_ems', 'en_transito_ems', 'transito_ems', 'ventanilla_ems', 'devolucion_ems', 'create_ems'];
         $this->mode = in_array($mode, $allowedModes, true) ? $mode : 'admision';
+        $this->recibirRegionalOmitidosNoVolverAvisar = (bool) session()->get('recibir_regional_no_revisar_omitidos', false);
         if ($this->isAlmacenEms) {
             $this->almacenEstadoFiltro = 'TODOS';
             $this->perPagePaquetes = 100;
@@ -3104,6 +3112,9 @@ class PaquetesEms extends Component
 
         $this->authorizePermission($permission);
         $this->validarServicioDisponible();
+        if ($this->isCreateEms) {
+            $this->validateOnly('servicio_especial');
+        }
 
         $user = Auth::user();
         if (!$user) {
@@ -5245,7 +5256,7 @@ class PaquetesEms extends Component
         }, 'guia-devolucion-ems-' . $generatedAt->format('Ymd-His') . '.pdf');
     }
 
-    public function openRecibirRegionalModal()
+    public function openRecibirRegionalModal(bool $preseleccionarTodos = true)
     {
         $this->authorizePermission($this->modeFeaturePermission('assign', 'transito_ems'));
 
@@ -5255,6 +5266,10 @@ class PaquetesEms extends Component
 
         $this->recibirRegionalPreview = [];
         $this->recibirRegionalPesos = [];
+        $this->recibirRegionalSeleccionados = [];
+        $this->recibirRegionalCodigoBusqueda = '';
+        $this->recibirRegionalMensajeBusqueda = '';
+        $this->recibirRegionalOmitidosConfirmacion = [];
 
         $idsEms = collect($this->selectedPaquetes)
             ->filter()
@@ -5518,7 +5533,78 @@ class PaquetesEms extends Component
             })
             ->all();
 
+        if ($preseleccionarTodos) {
+            $this->recibirRegionalSeleccionados = collect($this->recibirRegionalPreview)
+                ->pluck('peso_key')
+                ->filter()
+                ->values()
+                ->all();
+        }
+
         $this->dispatch('openRecibirRegionalModal');
+    }
+
+    public function seleccionarRecibirRegionalPorCodigo(): void
+    {
+        $this->authorizePermission($this->modeFeaturePermission('assign', 'transito_ems'));
+
+        if (!$this->isTransitoEms) {
+            return;
+        }
+
+        $codigo = strtoupper(trim((string) $this->recibirRegionalCodigoBusqueda));
+        if ($codigo === '') {
+            $this->recibirRegionalMensajeBusqueda = 'Pega o escribe el codigo del paquete para buscarlo.';
+            return;
+        }
+
+        $coincidencias = collect($this->recibirRegionalPreview)
+            ->filter(fn ($item) => strtoupper(trim((string) ($item['codigo'] ?? ''))) === $codigo)
+            ->pluck('peso_key')
+            ->filter()
+            ->values();
+
+        if ($coincidencias->isEmpty()) {
+            $this->recibirRegionalMensajeBusqueda = 'No se encontro el paquete ' . $codigo . ' en este CN-33.';
+            return;
+        }
+
+        $seleccionados = collect($this->recibirRegionalSeleccionados)
+            ->map(fn ($key) => (string) $key)
+            ->all();
+        $seleccionados = collect($seleccionados)
+            ->merge($coincidencias)
+            ->unique()
+            ->values()
+            ->all();
+
+        $this->recibirRegionalSeleccionados = $seleccionados;
+        $this->recibirRegionalMensajeBusqueda = $coincidencias->count() === 1
+            ? 'Paquete ' . $codigo . ' seleccionado.'
+            : $coincidencias->count() . ' paquetes con el codigo ' . $codigo . ' seleccionados.';
+        $this->recibirRegionalCodigoBusqueda = '';
+        $this->dispatch('focusRecibirRegionalCodigoBusqueda');
+    }
+
+    public function seleccionarTodosRecibirRegional(): void
+    {
+        $this->recibirRegionalSeleccionados = collect($this->recibirRegionalPreview)
+            ->pluck('peso_key')
+            ->filter()
+            ->values()
+            ->all();
+        $this->recibirRegionalMensajeBusqueda = '';
+    }
+
+    public function limpiarSeleccionRecibirRegional(): void
+    {
+        $this->recibirRegionalSeleccionados = [];
+        $this->recibirRegionalMensajeBusqueda = '';
+    }
+
+    public function updatedRecibirRegionalOmitidosNoVolverAvisar($value): void
+    {
+        session()->put('recibir_regional_no_revisar_omitidos', (bool) $value);
     }
 
     public function toggleRecibirRegionalCn33Input()
@@ -5656,7 +5742,7 @@ class PaquetesEms extends Component
         $this->selectedSolicitudes = $idsSolicitudes;
         $this->selectedPostalShopper = $idsPostalShopper;
 
-        $this->openRecibirRegionalModal();
+        $this->openRecibirRegionalModal(false);
     }
 
     public function recibirSeleccionadosRegional()
@@ -5672,9 +5758,29 @@ class PaquetesEms extends Component
             return;
         }
 
+        $clavesPreview = collect($this->recibirRegionalPreview)
+            ->pluck('peso_key')
+            ->filter()
+            ->map(fn ($key) => (string) $key)
+            ->values();
+        $seleccionadosKeys = collect($this->recibirRegionalSeleccionados)
+            ->map(fn ($key) => (string) $key)
+            ->filter(fn ($key) => $clavesPreview->contains($key))
+            ->unique()
+            ->values();
+        $this->recibirRegionalSeleccionados = $seleccionadosKeys->all();
+        $seleccionados = collect($this->recibirRegionalPreview)
+            ->filter(fn ($item) => $seleccionadosKeys->contains((string) ($item['peso_key'] ?? '')))
+            ->values();
+
+        if ($seleccionados->isEmpty()) {
+            $this->recibirRegionalMensajeBusqueda = 'Selecciona al menos un paquete para recibir.';
+            return;
+        }
+
         $rules = [];
         $messages = [];
-        foreach ($this->recibirRegionalPreview as $item) {
+        foreach ($seleccionados as $item) {
             $pesoKey = $item['peso_key'] ?? null;
             $codigo = (string) ($item['codigo'] ?? 'SIN CODIGO');
             if (!$pesoKey) {
@@ -5689,40 +5795,28 @@ class PaquetesEms extends Component
 
         $this->validate($rules, $messages);
 
-        $idsEms = collect($this->selectedPaquetes)
-            ->filter()
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values()
-            ->all();
+        $omitidos = collect($this->recibirRegionalPreview)
+            ->reject(fn ($item) => $seleccionadosKeys->contains((string) ($item['peso_key'] ?? '')))
+            ->values();
 
-        $idsInt = collect($this->selectedPaquetesInt)
-            ->filter()
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values()
-            ->all();
+        if (
+            $omitidos->isNotEmpty()
+            && !$this->recibirRegionalOmitidosConfirmados
+            && !(bool) session()->get('recibir_regional_no_revisar_omitidos', false)
+        ) {
+            $this->recibirRegionalOmitidosConfirmacion = $omitidos->all();
+            $this->dispatch('closeRecibirRegionalModal');
+            $this->dispatch('openRecibirRegionalOmitidosModal');
+            return;
+        }
 
-        $idsContratos = collect($this->selectedContratos)
-            ->filter()
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values()
-            ->all();
+        $this->recibirRegionalOmitidosConfirmados = false;
 
-        $idsSolicitudes = collect($this->selectedSolicitudes)
-            ->filter()
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values()
-            ->all();
-
-        $idsPostalShopper = collect($this->selectedPostalShopper)
-            ->filter()
-            ->map(fn ($id) => (int) $id)
-            ->unique()
-            ->values()
-            ->all();
+        $idsEms = $seleccionados->where('tipo', 'EMS')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $idsInt = $seleccionados->where('tipo', 'INT')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $idsContratos = $seleccionados->where('tipo', 'CONTRATO')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $idsSolicitudes = $seleccionados->where('tipo', 'SOLICITUD')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
+        $idsPostalShopper = $seleccionados->where('tipo', 'POSTAL_SHOPPER')->pluck('id')->map(fn ($id) => (int) $id)->unique()->values()->all();
 
         if (empty($idsEms) && empty($idsInt) && empty($idsContratos) && empty($idsSolicitudes) && empty($idsPostalShopper)) {
             session()->flash('error', 'Selecciona al menos un paquete, paquete INT, contrato o solicitud.');
@@ -6041,7 +6135,10 @@ class PaquetesEms extends Component
         $this->selectedPostalShopper = [];
         $this->recibirRegionalPreview = [];
         $this->recibirRegionalPesos = [];
+        $this->recibirRegionalSeleccionados = [];
+        $this->recibirRegionalOmitidosConfirmacion = [];
         $this->dispatch('closeRecibirRegionalModal');
+        $this->dispatch('closeRecibirRegionalOmitidosModal');
         $successMessage = $updatedTotal . ' registro(s) recibido(s) en RECIBIDO. EMS: ' . $updatedEms . ', INT: ' . $updatedInt . ', Contratos: ' . $updatedContratos . ', Solicitudes: ' . $updatedSolicitudes . ', Postal Shopper: ' . $updatedPostalShopper . '.';
         if ($correoDestinoResultado['sent'] > 0) {
             $successMessage .= ' Se enviaron ' . $correoDestinoResultado['sent'] . ' notificacion(es) por correo.';
@@ -6054,6 +6151,23 @@ class PaquetesEms extends Component
                 $correoDestinoResultado['failed'] . ' paquete(s) fueron recibidos correctamente, pero su correo de notificacion no pudo enviarse.'
             );
         }
+    }
+
+    public function confirmarRecepcionRegionalConOmitidos(): void
+    {
+        $this->authorizePermission($this->modeFeaturePermission('assign', 'transito_ems'));
+
+        $this->recibirRegionalOmitidosConfirmados = true;
+        $this->dispatch('closeRecibirRegionalOmitidosModal');
+        $this->recibirSeleccionadosRegional();
+    }
+
+    public function volverARevisarRecibirRegional(): void
+    {
+        $this->recibirRegionalOmitidosConfirmados = false;
+        $this->recibirRegionalOmitidosConfirmacion = [];
+        $this->dispatch('closeRecibirRegionalOmitidosModal');
+        $this->dispatch('openRecibirRegionalModal');
     }
 
     public function devolverAAdmisiones($id)
@@ -6324,7 +6438,9 @@ class PaquetesEms extends Component
         return [
             'origen' => 'nullable|string|max:255',
             'tipo_correspondencia' => 'nullable|string|max:255',
-            'servicio_especial' => 'nullable|string|max:255',
+            'servicio_especial' => $this->isCreateEms
+                ? ['nullable', 'string', Rule::in(self::CREATE_EMS_SPECIAL_SERVICES)]
+                : 'nullable|string|max:255',
             'contenido' => 'required|string',
             'cantidad' => 'required|integer|min:1',
             'peso' => 'required|numeric|min:0',
@@ -10867,7 +10983,10 @@ class PaquetesEms extends Component
         }
 
         $this->tipo_correspondencia = (string) ($formulario->tipo_correspondencia ?? $this->tipo_correspondencia);
-        $this->servicio_especial = (string) ($formulario->servicio_especial ?? $this->servicio_especial);
+        $servicioEspecial = (string) ($formulario->servicio_especial ?? $this->servicio_especial);
+        if (!$this->isCreateEms || in_array($servicioEspecial, self::CREATE_EMS_SPECIAL_SERVICES, true)) {
+            $this->servicio_especial = $servicioEspecial;
+        }
         $this->contenido = (string) ($formulario->contenido ?? $this->contenido);
         $this->cantidad = $formulario->cantidad ?? $this->cantidad;
         $this->peso = $formulario->peso ?? $this->peso;

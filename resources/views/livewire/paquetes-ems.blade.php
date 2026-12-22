@@ -2843,9 +2843,9 @@
                                     <label>Servicio especial</label>
                                     <select wire:model.live="servicio_especial" class="form-control">
                                         <option value="">Seleccione...</option>
-                                        <option value="IDA">IDA</option>
-                                        <option value="POR COBRAR">POR COBRAR</option>
-                                        <option value="IDA Y VUELTA">IDA Y VUELTA</option>
+                                        @foreach ($this::CREATE_EMS_SPECIAL_SERVICES as $servicioEspecial)
+                                            <option value="{{ $servicioEspecial }}">{{ $servicioEspecial }}</option>
+                                        @endforeach
                                     </select>
                                     @error('servicio_especial') <small class="text-danger">{{ $message }}</small> @enderror
                                 </div>
@@ -5654,7 +5654,7 @@
     </div>
 
     <div class="modal fade" id="recibirRegionalModal" tabindex="-1" aria-hidden="true" wire:ignore.self>
-        <div class="modal-dialog modal-lg">
+        <div class="modal-dialog modal-xl modal-dialog-scrollable">
             <div class="modal-content">
                 <div class="modal-header">
                     <h5 class="modal-title">Confirmar recepcion regional</h5>
@@ -5663,17 +5663,49 @@
                     </button>
                 </div>
                 <div class="modal-body">
-                    <div class="mb-2">
-                        Registros a recibir: <strong>{{ count($recibirRegionalPreview) }}</strong>
+                    <div class="d-flex flex-wrap justify-content-between align-items-center mb-3">
+                        <div>
+                            Registros para recibir: <strong>{{ count($recibirRegionalPreview) }}</strong>
+                            <span class="mx-2 text-muted">|</span>
+                            Seleccionados: <strong>{{ count($recibirRegionalSeleccionados) }}</strong>
+                        </div>
+                        <div class="mt-2 mt-md-0">
+                            <button type="button" class="btn btn-sm btn-outline-primary" wire:click="seleccionarTodosRecibirRegional">Marcar todos</button>
+                            <button type="button" class="btn btn-sm btn-outline-secondary" wire:click="limpiarSeleccionRecibirRegional">Limpiar seleccion</button>
+                        </div>
                     </div>
                     <div class="alert alert-info py-2">
-                        Revisa el peso de cada registro. Si esta correcto, solo confirma la recepcion.
+                        Busca cada codigo y presiona Enter para marcarlo, o selecciona los paquetes con la casilla. Revisa el peso antes de confirmar.
+                    </div>
+
+                    <div class="form-group mb-3">
+                        <label for="recibirRegionalCodigoBusqueda" class="mb-1">Buscar y seleccionar paquete</label>
+                        <div class="input-group">
+                            <input
+                                id="recibirRegionalCodigoBusqueda"
+                                type="text"
+                                class="form-control"
+                                placeholder="Pega o escanea el codigo del paquete y presiona Enter"
+                                wire:model.defer="recibirRegionalCodigoBusqueda"
+                                wire:keydown.enter.prevent="seleccionarRecibirRegionalPorCodigo"
+                                autocomplete="off"
+                            >
+                            <div class="input-group-append">
+                                <button type="button" class="btn btn-outline-primary" wire:click="seleccionarRecibirRegionalPorCodigo">Buscar y marcar</button>
+                            </div>
+                        </div>
+                        @if ($recibirRegionalMensajeBusqueda !== '')
+                            <div class="alert {{ str_starts_with($recibirRegionalMensajeBusqueda, 'No se encontro') || str_starts_with($recibirRegionalMensajeBusqueda, 'Pega') || str_starts_with($recibirRegionalMensajeBusqueda, 'Selecciona') ? 'alert-warning' : 'alert-success' }} py-2 mt-2 mb-0" role="status" aria-live="polite">
+                                {{ $recibirRegionalMensajeBusqueda }}
+                            </div>
+                        @endif
                     </div>
 
                     <div class="table-responsive">
                         <table class="table table-sm table-striped">
                             <thead>
                                 <tr>
+                                    <th class="text-center">Recibir</th>
                                     <th>#</th>
                                     <th>Tipo</th>
                                     <th>Codigo</th>
@@ -5685,7 +5717,15 @@
                             </thead>
                             <tbody>
                                 @forelse ($recibirRegionalPreview as $index => $item)
-                                    <tr>
+                                    <tr class="{{ in_array($item['peso_key'] ?? '', $recibirRegionalSeleccionados, true) ? 'table-success' : '' }}">
+                                        <td class="text-center align-middle">
+                                            <input
+                                                type="checkbox"
+                                                value="{{ $item['peso_key'] }}"
+                                                wire:model.defer="recibirRegionalSeleccionados"
+                                                aria-label="Seleccionar paquete {{ $item['codigo'] ?: 'sin codigo' }} para recibir"
+                                            >
+                                        </td>
                                         <td>{{ $index + 1 }}</td>
                                         <td>{{ $item['tipo'] ?? '-' }}</td>
                                         <td><span class="pill-id">{{ $item['codigo'] ?: 'SIN CODIGO' }}</span></td>
@@ -5707,7 +5747,7 @@
                                     </tr>
                                 @empty
                                     <tr>
-                                        <td colspan="7" class="text-center text-muted">No hay registros seleccionados.</td>
+                                        <td colspan="8" class="text-center text-muted">No hay registros seleccionados.</td>
                                     </tr>
                                 @endforelse
                             </tbody>
@@ -5727,6 +5767,82 @@
                         <span wire:loading.remove wire:target="recibirSeleccionadosRegional">Confirmar recibido</span>
                         <span wire:loading wire:target="recibirSeleccionadosRegional">Procesando...</span>
                     </button>
+                    @endif
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal fade" id="recibirRegionalOmitidosModal" tabindex="-1" aria-hidden="true" wire:ignore.self>
+        <div class="modal-dialog modal-xl modal-dialog-centered modal-dialog-scrollable">
+            <div class="modal-content border-warning">
+                <div class="modal-header bg-warning">
+                    <h5 class="modal-title">Faltan paquetes por seleccionar</h5>
+                    <button type="button" class="close" aria-label="Cerrar" wire:click="volverARevisarRecibirRegional">
+                        <span aria-hidden="true">&times;</span>
+                    </button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-warning">
+                        <strong>Hay {{ count($recibirRegionalOmitidosConfirmacion) }} paquete(s) sin marcar.</strong>
+                        ¿Seguro que quieres recibir los {{ count($recibirRegionalSeleccionados) }} paquete(s) seleccionados y dejar estos pendientes?
+                    </div>
+
+                    <p class="mb-2">Paquetes sin seleccionar:</p>
+                    <div class="table-responsive border rounded">
+                        <table class="table table-sm table-striped mb-0">
+                            <thead>
+                                <tr>
+                                    <th>#</th>
+                                    <th>Tipo</th>
+                                    <th>Codigo</th>
+                                    <th>Destinatario</th>
+                                    <th>Ciudad</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach ($recibirRegionalOmitidosConfirmacion as $index => $item)
+                                    <tr>
+                                        <td>{{ $index + 1 }}</td>
+                                        <td>{{ $item['tipo'] ?? '-' }}</td>
+                                        <td><span class="pill-id">{{ $item['codigo'] ?: 'SIN CODIGO' }}</span></td>
+                                        <td>{{ $item['nombre_destinatario'] ?: '-' }}</td>
+                                        <td>{{ $item['ciudad'] ?: '-' }}</td>
+                                    </tr>
+                                @endforeach
+                            </tbody>
+                        </table>
+                    </div>
+
+                    <div class="custom-control custom-checkbox mt-3">
+                        <input
+                            type="checkbox"
+                            class="custom-control-input"
+                            id="recibirRegionalOmitidosNoVolverAvisar"
+                            wire:model.live="recibirRegionalOmitidosNoVolverAvisar"
+                        >
+                        <label class="custom-control-label" for="recibirRegionalOmitidosNoVolverAvisar">
+                            No volver a revisar paquetes sin seleccionar en esta sesion
+                        </label>
+                    </div>
+                </div>
+                <div class="modal-footer justify-content-between">
+                    <button type="button" class="btn btn-outline-secondary" wire:click="volverARevisarRecibirRegional">
+                        Volver a revisar
+                    </button>
+                    @if ($canEmsAssign)
+                        <button
+                            type="button"
+                            class="btn btn-primary"
+                            wire:click="confirmarRecepcionRegionalConOmitidos"
+                            wire:loading.attr="disabled"
+                            wire:target="confirmarRecepcionRegionalConOmitidos"
+                        >
+                            <span wire:loading.remove wire:target="confirmarRecepcionRegionalConOmitidos">
+                                Si, recibir los {{ count($recibirRegionalSeleccionados) }} seleccionados
+                            </span>
+                            <span wire:loading wire:target="confirmarRecepcionRegionalConOmitidos">Procesando...</span>
+                        </button>
                     @endif
                 </div>
             </div>
@@ -5859,6 +5975,8 @@
             closeDevolucionEmsModal: '#devolucionEmsModal',
             openRecibirRegionalModal: '#recibirRegionalModal',
             closeRecibirRegionalModal: '#recibirRegionalModal',
+            openRecibirRegionalOmitidosModal: '#recibirRegionalOmitidosModal',
+            closeRecibirRegionalOmitidosModal: '#recibirRegionalOmitidosModal',
             openCodEspecialDetalleModal: '#codEspecialDetalleModal',
             closeCodEspecialDetalleModal: '#codEspecialDetalleModal',
             openConfirmarCn33Modal: '#confirmarCn33Modal',
@@ -5872,6 +5990,20 @@
             }
 
             const action = eventName.startsWith('open') ? 'show' : 'hide';
+            const otherModalSelector = {
+                openRecibirRegionalModal: '#recibirRegionalOmitidosModal',
+                openRecibirRegionalOmitidosModal: '#recibirRegionalModal',
+            }[eventName];
+
+            if (action === 'show' && otherModalSelector && $(otherModalSelector).hasClass('show')) {
+                const otherModal = $(otherModalSelector);
+                otherModal
+                    .off('hidden.bs.modal.emsReceivingModalSwap')
+                    .one('hidden.bs.modal.emsReceivingModalSwap', () => $(selector).modal('show'));
+                otherModal.modal('hide');
+                return;
+            }
+
             $(selector).modal(action);
         };
 
@@ -5879,6 +6011,12 @@
             window.addEventListener(eventName, () => handleModalEvent(eventName, selector));
             document.addEventListener(eventName, () => handleModalEvent(eventName, selector));
         });
+
+        const focusRegionalCodeSearch = () => {
+            window.setTimeout(() => document.getElementById('recibirRegionalCodigoBusqueda')?.focus(), 150);
+        };
+        window.addEventListener('focusRecibirRegionalCodigoBusqueda', focusRegionalCodeSearch);
+        document.addEventListener('focusRecibirRegionalCodigoBusqueda', focusRegionalCodeSearch);
 
         document.addEventListener('click', (event) => {
             const printLink = event.target.closest('[data-ems-copy-print-link]');
