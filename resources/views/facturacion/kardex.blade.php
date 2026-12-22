@@ -118,7 +118,8 @@
 
         @if(empty($kardexError))
         <div class="row kardex-summary-row">
-            <div class="col-md-4 col-sm-6 mb-3"><div class="kardex-summary-card kardex-summary-card--sales"><span>{{ $isRegionalKardex ? 'Registros de la sucursal' : 'Total ventas' }}</span><strong>{{ number_format($totalVentas) }}</strong><small>Bs {{ number_format($totalImporte, 2, ',', '.') }} · importe del rango</small></div></div>
+            <div class="col-md-4 col-sm-6 mb-3"><div class="kardex-summary-card kardex-summary-card--sales"><span>Ventas cobradas</span><strong>{{ number_format((int) data_get($paymentMetrics, 'ventasCobradas', 0)) }}</strong><small>Bs {{ number_format((float) data_get($paymentMetrics, 'montoVentasCobradas', 0), 2, ',', '.') }} · incluye {{ number_format((int) data_get($paymentMetrics, 'ventasContingencia', 0)) }} en contingencia</small></div></div>
+            <div class="col-md-4 col-sm-6 mb-3"><div class="kardex-summary-card"><span>Registros del rango</span><strong>{{ number_format($totalVentas) }}</strong><small>Bs {{ number_format($totalImporte, 2, ',', '.') }} · incluye registros no cobrados</small></div></div>
             <div class="col-md-4 col-sm-6 mb-3"><div class="kardex-summary-card kardex-summary-card--payments"><span>Efectivo</span><strong>{{ number_format($ventasEfectivo) }}</strong><small>Bs {{ number_format($montoEfectivo, 2, ',', '.') }}</small></div></div>
             <div class="col-md-4 col-sm-6 mb-3"><div class="kardex-summary-card kardex-summary-card--payments"><span>Pago QR confirmado</span><strong>{{ number_format($ventasQrPagadas) }}</strong><small>Bs {{ number_format($montoQr, 2, ',', '.') }}</small></div></div>
             <div class="col-md-4 col-sm-6 mb-3"><div class="kardex-summary-card kardex-summary-card--payments"><span>Tarjeta NFC confirmada</span><strong>{{ number_format($ventasTarjetaPagadas) }}</strong><small>Bs {{ number_format($montoTarjeta, 2, ',', '.') }}</small></div></div>
@@ -374,7 +375,8 @@
                         </tbody>
                         @if($visibleRows->isNotEmpty())
                             <tfoot>
-                                <tr><th colspan="11" class="text-right">TOTAL</th><th class="text-right kardex-table__amount">Bs {{ number_format($totalImporte, 2, ',', '.') }}</th></tr>
+                                <tr><th colspan="11" class="text-right">TOTAL REGISTROS</th><th class="text-right kardex-table__amount">Bs {{ number_format($totalImporte, 2, ',', '.') }}</th></tr>
+                                <tr><th colspan="11" class="text-right">TOTAL VENTAS COBRADAS</th><th class="text-right kardex-table__amount">Bs {{ number_format((float) data_get($paymentMetrics, 'montoVentasCobradas', 0), 2, ',', '.') }}</th></tr>
                             </tfoot>
                         @endif
                     </table>

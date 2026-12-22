@@ -221,7 +221,7 @@ class MisVentasController extends Controller
             'montoTarjeta' => $paymentMetrics['montoTarjeta'],
             'totalImporte' => round((float) $visibleRows->sum(fn ($row) => (float) data_get($row, 'importe', 0)), 2),
             'totalPeso' => round((float) $visibleRows->sum(fn ($row) => (float) data_get($row, 'peso', 0)), 3),
-            'totalAnuladas' => $visibleRows->filter(fn ($row) => (bool) data_get($row, 'es_anulada'))->count(),
+            'totalAnuladas' => $paymentMetrics['ventasAnuladas'],
             'kardexError' => $kardexError,
             'kardexPartialWarning' => $kardexPartialWarning,
             'officePostal' => $this->resolveKardexUserOffice($user),
@@ -344,7 +344,7 @@ class MisVentasController extends Controller
             'montoTarjeta' => $paymentMetrics['montoTarjeta'],
             'totalImporte' => round((float) $visibleRows->sum(fn ($row) => (float) data_get($row, 'importe', 0)), 2),
             'totalPeso' => round((float) $visibleRows->sum(fn ($row) => (float) data_get($row, 'peso', 0)), 3),
-            'totalAnuladas' => $visibleRows->filter(fn ($row) => (bool) data_get($row, 'es_anulada'))->count(),
+            'totalAnuladas' => $paymentMetrics['ventasAnuladas'],
             'kardexError' => $kardexError,
             'kardexPartialWarning' => $kardexPartialWarning,
             'sucursalCashierCount' => $sucursalCashierCount,
@@ -593,36 +593,13 @@ class MisVentasController extends Controller
             return $key !== '' ? 'sale:' . $key : 'row:' . $index;
         });
 
-        $cashSales = $sales->filter(function (Collection $details): bool {
-            $sale = $details->first();
-
-            return strtolower(trim((string) data_get($sale, 'estado_venta', ''))) === 'emitido'
-                && strtolower(trim((string) data_get($sale, 'estado_pago', ''))) === 'pagado'
-                && strtoupper(trim((string) data_get($sale, 'estado_emision', ''))) === 'FACTURADA'
-                && strtolower(trim((string) data_get($sale, 'metodo_pago', ''))) !== 'qr'
-                && ! $this->isQrPaymentRow($sale)
-                && (bool) data_get($sale, 'contabiliza_en_caja', true)
-                && ! (bool) data_get($sale, 'es_cuenta_por_cobrar', false)
-                && strtolower(trim((string) data_get($sale, 'canal_emision', ''))) !== 'oficial'
-                && ! (bool) data_get($sale, 'es_anulada', false);
-        });
-        $qrPaidSales = $sales->filter(function (Collection $details): bool {
-            $sale = $details->first();
-
-            return $this->isQrPaymentRow($sale)
-                && ! $this->isT2pCardPaymentRow($sale)
-                && strtolower(trim((string) data_get($sale, 'estado_venta', ''))) === 'emitido'
-                && strtolower(trim((string) data_get($sale, 'estado_pago', ''))) === 'pagado'
-                && ! (bool) data_get($sale, 'es_anulada', false);
-        });
-        $cardPaidSales = $sales->filter(function (Collection $details): bool {
-            $sale = $details->first();
-
-            return $this->isT2pCardPaymentRow($sale)
-                && strtolower(trim((string) data_get($sale, 'estado_venta', ''))) === 'emitido'
-                && strtolower(trim((string) data_get($sale, 'estado_pago', ''))) === 'pagado'
-                && ! (bool) data_get($sale, 'es_anulada', false);
-        });
+        $categories = $sales->map(fn (Collection $details): string => $this->kardexPaymentCategory($details->first()));
+        $cashSales = $sales->filter(fn (Collection $details, string $key): bool => $categories->get($key) === 'EFECTIVO');
+        $qrPaidSales = $sales->filter(fn (Collection $details, string $key): bool => $categories->get($key) === 'QR CONFIRMADO');
+        $cardPaidSales = $sales->filter(fn (Collection $details, string $key): bool => $categories->get($key) === 'TARJETA NFC CONFIRMADA');
+        $countedSales = $sales->filter(fn (Collection $details, string $key): bool => $categories->get($key) !== '');
+        $contingencySales = $countedSales->filter(fn (Collection $details): bool => $this->hasKardexContingencyDocument($details->first()));
+        $annulledSales = $sales->filter(fn (Collection $details): bool => (bool) data_get($details->first(), 'es_anulada', false));
         $sumSaleDetails = static fn (Collection $groups): float => round((float) $groups->sum(
             fn (Collection $details): float => (float) $details->sum(
                 fn ($detail): float => (float) data_get($detail, 'importe', 0)
@@ -631,6 +608,11 @@ class MisVentasController extends Controller
 
         return [
             'totalVentas' => $sales->count(),
+            'ventasCobradas' => $countedSales->count(),
+            'montoVentasCobradas' => $sumSaleDetails($countedSales),
+            'ventasContingencia' => $contingencySales->count(),
+            'montoContingencia' => $sumSaleDetails($contingencySales),
+            'ventasAnuladas' => $annulledSales->count(),
             'ventasEfectivo' => $cashSales->count(),
             'montoEfectivo' => $sumSaleDetails($cashSales),
             'ventasQrPagadas' => $qrPaidSales->count(),
@@ -638,6 +620,50 @@ class MisVentasController extends Controller
             'ventasTarjetaPagadas' => $cardPaidSales->count(),
             'montoTarjeta' => $sumSaleDetails($cardPaidSales),
         ];
+    }
+
+    private function hasKardexContingencyDocument(object|array $sale): bool
+    {
+        $state = strtoupper(trim((string) data_get($sale, 'estado_sufe', '')));
+        $number = trim((string) data_get($sale, 'numero_factura', ''));
+        $cuf = trim((string) data_get($sale, 'cuf', ''));
+
+        return $state === 'CONTINGENCIA_CREADA'
+            && ! in_array(strtoupper($number), ['', '-', '—', '0', 'S/N'], true)
+            && $cuf !== '';
+    }
+
+    private function kardexPaymentCategory(object|array $sale): string
+    {
+        $state = strtolower(trim((string) data_get($sale, 'estado_venta', '')));
+        $payment = strtolower(trim((string) data_get($sale, 'estado_pago', '')));
+        $invoice = strtoupper(trim((string) data_get($sale, 'estado_emision', '')));
+        $fiscalState = strtoupper(trim((string) data_get($sale, 'estado_sufe', '')));
+        if ($state !== 'emitido'
+            || ! in_array($payment, ['pagado', 'confirmado', 'paid', 'confirmed', 'success', 'completed', 'approved'], true)
+            || (bool) data_get($sale, 'es_anulada', false)
+            || in_array($invoice, ['ANULADA', 'ANULADO'], true)
+            || in_array($fiscalState, ['ANULADA', 'ANULADO'], true)
+            || (bool) data_get($sale, 'es_cuenta_por_cobrar', false)
+            || (bool) data_get($sale, 'es_entrega_manual', false)
+            || strtolower(trim((string) data_get($sale, 'canal_emision', ''))) === 'oficial') {
+            return '';
+        }
+
+        if ($this->isT2pCardPaymentRow($sale)) {
+            return 'TARJETA NFC CONFIRMADA';
+        }
+
+        if ($this->isQrPaymentRow($sale)) {
+            return 'QR CONFIRMADO';
+        }
+
+        if ((bool) data_get($sale, 'contabiliza_en_caja', true)
+            && ($invoice === 'FACTURADA' || $this->hasKardexContingencyDocument($sale))) {
+            return 'EFECTIVO';
+        }
+
+        return '';
     }
 
     private function resolveKardexUserOffice(User $user): string
@@ -979,11 +1005,21 @@ class MisVentasController extends Controller
         }
 
         $sheet->mergeCells('A' . $totalRow . ':K' . $totalRow);
-        $sheet->setCellValue('A' . $totalRow, 'TOTAL PARCIAL');
+        $sheet->setCellValue('A' . $totalRow, 'TOTAL REGISTROS');
         $sheet->setCellValue('L' . $totalRow, $detailTotalFormula);
         $sheet->mergeCells('A' . ($totalRow + 1) . ':K' . ($totalRow + 1));
-        $sheet->setCellValue('A' . ($totalRow + 1), 'TOTAL GENERAL');
-        $sheet->setCellValue('L' . ($totalRow + 1), $detailTotalFormula);
+        $sheet->setCellValue(
+            'A' . ($totalRow + 1),
+            $hasDetailRows
+                ? '="TOTAL VENTAS COBRADAS · "&SUM(' . $metricCountRange . ')&" ventas"'
+                : 'TOTAL VENTAS COBRADAS · 0 ventas'
+        );
+        $sheet->setCellValue(
+            'L' . ($totalRow + 1),
+            $hasDetailRows
+                ? '=SUMIFS(' . $amountRange . ',' . $metricCategoryRange . ',"<>",' . $rowKindRange . ',' . $detailCriteria . ')'
+                : '=0'
+        );
 
         foreach ([
             2 => ['label' => 'EFECTIVO', 'category' => 'EFECTIVO'],
@@ -1059,39 +1095,7 @@ class MisVentasController extends Controller
         $categories = [];
 
         foreach ($sales as $saleKey => $details) {
-            $sale = $details->first();
-            $saleState = strtolower(trim((string) data_get($sale, 'estado_venta', '')));
-            $paymentState = strtolower(trim((string) data_get($sale, 'estado_pago', '')));
-            $invoiceState = strtoupper(trim((string) data_get($sale, 'estado_emision', '')));
-            $isAnnulled = (bool) data_get($sale, 'es_anulada', false);
-            $isQr = $this->isQrPaymentRow($sale);
-            $isCard = $this->isT2pCardPaymentRow($sale);
-            $category = '';
-
-            if ($saleState === 'emitido'
-                && $paymentState === 'pagado'
-                && $invoiceState === 'FACTURADA'
-                && strtolower(trim((string) data_get($sale, 'metodo_pago', ''))) !== 'qr'
-                && ! $isQr
-                && (bool) data_get($sale, 'contabiliza_en_caja', true)
-                && ! (bool) data_get($sale, 'es_cuenta_por_cobrar', false)
-                && strtolower(trim((string) data_get($sale, 'canal_emision', ''))) !== 'oficial'
-                && ! $isAnnulled) {
-                $category = 'EFECTIVO';
-            } elseif ($isQr
-                && ! $isCard
-                && $saleState === 'emitido'
-                && $paymentState === 'pagado'
-                && ! $isAnnulled) {
-                $category = 'QR CONFIRMADO';
-            } elseif ($isCard
-                && $saleState === 'emitido'
-                && $paymentState === 'pagado'
-                && ! $isAnnulled) {
-                $category = 'TARJETA NFC CONFIRMADA';
-            }
-
-            $categories[(string) $saleKey] = $category;
+            $categories[(string) $saleKey] = $this->kardexPaymentCategory($details->first());
         }
 
         return $categories;
@@ -2072,7 +2076,8 @@ class MisVentasController extends Controller
             }
             $cuf = trim((string) (
                 data_get($row, 'cuf')
-                ?? data_get($row, 'respuesta_emision.factura.cuf')
+                ?: data_get($row, 'respuesta_emision.factura.cuf')
+                ?: data_get($row, 'respuesta_emision.cuf', '')
             ));
             $origenVentaTipo = strtoupper(trim((string) data_get(
                 $row,
@@ -2146,7 +2151,7 @@ class MisVentasController extends Controller
                     'mensaje' => 'Factura emitida correctamente.',
                 ];
             }
-            $estadoPago = strtolower(trim((string) data_get($row, 'estado_pago', '')));
+            $estadoPago = strtolower(trim((string) (data_get($row, 'estado_pago') ?: data_get($row, 'estadoPago', ''))));
             if ($estadoPago === '') {
                 $estadoPago = $isQrPaymentFlow ? 'pendiente' : 'pagado';
             }
@@ -2228,6 +2233,13 @@ class MisVentasController extends Controller
                 'metodo_pago' => $metodoPago,
                 'qhantuy_payment_method' => $qhantuyPaymentMethod,
                 'es_oficial' => $isOficial,
+                'es_cuenta_por_cobrar' => (bool) (data_get($row, 'es_cuenta_por_cobrar') ?? data_get($row, 'esCuentaPorCobrar', false))
+                    || strtolower(trim((string) data_get($row, 'canal_operativo', ''))) === 'contrato'
+                    || strtoupper(trim((string) data_get($row, 'categoria_financiera', ''))) === 'CONTRATO',
+                'empresa_nombre' => trim((string) data_get($row, 'empresa_nombre', '')),
+                'contabiliza_en_caja' => (bool) data_get($row, 'contabiliza_en_caja', ! $isQrPaymentFlow),
+                'cuf' => $cuf,
+                'estado_sufe' => $estadoSufe,
                 'estado' => $estadoCart,
                 'estado_pago' => $estadoPago,
                 'estado_emision' => $emision['estado'],
@@ -3055,6 +3067,7 @@ class MisVentasController extends Controller
                 'estado_detalle' => $estadoColumn['detalle'],
                 'contabiliza_en_caja' => $contabilizaEnCaja,
                 'es_cuenta_por_cobrar' => $esCuentaPorCobrar,
+                'es_entrega_manual' => (bool) data_get($cart, 'es_entrega_manual', false),
                 'empresa_nombre' => $empresaContrato,
                 'cobrada' => ! $isAnnulled && in_array($sectionKey, [
                     'factura_electronica', 'qr_facturado', 'qr_pagado_pendiente_factura',
