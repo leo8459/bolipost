@@ -2,7 +2,7 @@
   "info": {
     "_postman_id": "7c9de932-241a-4e14-bcc9-e7f783c4f58d",
     "name": "Bolipost - Paquetes y contactos",
-    "description": "Consultas protegidas de paquetes CERTI, contratos, EMS, ordinarios y solicitudes. Configure api_token con un JWT activo.",
+    "description": "Consultas protegidas de paquetes CERTI, contratos, EMS, ordinarios y solicitudes. Cada registro incluye correo_electronico cuando está disponible: EMS usa el correo guardado en el paquete o formulario, y solicitudes usa el correo de su cliente vinculado. En los demás casos se devuelve null. Configure api_token con un JWT activo.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "auth": {

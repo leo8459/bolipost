@@ -147,6 +147,7 @@ class PaqueteContactoApiController extends Controller
                     'telefono' => $row->telefono_destinatario !== null ? (string) $row->telefono_destinatario : null,
                     'direccion' => $row->direccion_destinatario,
                 ],
+                'correo_electronico' => $row->correo_electronico,
                 'fecha_registro' => $row->created_at !== null
                     ? Carbon::parse($row->created_at)->toIso8601String()
                     : null,
@@ -225,6 +226,7 @@ class PaqueteContactoApiController extends Controller
                     $this->textColumn($config['recipient_name'], 'nombre_destinatario'),
                     $this->textColumn($config['recipient_phone'], 'telefono_destinatario'),
                     $this->textColumn($config['recipient_address'], 'direccion_destinatario'),
+                    $this->emailColumn($query, $type, $config['table']),
                     $config['table'].'.created_at',
                 ]);
 
@@ -242,6 +244,47 @@ class PaqueteContactoApiController extends Controller
         }
 
         return DB::query()->fromSub($union, 'paquetes_contactos');
+    }
+
+    private function emailColumn(Builder $query, string $type, string $table): mixed
+    {
+        if (
+            $type === 'solicitud'
+            && Schema::hasTable('clientes')
+            && Schema::hasColumn($table, 'cliente_id')
+            && Schema::hasColumn('clientes', 'email')
+        ) {
+            $query->leftJoin('clientes as cliente_contacto', 'cliente_contacto.id', '=', $table.'.cliente_id');
+
+            return $this->textColumn('cliente_contacto.email', 'correo_electronico');
+        }
+
+        $hasPackageEmail = Schema::hasColumn($table, 'correo_electronico');
+        $hasEmsFormEmail = $type === 'ems'
+            && Schema::hasTable('paquetes_ems_formulario')
+            && Schema::hasColumn('paquetes_ems_formulario', 'paquete_ems_id')
+            && Schema::hasColumn('paquetes_ems_formulario', 'correo_electronico');
+
+        if ($hasEmsFormEmail) {
+            $query->leftJoin(
+                'paquetes_ems_formulario as formulario_contacto',
+                'formulario_contacto.paquete_ems_id',
+                '=',
+                $table.'.id'
+            );
+
+            $grammar = DB::connection()->getQueryGrammar();
+            $directEmail = $hasPackageEmail
+                ? 'NULLIF(TRIM('.$grammar->wrap($table.'.correo_electronico').'), \'\')'
+                : 'NULL';
+            $formEmail = 'NULLIF(TRIM('.$grammar->wrap('formulario_contacto.correo_electronico').'), \'\')';
+
+            return DB::raw('CAST(COALESCE('.$directEmail.', '.$formEmail.') AS TEXT) as '.$grammar->wrap('correo_electronico'));
+        }
+
+        return $hasPackageEmail
+            ? $this->textColumn($table.'.correo_electronico', 'correo_electronico')
+            : $this->textColumn(null, 'correo_electronico');
     }
 
     private function textColumn(?string $column, string $alias): mixed
