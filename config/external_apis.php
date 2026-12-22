@@ -1122,7 +1122,43 @@ return [
             'icon' => 'fas fa-shipping-fast',
             'color' => 'primary',
             'endpoints' => [
-                ['method' => 'GET', 'path' => '/api/paquetes-contactos/ems', 'example' => '?per_page=50&page=1'],
+                [
+                    'method' => 'GET',
+                    'path' => '/api/paquetes-contactos/ems',
+                    'example' => '?per_page=50&page=1',
+                    'response' => [
+                        'data' => [
+                            [
+                                'tipo' => 'ems',
+                                'id' => 123,
+                                'codigo' => 'EE123456789BO',
+                                'origen' => 'LA PAZ',
+                                'destino' => 'COCHABAMBA',
+                                'estado' => ['id' => 2, 'nombre' => 'EN TRANSITO'],
+                                'remitente' => ['nombre' => 'Remitente de ejemplo', 'telefono' => '70000000'],
+                                'destinatario' => [
+                                    'nombre' => 'Destinatario de ejemplo',
+                                    'telefono' => '70000001',
+                                    'direccion' => 'Calle de ejemplo',
+                                ],
+                                'correo_electronico' => 'cliente@example.com',
+                                'fecha_registro' => '2026-12-22T10:30:00-04:00',
+                                'cantidad_eventos' => 0,
+                                'eventos' => [],
+                            ],
+                        ],
+                        'paginacion' => [
+                            'pagina_actual' => 1,
+                            'por_pagina' => 50,
+                            'total_registros' => 1,
+                            'ultima_pagina' => 1,
+                            'desde' => 1,
+                            'hasta' => 1,
+                        ],
+                        'tipos_incluidos' => ['ems'],
+                        'nota' => 'CERTI y ordinario no almacenan origen ni datos del remitente; esos campos se devuelven como null.',
+                    ],
+                ],
             ],
         ],
         'paquetes-contactos:ordinario:read' => [
