@@ -36,10 +36,12 @@
             @include('partials.festive-design-banner', ['bannerClass' => 'bp-postcard--public'])
             <div class="container hero-grid">
                 <div>
-                    <p class="kicker reveal">&#xBF;Est&#xE1;s buscando tu paquete?</p>
-                    <h1 class="reveal">RASTREA TU C&#xD3;DIGO</h1>
-                    <p class="reveal">Este es un servicio de seguimiento de c&#xF3;digo de rastreo postal a nivel
-                        internacional y nacional de Correos de Bolivia.</p>
+                    <div class="hero-intro">
+                        <p class="kicker reveal">&#xBF;Est&#xE1;s buscando tu paquete?</p>
+                        <h1 class="reveal">RASTREA TU C&#xD3;DIGO</h1>
+                        <p class="reveal">Este es un servicio de seguimiento de c&#xF3;digo de rastreo postal a nivel
+                            internacional y nacional de Correos de Bolivia.</p>
+                    </div>
                     <div class="hero-track reveal">
                         <div class="hero-track-title">Rastrea tu c&#xF3;digo</div>
                         <form class="hero-track-form" id="trackForm" action="{{ route('tracking.demo') }}"
@@ -82,7 +84,7 @@
                 </div>
 
                 <div class="hero-figure" id="heroFigure">
-                    <img class="hero-img reveal" src="{{ asset('images/MONITO.webp') }}" alt="Operador TrackingBO" fetchpriority="high" decoding="async">
+                    @include('partials.jaimito', ['themeSlug' => $activeDesignTheme])
                 </div>
             </div>
         </section>

@@ -315,11 +315,16 @@ body.bp-festive .siop-access-label span { background: var(--bp-accent); }
 .bp-public .topbar .brand span,
 .bp-public .topbar .menu { color: #fff; }
 .bp-public .topbar .brand span { background: #ffffff14; border-color: #ffffff42; }
-.bp-public .topbar .brand img { background: #fff; border-radius: 14px; }
+.bp-public .topbar .brand img {
+    height: auto;
+    background: transparent;
+    border-radius: 10px;
+    box-shadow: 0 3px 10px #0002;
+}
 .bp-public .topbar .menu a::after,
 .bp-public .topbar .btn-delivery-express { background: var(--bp-light); color: var(--bp-deep); }
 .bp-public .topbar .btn-home-shipping { background: var(--bp-accent); border-color: #ffffff60; }
-.bp-public .btn-home-shipping__eyebrow,
+.bp-public .btn-home-shipping__eyebrow { color: #fff; }
 .bp-public .status-banner span { color: var(--bp-light); }
 .bp-public .topbar .btn-public-login,
 .bp-public .topbar .menu-toggle { color: var(--bp-deep); background: #fff; }
@@ -349,6 +354,36 @@ body.bp-festive .cliente-login-title { color: var(--bp-primary); }
 .bp-verification .panel .btn-primary:hover,
 .bp-workshop .card .btn-primary:hover { background: var(--bp-deep); }
 .bp-public .site-footer { background: var(--bp-tint); border-top-color: var(--bp-primary); }
+.bp-public .topbar :is(a, button):focus-visible {
+    outline: 3px solid white;
+    outline-offset: 3px;
+    box-shadow: 0 0 0 7px var(--bp-deep);
+}
+.bp-public .hero .hero-track {
+    border-color: color-mix(in srgb, var(--bp-primary) 36%, white);
+    box-shadow: 0 10px 26px #132c3414;
+}
+.bp-public .hero .hero-captcha-label,
+.bp-public .hero .hero-captcha-code { color: var(--bp-deep); }
+.bp-public .hero .hero-captcha-code {
+    border-color: color-mix(in srgb, var(--bp-primary) 48%, white);
+    background: linear-gradient(120deg, #fff, var(--bp-light)),
+                repeating-linear-gradient(115deg, #0f3f7917 0 8px, transparent 8px 16px);
+    background-blend-mode: multiply;
+}
+.bp-public .hero-track-form :is(.track-input, .track-captcha-input):focus {
+    border-color: var(--bp-primary);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--bp-primary) 22%, transparent);
+}
+.bp-public .band { background: var(--bp-deep); }
+.bp-public .band-item { background: #fff; color: var(--bp-deep); }
+.bp-public .band-item:is(:hover, .is-active) { background: var(--bp-light); }
+.bp-public .band-item-sub { color: #243448; }
+.bp-public .band-item-title::before,
+.bp-public .service-pill,
+.bp-public .step-badge,
+.bp-public .back-to-top { background: var(--bp-primary); }
+.bp-public .service-copy { border-color: var(--bp-primary); }
 @media (max-width: 1230px) {
     .bp-public .topbar .menu { background: var(--bp-tint); }
     .bp-public .topbar .menu li a { color: var(--bp-deep); }
