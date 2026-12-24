@@ -6,6 +6,8 @@
     'title' => null,
 ])
 
+@php($activeDesignTheme = \App\Support\FestiveDesign::activeTheme())
+
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
@@ -25,8 +27,10 @@
         <!-- Scripts -->
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         @include('partials.system-responsive-assets')
+        @include('partials.festive-design-styles', ['activeDesignTheme' => $activeDesignTheme])
     </head>
-    <body class="font-sans antialiased text-[#041e42] {{ $fullScreen ? 'bg-[#fff8df]' : 'bg-[radial-gradient(circle_at_top,rgba(254,203,52,0.30),transparent_48%),linear-gradient(180deg,#f8fbff_0%,#eef3fb_100%)]' }}">
+    <body class="font-sans antialiased text-[#041e42] {{ $activeDesignTheme !== 'off' ? 'bp-festive design-theme-'.$activeDesignTheme : '' }} {{ $fullScreen ? 'bg-[#fff8df]' : 'bg-[radial-gradient(circle_at_top,rgba(254,203,52,0.30),transparent_48%),linear-gradient(180deg,#f8fbff_0%,#eef3fb_100%)]' }}">
+        @include('partials.festive-design-banner', ['bannerClass' => 'bp-postcard--guest'])
         @if ($fullScreen)
             {{ $slot }}
         @else

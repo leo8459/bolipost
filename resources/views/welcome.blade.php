@@ -22,13 +22,18 @@
     <link rel="stylesheet" href="{{ asset('css/search-loading.css') }}?v={{ filemtime(public_path('css/search-loading.css')) }}">
     <link rel="stylesheet" href="{{ asset('css/welcome.css') }}?v={{ filemtime(public_path('css/welcome.css')) }}">
     <link rel="stylesheet" href="{{ asset('css/pdf-generation-modal.css') }}">
+    @php
+        $activeDesignTheme = \App\Support\FestiveDesign::activeTheme();
+    @endphp
+    @include('partials.festive-design-styles')
 </head>
 
-<body>
+<body @if($activeDesignTheme !== 'off')class="bp-festive design-theme-{{ $activeDesignTheme }} bp-public"@endif>
     @include('partials.landing-header')
 
     <main>
         <section class="hero" id="inicio">
+            @include('partials.festive-design-banner', ['bannerClass' => 'bp-postcard--public'])
             <div class="container hero-grid">
                 <div>
                     <p class="kicker reveal">&#xBF;Est&#xE1;s buscando tu paquete?</p>

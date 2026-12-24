@@ -25,6 +25,7 @@ use App\Http\Controllers\DeliveryImageController;
 use App\Http\Controllers\DeliveryExpressControlController;
 use App\Http\Controllers\DespachoController;
 use App\Http\Controllers\DestinoController;
+use App\Http\Controllers\DesignController;
 use App\Http\Controllers\EmpresaController;
 use App\Http\Controllers\EmpresaSolicitudLlenadoController;
 use App\Http\Controllers\EstadoController;
@@ -444,6 +445,10 @@ Route::middleware(['auth', 'internal.only', 'route.permission'])->group(function
     Route::patch('/administrador/servicios-adicionales/{empresa}', [\App\Http\Controllers\ServicioAdicionalController::class, 'update'])
         ->name('servicios-adicionales.update');
     Route::middleware('can:admin-only-menu')->group(function () {
+        Route::get('/administrador/disenos', [DesignController::class, 'index'])
+            ->name('admin.designs.index');
+        Route::put('/administrador/disenos', [DesignController::class, 'update'])
+            ->name('admin.designs.update');
         Route::get('/administrador/habilitaciones', [\App\Http\Controllers\ServiceAvailabilityController::class, 'index'])
             ->name('admin.service-availability.index');
         Route::patch('/administrador/habilitaciones', [\App\Http\Controllers\ServiceAvailabilityController::class, 'update'])

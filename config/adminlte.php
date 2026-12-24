@@ -614,6 +614,13 @@ $config = [
                             'icon' => 'fas fa-mobile-alt',
                         ],
                         [
+                            'text' => 'Diseños',
+                            'url' => 'administrador/disenos',
+                            'icon' => 'fas fa-palette',
+                            'can' => 'admin-only-menu',
+                            'active' => ['administrador/disenos'],
+                        ],
+                        [
                             'text' => 'Logs',
                             'url' => '/log-viewer',
 

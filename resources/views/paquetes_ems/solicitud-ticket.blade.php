@@ -328,8 +328,12 @@
             .ticket:last-of-type { page-break-after: auto; }
         @endif
     </style>
+    @php
+        $activeDesignTheme = ($isPdf ?? false) ? 'off' : \App\Support\FestiveDesign::activeTheme();
+    @endphp
+    @includeWhen($activeDesignTheme !== 'off', 'partials.festive-design-styles')
 </head>
-<body>
+<body @if($activeDesignTheme !== 'off')class="bp-festive design-theme-{{ $activeDesignTheme }} bp-ticket"@endif>
     @foreach(($solicitudes ?? [$solicitud]) as $solicitud)
     @php
         $codigo = (string) $solicitud->codigo_solicitud;

@@ -1,0 +1,432 @@
+/* Shared by the live interface and each miniature in the design gallery. */
+.bp-festive, .bp-sample {
+    --bp-deep: color-mix(in srgb, var(--bp-primary) 54%, #041324);
+    --bp-tint: color-mix(in srgb, var(--bp-primary) 6%, #fff);
+    --bp-sky: radial-gradient(ellipse at 76% 118%, var(--bp-primary), transparent 65%),
+              linear-gradient(110deg, var(--bp-deep), var(--bp-primary) 62%, var(--bp-deep));
+    --bp-trim: repeating-linear-gradient(120deg, var(--bp-light) 0 14px, transparent 14px 22px, var(--bp-accent) 22px 36px, transparent 36px 44px);
+}
+
+.bp-festive:is(.design-theme-aniversario-de-bolivia, .design-theme-estado-plurinacional) {
+    --bp-trim: linear-gradient(to right, #dc3041 33.33%, #ffce36 33.33% 66.66%, #1b9b60 66.66%);
+}
+.bp-festive.design-theme-navidad {
+    --bp-deep: #052f2c;
+    --bp-trim: repeating-linear-gradient(120deg, #ffeecb 0 10px, #c52c44 10px 20px);
+}
+.bp-festive.design-theme-anio-nuevo {
+    --bp-deep: #111439;
+    --bp-trim: linear-gradient(90deg, #c9913d, #fff4c3, #cd9135, #fff2c5, #c9913d);
+}
+
+.bp-postcard {
+    isolation: isolate;
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: clamp(14px, 2vw, 26px);
+    min-height: 112px;
+    padding: 18px clamp(20px, 2.2vw, 38px);
+    margin: 0 0 1rem;
+    box-sizing: border-box;
+    overflow: hidden;
+    border-radius: 15px;
+    background: var(--bp-sky);
+    color: #fff;
+    box-shadow: 0 6px 16px #0a30301a;
+    container-type: inline-size;
+}
+.bp-postcard::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -2;
+    background: radial-gradient(circle, #fff7 1px, transparent 1.6px) 0 0 / 81px 47px,
+                radial-gradient(circle, #fff5 1px, transparent 1.7px) 15px 15px / 49px 63px;
+    mask-image: linear-gradient(to right, #0004, #0001 25%, #000 65%);
+}
+.bp-postcard::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: 4px;
+    background: var(--bp-trim);
+}
+.bp-scene {
+    position: absolute;
+    bottom: 0;
+    right: 0;
+    width: auto;
+    height: 100%;
+    max-width: 54%;
+    pointer-events: none;
+    user-select: none;
+    mask-image: linear-gradient(to right, transparent, black 16%);
+}
+.bp-postcard .bp-scene { z-index: -1; max-height: 132px; }
+.bp-postcard__stamp {
+    width: 68px;
+    height: 68px;
+    flex: none;
+    color: var(--bp-light);
+    border: 2px dashed currentColor;
+    outline: 1px solid currentColor;
+    outline-offset: 4px;
+    border-radius: 6px;
+    background: #ffffff12;
+    transform: rotate(-7deg);
+}
+.bp-postcard__stamp svg { display: block; width: 100%; height: 100%; }
+.bp-postcard__copy { width: calc(100% - min(53cqw, 484px) - 82px); }
+.bp-postcard__copy strong {
+    display: block;
+    font: bold clamp(23px, 2.55cqw, 34px)/1.08 Georgia, serif;
+    text-wrap: balance;
+    color: #fff8e5;
+}
+.bp-postcard__copy span {
+    display: block;
+    margin-top: 6px;
+    font: 500 14px/1.38 "Segoe UI", sans-serif;
+    color: #fff;
+}
+.design-theme-navidad .bp-postcard__copy strong { font-style: italic; color: #ffe1a0; }
+.bp-postcard--app { max-width: 80rem; margin: 1rem auto; }
+.bp-postcard--guest { border-radius: 0; margin: 0; }
+@container (max-width: 830px) {
+    .bp-postcard__stamp { display: none; }
+    .bp-postcard__copy { width: 54%; }
+    .bp-postcard .bp-scene { max-width: 51%; height: auto; }
+}
+@container (max-width: 510px) {
+    .bp-postcard__copy { width: 66%; }
+    .bp-postcard__copy strong { font-size: 20px; }
+    .bp-postcard__copy span { font-size: 12px; }
+    .bp-postcard .bp-scene { max-width: none; width: 82%; right: -10%; mask-image: linear-gradient(to right, transparent 42%, black 56%); }
+}
+@media (prefers-reduced-motion: no-preference) {
+    .bp-postcard .bp-snow { animation: bp-flurry 4.8s ease-out both; }
+    .design-theme-anio-nuevo .bp-postcard use[href="#bp-burst"] {
+        animation: bp-sparkle 1.55s ease-in-out 3;
+    }
+    @keyframes bp-flurry { from { transform: translate(-8px, -49px); opacity: .25; } to { transform: translate(6px, 15px); opacity: .9; } }
+    @keyframes bp-sparkle { 50% { opacity: .45; } }
+}
+
+/* AdminLTE sets gradients and nested menu colors with !important. */
+body.bp-festive {
+    --agbc-azul: var(--bp-primary);
+    --agbc-azul-deep: var(--bp-deep);
+    --agbc-dorado: var(--bp-light);
+    --admin-shell-bg: var(--bp-tint);
+    background: var(--bp-tint) !important;
+}
+body.bp-festive .main-header.navbar,
+body.bp-festive .main-sidebar .brand-link {
+    background: var(--bp-deep) !important;
+    border-bottom-color: #ffffff32 !important;
+    box-shadow: inset 0 -2px var(--bp-light);
+}
+body.bp-festive .main-header.navbar {
+    background: linear-gradient(102deg, var(--bp-deep), var(--bp-primary)) !important;
+}
+body.bp-festive .main-header.navbar::before {
+    content: "";
+    position: absolute;
+    left: 6%;
+    right: max(36%, 465px);
+    top: 0;
+    height: 5px;
+    background: var(--bp-trim);
+    mask-image: linear-gradient(to right, transparent, black 10% 90%, transparent);
+    pointer-events: none;
+}
+body.bp-festive .main-header.navbar:has(.impersonation-navbar-item)::before { display: none; }
+body.design-theme-navidad .main-header.navbar::before {
+    height: 38px;
+    background: url("../images/festive-lights.svg") repeat-x center top;
+}
+@media (max-width: 1024px) {
+    body.bp-festive .main-header.navbar::before { left: 54px; right: 55%; }
+}
+@media (max-width: 640px) {
+    body.bp-festive .main-header.navbar::before { display: none; }
+}
+body.bp-festive .main-sidebar .brand-text,
+body.bp-festive .main-header.navbar .navbar-nav .nav-link,
+body.bp-festive .main-header.navbar .navbar-nav .btn-navbar,
+body.bp-festive .main-sidebar .user-panel a { color: white !important; }
+body.bp-festive .main-sidebar .brand-image { background: #ffcf44; }
+body.bp-festive .main-sidebar.sidebar-dark-primary {
+    background: linear-gradient(165deg, var(--bp-primary), var(--bp-deep) 78%) !important;
+    box-shadow: 3px 0 16px #071e251e !important;
+}
+body.bp-festive .main-sidebar.sidebar-dark-primary .sidebar {
+    background: transparent !important;
+    box-shadow: none !important;
+}
+body.bp-festive .main-sidebar .nav-header,
+body.bp-festive .main-sidebar .nav-sidebar .nav-item > .nav-link .nav-icon {
+    color: var(--bp-light) !important;
+}
+body.bp-festive .main-sidebar .nav-sidebar .nav-item > .nav-link,
+body.bp-festive .main-sidebar .nav-sidebar .nav-item > .nav-link p {
+    color: #f6fbff !important;
+}
+body.bp-festive .main-sidebar .nav-sidebar .nav-item.has-treeview > .nav-link > p > i.right {
+    background: #ffffff1f !important;
+    color: currentColor !important;
+}
+body.bp-festive .main-sidebar .nav-treeview {
+    border-left-color: #ffffff47;
+    background: transparent !important;
+}
+body.bp-festive .main-sidebar .nav-sidebar .nav-item.menu-open > .nav-link,
+body.bp-festive .main-sidebar .nav-sidebar .nav-item > .nav-link:is(:hover, :focus-visible) {
+    background: #ffffff20 !important;
+}
+body.bp-festive .main-sidebar .nav-sidebar .nav-item > .nav-link.active {
+    background: var(--bp-accent) !important;
+    border-left-color: var(--bp-light) !important;
+    box-shadow: inset 3px 0 var(--bp-light), 0 3px 9px #0002 !important;
+}
+body.bp-festive .main-sidebar .nav-sidebar .nav-item > .nav-link.active .nav-icon {
+    color: #fff !important;
+}
+body.bp-festive .main-sidebar .nav-sidebar .nav-treeview .nav-item > .nav-link.active {
+    background: var(--bp-light) !important;
+}
+body.bp-festive .main-sidebar .nav-sidebar .nav-treeview .nav-item > .nav-link.active,
+body.bp-festive .main-sidebar .nav-sidebar .nav-treeview .nav-item > .nav-link.active :is(p, .nav-icon) {
+    color: var(--bp-deep) !important;
+}
+body.bp-festive .main-sidebar .nav-sidebar .nav-treeview .nav-item.has-treeview > .nav-link.active > p > i.right {
+    color: var(--bp-deep) !important;
+}
+body.bp-festive .main-sidebar .btn-sidebar {
+    background: var(--bp-accent) !important;
+    border-color: var(--bp-accent) !important;
+}
+
+body.bp-festive .content-wrapper,
+body.bp-festive > .min-h-screen.bg-gray-100 {
+    background: linear-gradient(180deg, var(--bp-tint), #f5f7fa 680px) !important;
+}
+body.bp-festive .content-wrapper .bp-postcard { margin: 0 0 14px; top: 8px; }
+body.bp-festive .content-wrapper .plantilla-wrap {
+    --azul: var(--bp-primary);
+    --dorado: var(--bp-light);
+    background: transparent;
+}
+body.bp-festive .content-wrapper :is(
+    .header-app, .contrato-header, .gestor-hero, .ips-receptacle-hero, .history-hero,
+    .ems-hero, .ems-header-bar, .solicitud-hero, .solicitudes-hero, .ps-header,
+    .report-hero, .api-hero, .pb-hero, .acl-hero
+),
+body.bp-festive .content-wrapper :is(.area-contratos-card, .card-carteros, .ems-entregados-card) > .card-header,
+body.bp-festive .bp-preregistration-header,
+body.bp-festive .content-wrapper .card-primary:not(.card-outline) > .card-header {
+    color: white !important;
+    background: radial-gradient(ellipse at top right, #ffffff12, transparent 55%),
+                linear-gradient(110deg, var(--bp-deep), var(--bp-primary)) !important;
+    box-shadow: inset 0 3px var(--bp-light);
+}
+body.bp-festive .content-wrapper .card-primary.card-outline { border-top-color: var(--bp-primary) !important; }
+@media (min-width: 1080px) {
+    body.design-theme-navidad .content-wrapper .header-app.is-almacen {
+        background: url("../images/festive-ornaments.svg") right 18px top 2px / auto 70px no-repeat,
+                    linear-gradient(110deg, var(--bp-deep), var(--bp-primary)) !important;
+    }
+    body.design-theme-navidad:not(.sidebar-collapse) .main-sidebar .brand-link {
+        background: url("../images/festive-ornaments.svg") right -6px top / 78px auto no-repeat,
+                    var(--bp-deep) !important;
+    }
+}
+body.bp-festive .content-wrapper .btn-primary,
+body.bp-festive .bp-preregistration-submit,
+body.bp-festive .siop-submit-button {
+    background: var(--bp-primary) !important;
+    color: white !important;
+    border-color: var(--bp-primary) !important;
+    box-shadow: 0 3px 9px #09272516;
+}
+body.bp-festive .content-wrapper .btn-primary:is(:hover, :focus-visible),
+body.bp-festive .bp-preregistration-submit:is(:hover, :focus-visible),
+body.bp-festive .siop-submit-button:hover {
+    background: var(--bp-deep) !important;
+}
+body.bp-festive #openFacturacionShortcut.global-facturacion-fab {
+    background: linear-gradient(120deg, var(--bp-primary), var(--bp-deep));
+    box-shadow: inset 0 0 0 2px var(--bp-light), 0 9px 24px #10243933;
+}
+body.bp-festive #openFacturacionShortcut.global-facturacion-fab:focus-visible {
+    outline: 3px solid var(--bp-primary);
+    outline-offset: 3px;
+}
+body.bp-festive .header-app .ems-action-group {
+    background: #ffffff0e;
+    border-color: #ffffff47;
+}
+body.bp-festive .header-app .ems-action-heading-icon {
+    color: var(--bp-light);
+    background: #0002;
+}
+body.bp-festive .header-app :is(.ems-action-button:not(.ems-action-button--danger), .ems-search-button, .ems-header-back),
+body.bp-festive .header-app .ems-action-button:not(.ems-action-button--danger) i {
+    color: var(--bp-primary);
+}
+body.bp-festive .header-app :is(.ems-action-button--primary, .ems-primary-action, .btn-dorado),
+body.bp-festive .header-app .ems-action-button--primary i {
+    color: var(--bp-deep) !important;
+    background-color: var(--bp-light);
+    border-color: var(--bp-light);
+}
+body.bp-festive .header-app :is(.ems-action-button:not(.ems-action-button--danger), .ems-search-button, .ems-primary-action):is(:hover,:focus-visible) {
+    background: var(--bp-tint);
+    border-color: var(--bp-light);
+    box-shadow: 0 0 0 2px var(--bp-light);
+}
+body.bp-festive .header-app .ems-action-button--primary i { background: transparent; }
+body.bp-festive .table-ems-almacen > thead > tr > th {
+    color: var(--bp-deep);
+    background: var(--bp-tint);
+}
+body.bp-festive .siop-login-shell { min-height: calc(100vh - 112px); }
+body.bp-festive .siop-hero-panel { background: var(--bp-sky); }
+body.bp-festive .siop-hero-art { opacity: .4; mix-blend-mode: luminosity; }
+body.bp-festive .siop-hero-content :is(h2, h3, .siop-feature small),
+body.bp-festive .siop-login-heading h1 { color: var(--bp-primary); }
+body.bp-festive .siop-feature > span { color: var(--bp-primary); background: var(--bp-tint); }
+body.bp-festive .siop-hero-rule,
+body.bp-festive .siop-access-label span { background: var(--bp-accent); }
+
+/* Public pages retain the fixed header and the space reserved for news. */
+.bp-public .bp-postcard--public {
+    width: min(1140px, 92%);
+    margin: 0 auto clamp(16px, 2vw, 28px);
+}
+.bp-public .topbar,
+.bp-public .topbar.scrolled,
+.bp-public .status-banner,
+.bp-workshop .card > .header {
+    background: linear-gradient(110deg, var(--bp-deep), var(--bp-primary));
+}
+.bp-public .topbar { box-shadow: inset 0 -3px var(--bp-light); }
+.bp-public .topbar .brand span,
+.bp-public .topbar .menu { color: #fff; }
+.bp-public .topbar .brand span { background: #ffffff14; border-color: #ffffff42; }
+.bp-public .topbar .brand img { background: #fff; border-radius: 14px; }
+.bp-public .topbar .menu a::after,
+.bp-public .topbar .btn-delivery-express { background: var(--bp-light); color: var(--bp-deep); }
+.bp-public .topbar .btn-home-shipping { background: var(--bp-accent); border-color: #ffffff60; }
+.bp-public .btn-home-shipping__eyebrow,
+.bp-public .status-banner span { color: var(--bp-light); }
+.bp-public .topbar .btn-public-login,
+.bp-public .topbar .menu-toggle { color: var(--bp-deep); background: #fff; }
+.bp-public .topbar .menu-toggle-bars i { background: var(--bp-deep); }
+.bp-public .cb-news-ticker { background: var(--bp-deep); }
+.bp-public .hero {
+    background: radial-gradient(ellipse at 92% 56%, color-mix(in srgb, var(--bp-light) 62%, white), transparent 57%),
+                linear-gradient(135deg, #fff, var(--bp-tint));
+}
+.bp-public .hero h1,
+.bp-public .hero .kicker,
+.bp-public .hero-track-title,
+.bp-verification .panel .title,
+body.bp-festive .cliente-login-title { color: var(--bp-primary); }
+.bp-public .hero-track,
+.bp-workshop .vehicle-box { background: #fff; border-color: color-mix(in srgb, var(--bp-primary) 25%, white); }
+.bp-public .hero-track-form .hero-track-btn,
+.bp-public .tracking-search-btn,
+.bp-verification .panel .btn-primary,
+.bp-workshop .card .btn-primary {
+    color: white;
+    background: var(--bp-primary);
+    border-color: var(--bp-primary);
+}
+.bp-public .hero-track-form .hero-track-btn:hover,
+.bp-public .tracking-search-btn:hover,
+.bp-verification .panel .btn-primary:hover,
+.bp-workshop .card .btn-primary:hover { background: var(--bp-deep); }
+.bp-public .site-footer { background: var(--bp-tint); border-top-color: var(--bp-primary); }
+@media (max-width: 1230px) {
+    .bp-public .topbar .menu { background: var(--bp-tint); }
+    .bp-public .topbar .menu li a { color: var(--bp-deep); }
+    .bp-public .topbar .menu li :is(.menu-client-access, .menu-shipping-access) {
+        background: var(--bp-primary);
+        color: white;
+    }
+}
+.bp-postcard--panel { margin: 0; border-radius: 0; }
+.bp-verification .panel .header { background: var(--bp-tint); }
+.bp-verification .panel .btn:not(.btn-primary) { color: var(--bp-primary); border-color: var(--bp-primary); }
+
+/* Keep the monitor's code, transaction states and printable sheets clear. */
+body.bp-monitor { background: var(--bp-sky) !important; }
+.bp-monitor .screen {
+    background: var(--bp-trim) center top / 100% 6px no-repeat;
+}
+.bp-monitor .state {
+    border-color: var(--bp-light);
+    box-shadow: 0 20px 54px #0003, inset 0 5px var(--bp-light);
+}
+.bp-monitor .flow__hero { background: linear-gradient(165deg, white, var(--bp-tint)); }
+.bp-monitor .flow--waiting .flow__title { color: var(--bp-primary); }
+body.bp-monitor.design-theme-navidad .screen {
+    background: url("../images/festive-lights.svg") repeat-x center top / auto 18px;
+}
+.bp-note > .toolbar,
+.bp-ticket > .actions { background: var(--bp-trim) top / 100% 4px no-repeat; }
+.bp-ticket > .actions { padding-top: 10px; }
+.bp-note > .toolbar button,
+.bp-ticket > .actions button:not(.secondary) { background: var(--bp-primary); }
+.bp-note > .toolbar a { background: var(--bp-deep); }
+.bp-ticket > .actions button.secondary { color: var(--bp-deep); border-color: var(--bp-primary); }
+
+/* Preview cards keep their own palette when another celebration is active. */
+.bp-gallery {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 325px), 1fr));
+    gap: 20px;
+    padding: 4px 0 28px;
+}
+.bp-sample {
+    display: flex;
+    flex-direction: column;
+    border-radius: 16px;
+    overflow: hidden;
+    background: white;
+    box-shadow: 0 4px 16px #172b4d0d, 0 0 0 1px #172b4d15;
+}
+.bp-sample.is-current { box-shadow: 0 0 0 3px var(--bp-primary); }
+.bp-sample__art {
+    aspect-ratio: 480 / 128;
+    position: relative;
+    background: var(--bp-sky);
+    border-bottom: 3px solid var(--bp-light);
+}
+.bp-sample__art .bp-scene { width: 100%; max-width: none; mask-image: none; }
+.bp-sample__body { padding: 17px 19px 18px; display: flex; flex-direction: column; flex: 1; }
+.bp-sample__body h2 { font-size: 1.1rem; font-weight: 700; color: var(--bp-deep); }
+.bp-sample__body p { font-size: .9rem; color: #526377; line-height: 1.5; margin-bottom: 20px; }
+.bp-sample__footer { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.bp-sample__swatches {
+    height: 18px;
+    width: 62px;
+    background: radial-gradient(circle at 9px, var(--bp-primary) 8px, transparent 9px),
+                radial-gradient(circle at 31px, var(--bp-accent) 8px, transparent 9px),
+                radial-gradient(circle at 53px, var(--bp-light) 8px, transparent 9px);
+}
+.bp-sample .bp-switch {
+    padding: 8px 18px;
+    font-size: .9rem;
+    font-weight: 600;
+    border: 1px solid var(--bp-primary);
+    background: var(--bp-primary);
+    color: #fff;
+    border-radius: 9px;
+}
+.bp-sample.is-current .bp-switch { color: var(--bp-primary); background: white; }
+.bp-sample .bp-switch:is(:hover,:focus-visible) { background: var(--bp-deep); color: white; }
+.bp-sample .bp-switch:focus-visible { outline: 3px solid var(--bp-primary); outline-offset: 3px; }
+.bp-sample__status { font-weight: 700; color: var(--bp-primary); font-size: .9rem; }

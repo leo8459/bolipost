@@ -150,9 +150,14 @@
             }
         }
     </style>
+    @php
+        $activeDesignTheme = \App\Support\FestiveDesign::activeTheme();
+    @endphp
+    @include('partials.festive-design-styles')
 </head>
-<body>
+<body @if($activeDesignTheme !== 'off')class="bp-festive design-theme-{{ $activeDesignTheme }} bp-workshop"@endif>
     <main class="card">
+        @include('partials.festive-design-banner', ['bannerClass' => 'bp-postcard--panel'])
         <div class="header">
             <h1>Completar datos para el acta</h1>
             <p>Antes de generar el acta de conformidad, registra el numero de chasis y motor del vehiculo.</p>

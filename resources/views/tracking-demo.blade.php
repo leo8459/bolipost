@@ -16,8 +16,12 @@
     <link rel="stylesheet" href="{{ asset('css/landing-shared.css') }}">
     <link rel="stylesheet" href="{{ asset('css/preregistro-modal.css') }}">
     <link rel="stylesheet" href="{{ asset('css/tracking-demo.css') }}?v={{ filemtime(public_path('css/tracking-demo.css')) }}">
+    @php
+        $activeDesignTheme = \App\Support\FestiveDesign::activeTheme();
+    @endphp
+    @include('partials.festive-design-styles')
 </head>
-<body>
+<body @if($activeDesignTheme !== 'off')class="bp-festive design-theme-{{ $activeDesignTheme }} bp-public"@endif>
     @php
         $fechaUltima = \Illuminate\Support\Carbon::parse($ultimoEvento->created_at);
         $servicioActual = strtoupper((string) ($ultimoEvento->servicio ?? 'EMS'));
@@ -1032,6 +1036,7 @@
 
     <main class="track-page">
         <section class="tracking-shell">
+            @include('partials.festive-design-banner', ['bannerClass' => 'bp-postcard--public'])
             <div class="container tracking-layout">
                 <article class="status-card reveal-block" style="--reveal-delay: 30ms;">
                     <div class="status-banner">

@@ -1,3 +1,5 @@
+@php($activeDesignTheme = \App\Support\FestiveDesign::activeTheme())
+
 <!DOCTYPE html>
 <html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
     <head>
@@ -16,10 +18,12 @@
         <!-- Scripts -->
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         @include('partials.system-responsive-assets')
+        @include('partials.festive-design-styles', ['activeDesignTheme' => $activeDesignTheme])
     </head>
-    <body class="font-sans antialiased">
+    <body class="font-sans antialiased {{ $activeDesignTheme !== 'off' ? 'bp-festive design-theme-'.$activeDesignTheme : '' }}">
         <div class="min-h-screen bg-gray-100">
             @include('layouts.navigation')
+            @include('partials.festive-design-banner', ['bannerClass' => 'bp-postcard--app'])
 
             <!-- Page Heading -->
             @isset($header)

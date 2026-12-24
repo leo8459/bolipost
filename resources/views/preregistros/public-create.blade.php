@@ -1,5 +1,5 @@
 <x-guest-layout card-max-width="1120px" card-classes="!p-0 overflow-hidden">
-    <div class="px-8 py-6 border-b border-[#20539A]/10 bg-[linear-gradient(135deg,#20539A_0%,#2f6cc5_100%)] text-white">
+    <div class="bp-preregistration-header px-8 py-6 border-b border-[#20539A]/10 bg-[linear-gradient(135deg,#20539A_0%,#2f6cc5_100%)] text-white">
         <div class="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
             <div>
                 <h1 class="text-2xl font-semibold">Generar preenv&iacute;o EMS</h1>
@@ -121,7 +121,7 @@
 
             <div class="flex flex-col gap-3 border-t border-slate-200 pt-6 md:flex-row md:items-center md:justify-between">
                 <p class="text-sm text-slate-500">Guarda tu codigo. En admision lo usaran para recuperar tu preregistro.</p>
-                <button type="submit" class="inline-flex items-center justify-center rounded-xl bg-[#20539A] px-6 py-3 font-semibold text-white transition hover:bg-[#173d72]">
+                <button type="submit" class="bp-preregistration-submit inline-flex items-center justify-center rounded-xl bg-[#20539A] px-6 py-3 font-semibold text-white transition hover:bg-[#173d72]">
                     Generar c&oacute;digo de preregistro
                 </button>
             </div>

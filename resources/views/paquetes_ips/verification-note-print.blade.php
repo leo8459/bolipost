@@ -27,8 +27,12 @@
             .warning{print-color-adjust:exact;-webkit-print-color-adjust:exact}
         }
     </style>
+    @php
+        $activeDesignTheme = \App\Support\FestiveDesign::activeTheme();
+    @endphp
+    @include('partials.festive-design-styles')
 </head>
-<body>
+<body @if($activeDesignTheme !== 'off')class="bp-festive design-theme-{{ $activeDesignTheme }} bp-note"@endif>
     <div class="toolbar">
         <button type="button" onclick="window.print()">Imprimir / Guardar como PDF</button>
         <a href="{{ route('internacional.sacas', ['paso' => 'abrir', 'q' => $note->receptacle_code, 'office_cd' => $note->office_cd]) }}">Volver a la saca</a>

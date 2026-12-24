@@ -2,10 +2,12 @@
 
 @inject('layoutHelper', 'JeroenNoten\LaravelAdminLte\Helpers\LayoutHelper')
 @inject('preloaderHelper', 'JeroenNoten\LaravelAdminLte\Helpers\PreloaderHelper')
+@php($activeDesignTheme = request()->routeIs('admin.designs.index') ? $activeTheme : \App\Support\FestiveDesign::activeTheme())
 
 @section('adminlte_css')
     <link rel="stylesheet" href="{{ asset('css/pdf-generation-modal.css') }}">
     @include('partials.system-responsive-assets')
+    @include('partials.festive-design-styles', ['activeDesignTheme' => $activeDesignTheme])
     @unless(request()->routeIs('catastro.*'))
         @include('partials.google-analytics-lazy', ['trackingId' => 'G-H41CHNHCL0'])
     @endunless
@@ -118,7 +120,7 @@
     @yield('css')
 @stop
 
-@section('classes_body', $layoutHelper->makeBodyClasses())
+@section('classes_body', $layoutHelper->makeBodyClasses().($activeDesignTheme !== 'off' ? ' bp-festive design-theme-'.$activeDesignTheme : ''))
 
 @section('body_data', $layoutHelper->makeBodyData())
 
@@ -156,6 +158,12 @@
 
         @if(!$layoutHelper->isLayoutTopnavEnabled())
             @include('adminlte::partials.sidebar.left-sidebar')
+        @endif
+
+        @if($activeDesignTheme !== 'off')
+            @push('content')
+                @include('partials.festive-design-banner')
+            @endpush
         @endif
 
         @empty($iFrameEnabled)

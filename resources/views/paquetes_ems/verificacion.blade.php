@@ -24,13 +24,18 @@
         .btn-primary { color: #fff; background: #101010; }
         @media (max-width: 520px) { .header { align-items: flex-start; flex-direction: column; } .grid, .actions { grid-template-columns: 1fr; } }
     </style>
+    @php
+        $activeDesignTheme = \App\Support\FestiveDesign::activeTheme();
+    @endphp
+    @include('partials.festive-design-styles')
 </head>
-<body>
+<body @if($activeDesignTheme !== 'off')class="bp-festive design-theme-{{ $activeDesignTheme }} bp-verification"@endif>
     @php
         $logoPath = public_path('images/AGBClogo1.png');
         $logoB64 = file_exists($logoPath) ? base64_encode(file_get_contents($logoPath)) : null;
     @endphp
     <main class="panel">
+        @include('partials.festive-design-banner', ['bannerClass' => 'bp-postcard--panel'])
         <div class="header">
             @if($logoB64)
                 <img class="logo" src="data:image/png;base64,{{ $logoB64 }}" alt="Correos de Bolivia">
